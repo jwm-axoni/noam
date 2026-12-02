@@ -7,6 +7,8 @@ import { searchChunkVectors, type QueryEmbedGrant, type VectorOff, type VectorSt
 import type { AsyncEmbedder } from "./embedders/types.js";
 import type { EmbedderFactory } from "./embedding-settings.js";
 import type { SemanticReason } from "./embedding-status.js";
+import { expandOneHop } from "./graph-expansion.js";
+import { DEFAULT_SIGNAL_WEIGHTS, readSignals, SIGNAL_CAP, signalFactor, type SignalWeights } from "./ranking-signals.js";
 
 /**
  * Hybrid retrieval (issue #202, epic #198): the ONE ranking behind the web
@@ -61,6 +63,21 @@ import type { SemanticReason } from "./embedding-status.js";
  * chunks) with their heading path, block id and the revision of the text they
  * were cut from. `total` counts every page a list matched, keyword matches
  * past the depth included.
+ *
+ * Then, opt-in per entry point (#203):
+ *
+ *   graph    one hop from the top {@link GRAPH} seeds (direct hits) along
+ *            wikilinks and typed relationships (`graph-expansion.ts`), each
+ *            neighbor found only among the pages this search runs over (so
+ *            never one the caller cannot read, and for a published-only
+ *            reader only through approved text). The neighbors are fused as
+ *            one more ranked list, capped below every seed, so a linked page
+ *            the query also matched rises, one it did not match joins the
+ *            results, and no neighbor passes a top direct hit.
+ *   signals  feedback, usage and recency (`ranking-signals.ts`; verified,
+ *            stale and structure are weighted 0): a multiplier within
+ *            ±{@link SIGNAL_CAP} of each retrieved page's relevance, never a
+ *            reason to retrieve.
  */
 
 type Queryable = Pick<pg.Pool, "query">;
@@ -112,6 +129,8 @@ export interface HybridPassage {
 
 export interface HybridPage {
   docId: string;
+  /** Reached by graph expansion: the direct hit it was linked from (absent for a direct hit). */
+  graph?: { fromDocId: string; via: "link" | "relationship" };
   /** The reading the page was searched in. */
   reading: ChunkReading;
   /** `published` = the caller may read only its approved text. */
@@ -130,13 +149,64 @@ export interface HybridResult {
   strategy: VectorStrategy | null;
 }
 
+/**
+ * Graph expansion's bounds: seeds = top direct hits that expand, perSeed =
+ * neighbors each may add, max = neighbors per search. The neighbors form one
+ * more fused list (by seed, then link order), weighted `weight`, so a page the
+ * query matched AND a top hit links to rises above pages that only match; and
+ * whatever it adds, a neighbor stays at most `belowSeed` of the LOWEST seed's
+ * relevance (`belowAllSeeds`), so the top direct hits keep their places
+ * (`belowSeed` × (1 + SIGNAL_CAP) < 1 − SIGNAL_CAP: even with every signal for
+ * it and against them). Capping below its own seed only let a hub page's
+ * neighbors push the real answer out of second place (the #203 ablation:
+ * paraphrase and multi-page MRR fell); below all seeds left every kind of
+ * question as it was except the linked ones, which rose.
+ */
+export const GRAPH: GraphTuning = { seeds: 3, perSeed: 3, max: 6, weight: 1, belowSeed: 0.98, belowAllSeeds: true };
+export interface GraphTuning {
+  seeds: number;
+  perSeed: number;
+  max: number;
+  weight: number;
+  belowSeed: number;
+  /** Cap every neighbor below the LOWEST seed, not just its own: the top `seeds` direct hits keep their places. */
+  belowAllSeeds: boolean;
+}
+/** Pages (by relevance, plus graph neighbors) whose signals are read: past these, a near-tie nudge moves nothing that is shown. */
+const SIGNAL_DEPTH = 100;
+
+interface RetrievalTuning {
+  graph: GraphTuning | null;
+  weights: SignalWeights;
+}
+let tuning: RetrievalTuning = { graph: GRAPH, weights: DEFAULT_SIGNAL_WEIGHTS };
+
+/**
+ * Evals only: replace graph expansion's bounds (`null` = off) or the signal
+ * weights for every entry point, to measure each one (the ablation in #203).
+ * `undefined` restores the defaults.
+ */
+export function setRetrievalTuning(t: Partial<RetrievalTuning> | undefined): void {
+  tuning = { graph: GRAPH, weights: DEFAULT_SIGNAL_WEIGHTS, ...(t ?? {}) };
+}
+
 const rrf = (rank: number | null | undefined) => (rank ? 1 / (RRF_K + rank) : 0);
 const chunkKey = (h: { docId: string; reading: string; chunkId: string }) => `${h.docId}\u0000${h.reading}\u0000${h.chunkId}`;
 
-/** 1-based rank of each page by its best chunk. */
+/**
+ * 1-based rank of each page by its best chunk. Pages whose best chunks score
+ * exactly the same share a rank ("1224"), so a true relevance tie stays a tie
+ * after fusion and only the ranking signals (or the id) break it.
+ */
 function pageRanks(hits: ChunkSearchHit[]): Map<string, number> {
   const out = new Map<string, number>();
-  for (const h of hits) if (!out.has(h.docId)) out.set(h.docId, out.size + 1);
+  let last: { score: number; rank: number } | null = null;
+  for (const h of hits) {
+    if (out.has(h.docId)) continue;
+    const rank: number = last && h.score === last.score ? last.rank : out.size + 1;
+    out.set(h.docId, rank);
+    last = { score: h.score, rank };
+  }
   return out;
 }
 
@@ -154,6 +224,16 @@ export async function hybridSearch(opts: {
   passagesPerPage?: number;
   /** Honor `-word`, `-"phrase"` and `"phrase"` as constraints (see the module comment). */
   operators?: boolean;
+  /** One hop along links and relationships from the top direct hits (see the module comment). */
+  graph?: boolean;
+  /**
+   * Up to this many graph neighbors come ON TOP of `k` instead of taking a
+   * direct hit's place (each only if it ranks before the k-th direct hit): a
+   * caller with few slots, like the Ask's six sources, keeps every direct hit.
+   */
+  neighborsBeyondK?: number;
+  /** Capped ranking-signal adjustments (see the module comment). */
+  signals?: boolean;
   factory?: EmbedderFactory;
   strategy?: "auto" | VectorStrategy;
   exactScanMaxDocs?: number;
@@ -306,14 +386,137 @@ export async function hybridSearch(opts: {
       })),
     });
   }
-  pages.sort((a, b) => b.score - a.score || (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0));
+  pages.sort(byScore);
+  const ranked = await graphAndSignals({
+    pages,
+    opts,
+    live,
+    approvedOnly,
+    query: text,
+    db,
+  });
   return {
-    pages: pages.slice(0, k),
-    // Every page any list matched, including keyword matches past the depth.
-    total: new Set([...docs, ...keyword.matchedDocs.filter(allowed)]).size,
+    pages: topK(ranked, k, opts.neighborsBeyondK ?? 0),
+    // Every page any list matched, including keyword matches past the depth, and every graph neighbor.
+    total: new Set([...docs, ...ranked.map((p) => p.docId), ...keyword.matchedDocs.filter(allowed)]).size,
     vector: vectors.off ?? "on",
     strategy: vectors.off ? null : (vectors.strategy ?? null),
   };
+}
+
+/** The first `k` pages, where up to `beyond` graph neighbors ranked among them do not count toward `k`. */
+function topK(ranked: HybridPage[], k: number, beyond: number): HybridPage[] {
+  if (beyond <= 0) return ranked.slice(0, k);
+  const out: HybridPage[] = [];
+  let free = 0;
+  for (const p of ranked) {
+    if (out.length - free >= k) break;
+    out.push(p);
+    if (p.graph && free < beyond) free++;
+  }
+  return out;
+}
+
+const byScore = (a: HybridPage, b: HybridPage) => b.score - a.score || (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0);
+
+/**
+ * The two opt-in stages after fusion, over `pages` (direct hits, sorted by
+ * relevance). Every page read here is a direct hit or a neighbor found inside
+ * `live` ∪ `approvedOnly`.
+ */
+async function graphAndSignals(input: {
+  pages: HybridPage[];
+  opts: { orgId: string; vaultId: string; approvedFirst?: boolean; graph?: boolean; signals?: boolean };
+  live: Set<string>;
+  approvedOnly: Set<string>;
+  query: string;
+  db: Queryable;
+}): Promise<HybridPage[]> {
+  const { pages, opts, db } = input;
+  const graph = opts.graph ? tuning.graph : null;
+  const weights = opts.signals ? tuning.weights : null;
+  if ((!graph && !weights) || pages.length === 0) return pages;
+  const relevance = new Map(pages.map((p) => [p.docId, p.score]));
+  const byId = new Map(pages.map((p) => [p.docId, p]));
+
+  // 1. Graph neighbors of the top direct hits.
+  const seeds = graph ? pages.filter((p) => p.score > 0).slice(0, graph.seeds) : [];
+  // A seed's name as this caller sees it: a namesake link resolves to the copy nearest it.
+  const seedFaces = seeds.length === 0 ? new Map<string, { relPath: string }>() : await pageFaces(seeds, db);
+  const neighbors = seeds.length === 0 ? [] : await expandOneHop({
+    vaultId: opts.vaultId,
+    seeds: seeds.map((p) => ({ docId: p.docId, access: p.access, relPath: seedFaces.get(p.docId)?.relPath ?? "" })),
+    live: input.live,
+    approved: input.approvedOnly,
+    relevance,
+    perSeed: graph!.perSeed,
+    max: graph!.max,
+    publishFace: (liveRel, approvedRel, approvedHead) => publishedFace(liveRel, approvedRel, approvedHead),
+    db,
+  });
+  const fresh = neighbors.filter((n) => !byId.has(n.docId)).map((n) => n.docId);
+  const withApproval = new Set<string>();
+  if (fresh.length > 0) {
+    const { rows } = await db.query<{ doc_id: string }>(
+      "SELECT DISTINCT doc_id FROM note_approvals WHERE doc_id = ANY($1::text[])",
+      [fresh],
+    );
+    for (const r of rows) withApproval.add(r.doc_id);
+  }
+
+  // 2. Signals, for the pages near the top and every neighbor.
+  const scored = [...pages.slice(0, SIGNAL_DEPTH)];
+  for (const id of fresh) {
+    const published = input.approvedOnly.has(id);
+    // A published-only page never approved is not a page this reader has.
+    if (published && !withApproval.has(id)) continue;
+    const page: HybridPage = {
+      docId: id,
+      reading: published || (opts.approvedFirst && withApproval.has(id)) ? "approved" : "live",
+      access: published ? "published" : "live",
+      score: 0,
+      keywordRank: null,
+      vectorRank: null,
+      passages: [],
+    };
+    byId.set(id, page);
+    scored.push(page);
+  }
+  const factor = new Map<string, number>();
+  if (weights) {
+    const faces = await pageFaces(scored, db);
+    const signals = await readSignals({
+      vaultId: opts.vaultId,
+      orgId: opts.orgId,
+      query: input.query,
+      pages: scored.flatMap((p) => {
+        const f = faces.get(p.docId);
+        return f ? [{ docId: p.docId, access: p.access, reading: p.reading, relPath: f.relPath, title: f.title }] : [];
+      }),
+      live: input.live,
+      weights,
+      db,
+    });
+    for (const [id, s] of signals) factor.set(id, signalFactor(s, weights));
+  }
+  const f = (id: string) => factor.get(id) ?? 1;
+
+  // 3. Relevance plus the graph list (a neighbor capped below its seed, or below every seed), then × signals.
+  const lowestSeed = Math.min(...seeds.map((p) => p.score));
+  const out = new Map<string, HybridPage>();
+  for (const p of byId.values()) if (p.score > 0) out.set(p.docId, { ...p });
+  for (const [i, n] of neighbors.entries()) {
+    const seedScore = graph!.belowAllSeeds ? lowestSeed : (relevance.get(n.fromDocId) ?? 0);
+    const page = byId.get(n.docId);
+    if (seedScore <= 0 || !page) continue;
+    const own = relevance.get(n.docId) ?? 0;
+    // Already at least its seed by its own words: the link adds nothing.
+    if (own >= seedScore) continue;
+    const score = Math.min(own + graph!.weight / (RRF_K + i + 1), seedScore * graph!.belowSeed);
+    if (score > own) out.set(n.docId, { ...page, score, graph: { fromDocId: n.fromDocId, via: n.via } });
+  }
+  for (const [id, p] of out) out.set(id, { ...p, score: p.score * f(id) });
+  return [...out.values()].sort(byScore);
 }
 
 /**

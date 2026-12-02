@@ -348,6 +348,8 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
       passagesPerPage: 1,
       // A person typed this: `-word` and `"a phrase"` hold for passages too.
       operators: true,
+      graph: true,
+      signals: true,
       boost: new Map(matched.filter((m) => Number(m.name) > 0).map((m) => [m.id, Number(m.name)])),
     });
     const ranked = result.pages;

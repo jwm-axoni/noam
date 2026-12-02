@@ -1,0 +1,651 @@
+import { randomUUID } from "node:crypto";
+import type { Server } from "@hocuspocus/server";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { AskModelRequest, AskProvider } from "../src/ask/provider.js";
+import { createApp } from "../src/http/app.js";
+import { chunkReadingsFor } from "../src/index/chunk-search.js";
+import { createHashedEmbedder } from "../src/index/embedders/hashed.js";
+import { fingerprintOf, type EmbedOptions } from "../src/index/embedders/types.js";
+import type { EmbedderFactory } from "../src/index/embedding-settings.js";
+import { linkKey, resolveLinkKeys } from "../src/index/graph-expansion.js";
+import { GRAPH, hybridSearch, setQueryEmbedderFactory, setRetrievalTuning } from "../src/index/hybrid-search.js";
+import {
+  DEFAULT_SIGNAL_WEIGHTS,
+  NO_SIGNALS,
+  readSignals,
+  SIGNAL_CAP,
+  signalFactor,
+  type SignalWeights,
+} from "../src/index/ranking-signals.js";
+import { pgvectorAvailable, resetPgvectorCache } from "../src/index/vector-index.js";
+import { createDocWriter, revisionOf } from "../src/mcp/doc-writer.js";
+import { createAgentToken, createMcpToken } from "../src/mcp/tokens.js";
+import { parseKnowledgeArgs } from "../src/mcp/tools.js";
+import { ensurePersonalSpace } from "../src/registry/personal-space.js";
+import type { SyncContext } from "../src/sync/hocuspocus.js";
+import { testAppDeps } from "./helpers/app.js";
+import { signUp, type TestUser } from "./helpers/auth.js";
+import { pool, resetDb } from "./helpers/db.js";
+import {
+  seedAgentParticipant,
+  seedFolder,
+  seedItemPrivate,
+  seedMember,
+  seedNote,
+  seedOrg,
+  seedShare,
+  seedVault,
+  seedVaultGrant,
+} from "./helpers/seed.js";
+
+/**
+ * Graph-aware retrieval (issue #203): one hop along wikilinks, link-valued
+ * properties and typed relationships from the top direct hits, scored below
+ * the page that led there; the capped ranking signals; and MCP
+ * `query_knowledge({ near })`. Every check runs keyword-only unless it says
+ * otherwise (no embeddings are turned on), so ranks are deterministic.
+ */
+
+function serverWithNoLiveDocs(): Server<SyncContext> {
+  return { hocuspocus: { documents: new Map() } } as unknown as Server<SyncContext>;
+}
+const docWriter = createDocWriter(serverWithNoLiveDocs());
+
+const MODEL = "claude-test";
+class FakeProvider implements AskProvider {
+  readonly model = MODEL;
+  requests: AskModelRequest[] = [];
+  async complete(req: AskModelRequest) {
+    this.requests.push(req);
+    return { text: JSON.stringify({ answer: "From the notes.", cited: [], suggestions: [] }), usage: { inputTokens: 1, outputTokens: 1 } };
+  }
+}
+const provider = new FakeProvider();
+const app = createApp(testAppDeps({ docWriter, askProvider: provider, askLimits: { perMinute: 1000 } }));
+
+async function http(user: TestUser, method: string, path: string, body?: unknown) {
+  const res = await app.fetch(
+    new Request(`http://local/api${path}`, {
+      method,
+      headers: { "content-type": "application/json", authorization: `Bearer ${user.token}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  );
+  return { status: res.status, body: (await res.json().catch(() => null)) as any };
+}
+
+let rpcId = 0;
+async function mcp(token: string, name: string, args: Record<string, unknown>) {
+  const res = await app.fetch(
+    new Request("http://local/api/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name, arguments: args } }),
+    }),
+  );
+  const body = (await res.json()) as any;
+  return { isError: (body.result?.isError ?? false) as boolean, data: body.result?.structuredContent as any, raw: JSON.stringify(body) };
+}
+
+/** Every signal read, whatever the defaults keep (readSignals skips a signal weighted 0). */
+const EVERY_SIGNAL: SignalWeights = { verified: 1, stale: 1, feedback: 1, usage: 1, structure: 1, recency: 1 };
+
+async function fixture() {
+  const owner = await signUp(`owner-${randomUUID()}@graph.test`, undefined, "Olive Owner");
+  const editor = await signUp(`editor-${randomUUID()}@graph.test`, undefined, "Dana Ruiz");
+  const member = await signUp(`member-${randomUUID()}@graph.test`, undefined, "Mo Member");
+  const org = await seedOrg("Graph", `graph-${randomUUID()}`);
+  await seedMember(org, owner.userId, "owner");
+  await seedMember(org, editor.userId, "member");
+  await seedMember(org, member.userId, "member");
+  await seedVaultGrant(org, "edit");
+  const vault = await seedVault(org);
+  const note = async (relPath: string, text: string, folderId: string | null = null, by = owner.userId) => {
+    const id = await seedNote(vault, folderId, relPath, by);
+    await pool.query("UPDATE notes SET title = NULL WHERE id = $1", [id]);
+    await docWriter.setContent(vault, id, text);
+    return id;
+  };
+  return { owner, editor, member, org, vault, note };
+}
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+async function searchAs(f: Fixture, user: TestUser, query: string, opts: { graph?: boolean; signals?: boolean; k?: number } = {}) {
+  const { live, approved } = await chunkReadingsFor(user.userId, f.vault);
+  return hybridSearch({
+    orgId: f.org,
+    vaultId: f.vault,
+    query,
+    k: opts.k ?? 20,
+    live,
+    approved,
+    graph: opts.graph ?? true,
+    signals: opts.signals ?? false,
+  });
+}
+
+beforeEach(async () => {
+  await resetDb();
+  resetPgvectorCache();
+  setRetrievalTuning(undefined);
+  provider.requests.length = 0;
+});
+afterEach(() => {
+  setRetrievalTuning(undefined);
+  setQueryEmbedderFactory(undefined);
+});
+afterAll(async () => {
+  await resetDb();
+});
+
+/** A page about the zephyr launch that points at three pages none of which say "zephyr". */
+async function linkedPages(f: Fixture) {
+  const seed = await f.note(
+    "Zephyr launch plan.md",
+    [
+      "---",
+      'related_to: ["[[Budget sheet]]"]',
+      'noam_relationships: ["depends_on:doc-vendors"]',
+      "---",
+      "# Zephyr launch plan",
+      "",
+      "The zephyr launch starts on Monday. Follow [[Runbook]] for the steps.",
+      "",
+    ].join("\n"),
+  );
+  const runbook = await f.note("Runbook.md", "# Runbook\n\nStep one: open the console and check the queue.\n");
+  const budget = await f.note("Budget sheet.md", "# Budget sheet\n\nTotals by quarter, in euros.\n");
+  const vendors = await f.note("Vendors.md", "---\nnoam_document_id: doc-vendors\n---\n# Vendors\n\nThe list of suppliers we pay.\n");
+  const other = await f.note("Zephyr retro.md", "# Zephyr retro\n\nWhat went well in the zephyr launch.\n");
+  const unlinked = await f.note("Orchard.md", "# Orchard\n\nApples and pears.\n");
+  return { seed, runbook, budget, vendors, other, unlinked };
+}
+
+describe("link resolution", () => {
+  it("path, then file name, then title; of two pages with the name, the one nearest the linking page", () => {
+    const faces = new Map([
+      ["gtm", { relPath: "Sales/GTM Ops/Templates/Deal desk request.md", title: "Deal desk request" }],
+      ["kb", { relPath: "Sales/Knowledge base/Templates/Deal desk request.md", title: "Deal desk request" }],
+      ["titled", { relPath: "Misc/x.md", title: "Office guide" }],
+    ]);
+    const keys = ["deal desk request", "sales/gtm ops/templates/deal desk request", "office guide", "missing"].map(linkKey);
+    const fromKb = resolveLinkKeys(keys, faces, "Sales/Knowledge base/Quotes/Quote checklist.md");
+    expect(fromKb.get("deal desk request")).toBe("kb");
+    // A full path names its page wherever the link is.
+    expect(fromKb.get("sales/gtm ops/templates/deal desk request")).toBe("gtm");
+    expect(fromKb.get("office guide")).toBe("titled");
+    expect(fromKb.has("missing")).toBe(false);
+    expect(resolveLinkKeys(keys, faces, "Sales/GTM Ops/Quote checklist.md").get("deal desk request")).toBe("gtm");
+    // Nothing nearer: the first by path.
+    expect(resolveLinkKeys(keys, faces, "Elsewhere.md").get("deal desk request")).toBe("gtm");
+    expect(linkKey("Runbook.md|the runbook")).toBe("runbook");
+    expect(linkKey(" Runbook#Steps ")).toBe("runbook");
+  });
+});
+
+describe("one hop from the top direct hits", () => {
+  it("follows a wikilink, a link-valued property and a typed relationship, each scored below its seed", async () => {
+    const f = await fixture();
+    const p = await linkedPages(f);
+    const r = await searchAs(f, f.member, "zephyr launch plan");
+    const ids = r.pages.map((x) => x.docId);
+    expect(ids[0]).toBe(p.seed);
+    const seedScore = r.pages[0].score;
+    const via = Object.fromEntries(r.pages.filter((x) => x.graph).map((x) => [x.docId, x.graph]));
+    expect(via[p.runbook]).toEqual({ fromDocId: p.seed, via: "link" });
+    expect(via[p.budget]).toEqual({ fromDocId: p.seed, via: "link" });
+    expect(via[p.vendors]).toEqual({ fromDocId: p.seed, via: "relationship" });
+    for (const id of [p.runbook, p.budget, p.vendors]) {
+      const page = r.pages.find((x) => x.docId === id)!;
+      expect(page.score).toBeLessThan(seedScore);
+      expect(page.score).toBeLessThanOrEqual(seedScore * GRAPH.belowSeed);
+      expect(page.passages).toEqual([]);
+    }
+    // A page nothing links to and nothing matched is never added.
+    expect(ids).not.toContain(p.unlinked);
+    // A direct hit keeps its own place and carries no graph mark.
+    expect(r.pages.find((x) => x.docId === p.other)?.graph).toBeUndefined();
+
+    // Off, the linked pages are not found at all: the hop is what found them.
+    const off = await searchAs(f, f.member, "zephyr launch plan", { graph: false });
+    for (const id of [p.runbook, p.budget, p.vendors]) expect(off.pages.map((x) => x.docId)).not.toContain(id);
+  });
+
+  it("keeps the top seeds in place and bounds the fan-out", async () => {
+    const f = await fixture();
+    const targets = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => f.note(`Target ${i}.md`, `# Target ${i}\n\nUnrelated words number ${i}.\n`)),
+    );
+    const hub = await f.note(
+      "Quasar hub.md",
+      `# Quasar hub\n\nThe quasar hub page.\n\n${targets.map((_, i) => `- [[Target ${i}]]`).join("\n")}\n`,
+    );
+    const second = await f.note("Quasar notes.md", "# Quasar notes\n\nMore about the quasar.\n");
+    // A weaker direct hit: a hub's neighbors still never pass it (every seed keeps its place).
+    const third = await f.note("Quasar log.md", `# Quasar log\n\n${"Log lines. ".repeat(40)}One quasar entry.\n`);
+    const r = await searchAs(f, f.member, "quasar hub");
+    const neighbors = r.pages.filter((x) => x.graph);
+    expect(neighbors.length).toBe(GRAPH.perSeed);
+    // Link order: the hub's first links.
+    expect(neighbors.map((x) => x.docId).sort()).toEqual(targets.slice(0, GRAPH.perSeed).sort());
+    // Every direct hit (the seeds) stays above every neighbor.
+    expect(r.pages.slice(0, 3).map((x) => x.docId).sort()).toEqual([hub, second, third].sort());
+    for (const n of neighbors) expect(n.score).toBeLessThan(Math.min(...r.pages.slice(0, 3).map((x) => x.score)));
+
+    // A caller with few slots (the Ask): neighbors come on top of k, never in a direct hit's place.
+    const { live, approved } = await chunkReadingsFor(f.member.userId, f.vault);
+    const base = { orgId: f.org, vaultId: f.vault, query: "quasar hub", live, approved, graph: true };
+    const four = await hybridSearch({ ...base, k: 4 });
+    expect(four.pages.filter((x) => !x.graph).length).toBe(3);
+    expect(four.pages.length).toBe(4);
+    const beyond = await hybridSearch({ ...base, k: 4, neighborsBeyondK: 2 });
+    expect(beyond.pages.filter((x) => !x.graph).map((x) => x.docId).sort()).toEqual([hub, second, third].sort());
+    expect(beyond.pages.filter((x) => x.graph).length).toBe(3);
+    // Neighbors ranked after the k-th direct hit never join.
+    const two = await hybridSearch({ ...base, k: 2, neighborsBeyondK: 2 });
+    expect(two.pages.map((x) => x.docId)).toEqual(r.pages.slice(0, 2).map((x) => x.docId));
+  });
+
+  it("reaches the linked page through web search, MCP search_notes and the Ask", async () => {
+    const f = await fixture();
+    const p = await linkedPages(f);
+    const web = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${encodeURIComponent("zephyr launch plan")}`);
+    expect(web.status).toBe(200);
+    expect(web.body.items.map((i: any) => i.docId)).toContain(p.runbook);
+    // An explicit operator still holds for neighbors: a linked page that says "console" is excluded.
+    const excluded = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${encodeURIComponent("zephyr launch -console")}`);
+    expect(excluded.body.items.map((i: any) => i.docId)).not.toContain(p.runbook);
+    expect(excluded.body.items.map((i: any) => i.docId)).toContain(p.budget);
+
+    const { token } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "reader");
+    const m = await mcp(token, "search_notes", { vaultId: f.vault, query: "zephyr launch plan" });
+    expect(m.isError, m.raw).toBe(false);
+    expect(m.data.results.find((h: any) => h.docId === p.runbook)).toMatchObject({ linkedFrom: p.seed, via: "link" });
+
+    const ask = await http(f.member, "POST", `/orgs/${f.org}/ask`, { question: "zephyr launch plan steps", vaultId: f.vault });
+    expect(ask.status, JSON.stringify(ask.body)).toBe(200);
+    expect(JSON.stringify(provider.requests)).toContain("open the console");
+  });
+});
+
+describe("traversal never reaches a page the caller cannot read", () => {
+  async function guarded(f: Fixture) {
+    const secret = await f.note("Secret plan.md", "# Secret plan\n\nThe walrus merger closes in May.\n", null, f.owner.userId);
+    await seedItemPrivate(f.org, "file", secret);
+    const space = await ensurePersonalSpace(f.vault, f.org, f.editor.userId);
+    if (!space.ok) throw new Error("no personal space");
+    const mine = await f.note(`${space.path}/Call prep.md`, "# Call prep\n\nThe walrus customer wants a discount.\n", space.folderId, f.editor.userId);
+    const folder = await seedFolder(f.vault, null, "Board", "Board");
+    await seedItemPrivate(f.org, "folder", folder);
+    await seedShare(f.org, "folder", folder, f.editor.userId, "view");
+    const board = await f.note("Board/Board minutes.md", "# Board minutes\n\nThe walrus vote passed.\n", folder);
+    const seed = await f.note(
+      "Gazelle overview.md",
+      "---\nrelated_to: [\"[[Board minutes]]\"]\n---\n# Gazelle overview\n\nThe gazelle program. See [[Secret plan]] and [[Call prep]].\n",
+    );
+    return { secret, mine, board, seed };
+  }
+
+  it("as a member who reads none of the targets: no id, title or text of them anywhere", async () => {
+    const f = await fixture();
+    const g = await guarded(f);
+    const r = await searchAs(f, f.member, "gazelle program");
+    expect(r.pages[0].docId).toBe(g.seed);
+    for (const id of [g.secret, g.mine, g.board]) expect(r.pages.map((x) => x.docId)).not.toContain(id);
+
+    const web = await http(f.member, "GET", `/vaults/${f.vault}/search?q=gazelle`);
+    const { token } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "reader");
+    const m = await mcp(token, "search_notes", { vaultId: f.vault, query: "gazelle program" });
+    const ask = await http(f.member, "POST", `/orgs/${f.org}/ask`, { question: "gazelle program", vaultId: f.vault });
+    expect(ask.status).toBe(200);
+    const seen = JSON.stringify([web.body, m.data, ask.body, provider.requests]);
+    for (const id of [g.secret, g.mine, g.board]) expect(seen).not.toContain(id);
+    expect(seen).not.toContain("walrus");
+  });
+
+  it("the person each page is shared with reaches it the same way (the guard is not vacuous)", async () => {
+    const f = await fixture();
+    const g = await guarded(f);
+    const editor = await searchAs(f, f.editor, "gazelle program");
+    const ids = editor.pages.map((x) => x.docId);
+    expect(ids).toContain(g.board);
+    expect(ids).toContain(g.mine);
+    expect(ids).not.toContain(g.secret);
+    // Shared with the owner by name: now it is theirs to reach.
+    await seedShare(f.org, "file", g.secret, f.owner.userId, "view");
+    const owner = await searchAs(f, f.owner, "gazelle program");
+    expect(owner.pages.map((x) => x.docId)).toContain(g.secret);
+  });
+});
+
+describe("published-only knowledge base readers", () => {
+  const SEED_PUBLISHED = "# Partner pricing\n\nSilver partners get a 12% margin. See [[Office guide]].\n";
+  const SEED_DRAFT = "# Partner pricing\n\nSilver partners get a 15% margin, plum. See [[Office guide]] and [[Roadmap]] and [[Gold tier]].\n";
+
+  async function kb() {
+    const f = await fixture();
+    await pool.query("DELETE FROM shares WHERE org_id = $1 AND resource_type = 'vault'", [f.org]);
+    await seedVaultGrant(f.org, "view");
+    const made = await http(f.owner, "POST", `/vaults/${f.vault}/knowledge-base`, {});
+    expect(made.status).toBe(201);
+    const kbFolder = made.body.folderId as string;
+    await seedShare(f.org, "folder", kbFolder, f.editor.userId, "edit");
+    const approve = async (id: string, text: string) =>
+      expect((await http(f.owner, "POST", `/notes/${id}/approvals`, { expectedRevision: revisionOf(text) })).status).toBe(201);
+    const OFFICE = "# Office guide\n\nThe main office is on the third floor.\n";
+    const office = await f.note("Knowledge base/Office guide.md", OFFICE, kbFolder, f.editor.userId);
+    await approve(office, OFFICE);
+    const ROADMAP = "# Roadmap\n\nQ3 ships the thing.\n";
+    const roadmap = await f.note("Knowledge base/Roadmap.md", ROADMAP, kbFolder, f.editor.userId);
+    await approve(roadmap, ROADMAP);
+    const gold = await f.note("Knowledge base/Gold tier.md", "# Gold tier\n\nUnpublished tangerine.\n", kbFolder, f.editor.userId);
+    const page = await f.note("Knowledge base/Partner pricing.md", SEED_PUBLISHED, kbFolder, f.editor.userId);
+    await approve(page, SEED_PUBLISHED);
+    await docWriter.setContent(f.vault, page, SEED_DRAFT);
+    // The office page's draft moved on too: a reader still sees its approved text and name.
+    await docWriter.setContent(f.vault, office, `${OFFICE}\nDraft: moving to the fifth floor, damson.\n`);
+    return { ...f, page, office, roadmap, gold };
+  }
+
+  it("follows the approved text's links only, never a link the draft added", async () => {
+    const f = await kb();
+    const r = await searchAs(f, f.member, "silver partners margin");
+    expect(r.pages[0]).toMatchObject({ docId: f.page, access: "published" });
+    const office = r.pages.find((x) => x.docId === f.office);
+    expect(office).toMatchObject({ access: "published", reading: "approved", graph: { fromDocId: f.page, via: "link" } });
+    const ids = r.pages.map((x) => x.docId);
+    expect(ids).not.toContain(f.roadmap);
+    expect(ids).not.toContain(f.gold);
+
+    // The editor reads the draft live and follows its links.
+    const editor = await searchAs(f, f.editor, "silver partners margin");
+    expect(editor.pages.map((x) => x.docId)).toContain(f.roadmap);
+  });
+
+  it("shows no draft text, title or time through web search, MCP or the Ask", async () => {
+    const f = await kb();
+    const web = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${encodeURIComponent("silver partners margin")}`);
+    const item = web.body.items.find((i: any) => i.docId === f.office);
+    expect(item).toMatchObject({ relPath: "Knowledge base/Office guide.md", approval: "approved", freshness: null });
+    expect(item.snippet.text).toContain("third floor");
+    const { token } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "reader");
+    const m = await mcp(token, "search_notes", { vaultId: f.vault, query: "silver partners margin" });
+    expect(m.data.results.find((h: any) => h.docId === f.office)).toMatchObject({ access: "published", linkedFrom: f.page });
+    const ask = await http(f.member, "POST", `/orgs/${f.org}/ask`, { question: "silver partners margin", vaultId: f.vault });
+    expect(ask.status).toBe(200);
+    const seen = JSON.stringify([web.body, m.data, ask.body, provider.requests]);
+    for (const d of ["15%", "plum", "damson", "fifth floor", "tangerine", f.roadmap, f.gold]) expect(seen).not.toContain(d);
+  });
+
+  it("dates a published-only page by its approval, never the draft's last edit", async () => {
+    const f = await kb();
+    await pool.query("UPDATE note_approvals SET approved_at = now() - interval '200 days' WHERE doc_id = $1", [f.office]);
+    await pool.query("UPDATE notes SET last_edited_at = now() WHERE id = $1", [f.office]);
+    const page = (access: "live" | "published") => [{ docId: f.office, access, reading: "approved" as const, relPath: "Knowledge base/Office guide.md", title: "Office guide" }];
+    const read = async (access: "live" | "published") =>
+      (await readSignals({ vaultId: f.vault, orgId: f.org, query: "latest office news", pages: page(access), live: new Set(), weights: EVERY_SIGNAL, db: pool })).get(f.office)!;
+    expect((await read("published")).recency).toBeLessThan(0.01);
+    expect((await read("live")).recency).toBeGreaterThan(0.99);
+  });
+});
+
+describe("ranking signals", () => {
+  const ALL: SignalWeights = { verified: 1, stale: 1, feedback: 1, usage: 1, structure: 1, recency: 1 };
+
+  it("cap every adjustment at SIGNAL_CAP of the page's relevance", () => {
+    expect(signalFactor({ verified: 1, stale: 0, feedback: 1, usage: 1, structure: 1, recency: 1 }, ALL)).toBe(1 + SIGNAL_CAP);
+    expect(signalFactor({ verified: 0, stale: -1, feedback: -1, usage: 0, structure: 0, recency: 0 }, ALL)).toBe(1 - SIGNAL_CAP);
+    // Graph neighbors never reach their seed, whatever their signals and its.
+    expect(GRAPH.belowSeed * (1 + SIGNAL_CAP)).toBeLessThan(1 - SIGNAL_CAP);
+  });
+
+  it("a popular, much-linked, well-rated page never outranks the page that matches better", async () => {
+    const f = await fixture();
+    const best = await f.note("Quokka care.md", "# Quokka care\n\nQuokka care: feed the quokka twice a day.\n");
+    const popular = await f.note("Zoo handbook.md", `# Zoo handbook\n\n${"General zoo rules and opening hours. ".repeat(30)}A quokka lives here.\n`);
+    const nothing = await f.note("Penguins.md", "# Penguins\n\nFish at noon.\n");
+    // Everything for the weaker page and the one that does not match at all.
+    for (let i = 0; i < 15; i++) await f.note(`Ref ${i}.md`, `# Ref ${i}\n\nSee [[Zoo handbook]] and [[Penguins]].\n`);
+    for (const doc of [popular, nothing]) {
+      await pool.query(
+        `INSERT INTO page_view_days (doc_id, user_id, vault_id, day, views)
+         SELECT $1, u, $2, current_date - d, 50 FROM unnest($3::text[]) u, generate_series(0, 20) d`,
+        [doc, f.vault, [f.owner.userId, f.editor.userId, f.member.userId]],
+      );
+      await pool.query(
+        `INSERT INTO page_feedback (doc_id, user_id, vault_id, helpful) SELECT $1, u, $2, true FROM unnest($3::text[]) u`,
+        [doc, f.vault, [f.owner.userId, f.editor.userId, f.member.userId]],
+      );
+    }
+    await pool.query(
+      `INSERT INTO page_feedback (doc_id, user_id, vault_id, helpful) SELECT $1, u, $2, false FROM unnest($3::text[]) u`,
+      [best, f.vault, [f.owner.userId, f.editor.userId, f.member.userId]],
+    );
+    // Every signal at full weight: the most the cap allows, for the weaker page and against the better one.
+    setRetrievalTuning({ graph: null, weights: EVERY_SIGNAL });
+    const r = await searchAs(f, f.member, "quokka care", { signals: true });
+    const ids = r.pages.map((x) => x.docId);
+    expect(ids.indexOf(best)).toBeLessThan(ids.indexOf(popular));
+    // Signals never retrieve: the page with no matching word is not in the results.
+    expect(ids).not.toContain(nothing);
+    const plain = await searchAs(f, f.member, "quokka care", { signals: false });
+    expect(plain.pages.map((x) => x.docId)).toEqual(ids);
+  });
+
+  it("break a relevance tie: not helpful and stale go below, helpful and approved above", async () => {
+    const f = await fixture();
+    const text = (n: string) => `# Ibex ${n}\n\nThe ibex guide covers the ibex trail.\n`;
+    const make = async (n: string) => f.note(`${n}/Ibex guide.md`, text(n), await seedFolder(f.vault, null, n, n));
+    const a = await make("A");
+    const b = await make("B");
+    // Identical text, so identical relevance; check the tie first.
+    const tie = await searchAs(f, f.member, "ibex trail", { graph: false });
+    expect(tie.pages.find((x) => x.docId === a)!.score).toBe(tie.pages.find((x) => x.docId === b)!.score);
+    // The docId tie-break would put the smaller id first: make the signals disagree with it.
+    const [first, second] = a < b ? [a, b] : [b, a];
+    setRetrievalTuning({ graph: null, weights: { ...NO_SIGNALS, feedback: 0.002 } });
+    await pool.query(
+      `INSERT INTO page_feedback (doc_id, user_id, vault_id, helpful) SELECT $1, u, $2, false FROM unnest($3::text[]) u`,
+      [first, f.vault, [f.owner.userId, f.editor.userId]],
+    );
+    let r = await searchAs(f, f.member, "ibex trail", { signals: true, graph: false });
+    expect(r.pages.map((x) => x.docId).slice(0, 2)).toEqual([second, first]);
+
+    await pool.query("DELETE FROM page_feedback");
+    setRetrievalTuning({ graph: null, weights: { ...NO_SIGNALS, stale: 0.002 } });
+    await pool.query("INSERT INTO governance_policies (org_id) VALUES ($1) ON CONFLICT DO NOTHING", [f.org]);
+    await pool.query(
+      `INSERT INTO note_freshness (doc_id, org_id, vault_id, state, reasons) VALUES ($1, $2, $3, 'stale', '{no_edit}')`,
+      [first, f.org, f.vault],
+    );
+    r = await searchAs(f, f.member, "ibex trail", { signals: true, graph: false });
+    expect(r.pages.map((x) => x.docId).slice(0, 2)).toEqual([second, first]);
+
+    // Approved (live text = the approval) lifts the other way.
+    await pool.query("DELETE FROM note_freshness");
+    setRetrievalTuning({ graph: null, weights: { ...NO_SIGNALS, verified: 0.002 } });
+    expect((await http(f.owner, "POST", `/notes/${second}/approvals`, { expectedRevision: revisionOf(text(second === a ? "A" : "B")) })).status).toBe(201);
+    r = await searchAs(f, f.member, "ibex trail", { signals: true, graph: false });
+    expect(r.pages.map((x) => x.docId).slice(0, 2)).toEqual([second, first]);
+  });
+
+  it("count only links from pages the caller reads live, and only what everyone did", async () => {
+    const f = await fixture();
+    const target = await f.note("Target.md", "# Target\n\nA target page.\n");
+    const hidden = await f.note("Hidden.md", "# Hidden\n\n[[Target]]\n");
+    await seedItemPrivate(f.org, "file", hidden);
+    await seedShare(f.org, "file", hidden, f.owner.userId, "view");
+    await f.note("Open.md", "# Open\n\n[[Target]]\n");
+    const pages = [{ docId: target, access: "live" as const, reading: "live" as const, relPath: "Target.md", title: "Target" }];
+    const as = async (user: TestUser) => {
+      const { live } = await chunkReadingsFor(user.userId, f.vault);
+      return (await readSignals({ vaultId: f.vault, orgId: f.org, query: "target", pages, live, weights: EVERY_SIGNAL, db: pool })).get(target)!;
+    };
+    const member = await as(f.member);
+    const owner = await as(f.owner);
+    expect(member.structure).toBeCloseTo(Math.log1p(1) / Math.log1p(20), 6);
+    expect(owner.structure).toBeCloseTo(Math.log1p(2) / Math.log1p(20), 6);
+  });
+
+  it("skip recency unless the question is about time", async () => {
+    const f = await fixture();
+    const id = await f.note("Notes.md", "# Notes\n\nSome notes.\n");
+    const pages = [{ docId: id, access: "live" as const, reading: "live" as const, relPath: "Notes.md", title: "Notes" }];
+    const read = async (q: string) =>
+      (await readSignals({ vaultId: f.vault, orgId: f.org, query: q, pages, live: new Set([id]), weights: EVERY_SIGNAL, db: pool })).get(id)!;
+    expect((await read("what are the notes")).recency).toBe(0);
+    expect((await read("what changed in the notes this week")).recency).toBeGreaterThan(0.9);
+  });
+});
+
+describe("query_knowledge({ near })", () => {
+  async function projects(f: Fixture) {
+    const alpha = await f.note(
+      "Alpha project.md",
+      "---\ntype: project\nnoam_relationships: [\"depends_on:doc-eps\"]\n---\n# Alpha project\n\nThe kestrel migration plan. Owner notes in [[Gamma project]].\n",
+    );
+    const meeting = await f.note("Kestrel sync.md", "---\ntype: meeting\n---\n# Kestrel sync\n\nKestrel migration notes from the sync.\n");
+    const gamma = await f.note("Gamma project.md", "---\ntype: project\n---\n# Gamma project\n\nOrchard budget.\n");
+    const delta = await f.note("Delta project.md", "---\ntype: project\n---\n# Delta project\n\nThe old kestrel migration, retired.\n");
+    const eps = await f.note("Epsilon.md", "---\nnoam_document_id: doc-eps\ntype: project\n---\n# Epsilon\n\nKestrel checklist.\n");
+    const zeta = await f.note("Zeta project.md", "---\ntype: project\n---\n# Zeta project\n\nKestrel side quest.\n");
+    const secret = await f.note("Secret project.md", "---\ntype: project\n---\n# Secret project\n\nThe kestrel migration budget.\n");
+    await seedItemPrivate(f.org, "file", secret);
+    // Retired: governed workspace, the page is obsolete.
+    await pool.query("INSERT INTO governance_policies (org_id) VALUES ($1) ON CONFLICT DO NOTHING", [f.org]);
+    await pool.query("INSERT INTO note_lifecycle (doc_id, org_id, state) VALUES ($1, $2, 'obsolete')", [delta, f.org]);
+    return { alpha, meeting, gamma, delta, eps, zeta, secret };
+  }
+  const where = [{ propertyId: "type", op: "eq", value: "project" }];
+
+  it("seeds from hybrid search, applies the filters and one hop, best first, and leaves obsolete and unreadable pages out", async () => {
+    const f = await fixture();
+    const p = await projects(f);
+    const { token } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "reader");
+    const r = await mcp(token, "query_knowledge", { vaultId: f.vault, near: "kestrel migration plan", where, consistency: "allow-stale" });
+    expect(r.isError, r.raw).toBe(false);
+    const ids = r.data.items.map((i: any) => i.docId);
+    // Alpha matches best; Gamma is there only through Alpha's link.
+    expect(ids[0]).toBe(p.alpha);
+    expect(ids).toContain(p.gamma);
+    expect(ids).not.toContain(p.meeting); // filtered by type
+    expect(ids).not.toContain(p.delta); // obsolete
+    expect(ids).not.toContain(p.secret); // unreadable
+    expect(r.raw).not.toContain("retired");
+    expect(r.data.count).toBe(ids.length);
+
+    // Without near, the same filter lists every readable project in docId order.
+    const all = await mcp(token, "query_knowledge", { vaultId: f.vault, where, consistency: "allow-stale" });
+    expect(all.data.items.map((i: any) => i.docId)).toEqual([p.alpha, p.gamma, p.eps, p.zeta].sort());
+  });
+
+  it("narrows a traversal to the near candidates, and pages through them in rank order", async () => {
+    const f = await fixture();
+    const p = await projects(f);
+    const { token } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "reader");
+    const t = await mcp(token, "query_knowledge", {
+      vaultId: f.vault,
+      near: "kestrel",
+      traverse: { fromDocId: p.alpha, relationshipIds: ["depends_on"], direction: "outgoing", maxDepth: 1 },
+      consistency: "allow-stale",
+    });
+    expect(t.isError, t.raw).toBe(false);
+    expect(t.data.items.map((i: any) => i.docId)).toEqual([p.eps]);
+
+    const whole = await mcp(token, "query_knowledge", { vaultId: f.vault, near: "kestrel", where, consistency: "allow-stale" });
+    expect(whole.data.items.length).toBeGreaterThan(2);
+    const paged: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await mcp(token, "query_knowledge", {
+        vaultId: f.vault,
+        near: "kestrel",
+        where,
+        limit: 1,
+        consistency: "allow-stale",
+        ...(cursor ? { cursor } : {}),
+      });
+      expect(page.isError, page.raw).toBe(false);
+      paged.push(...page.data.items.map((i: any) => i.docId));
+      cursor = page.data.nextCursor ?? undefined;
+    } while (cursor);
+    expect(paged).toEqual(whole.data.items.map((i: any) => i.docId));
+  });
+
+  it("keeps to the token's scope and workspace", async () => {
+    const f = await fixture();
+    const p = await projects(f);
+    const folder = await seedFolder(f.vault, null, "Scoped", "Scoped");
+    const inside = await f.note("Scoped/Kestrel scoped.md", "---\ntype: project\n---\n# Kestrel scoped\n\nKestrel migration inside the scope.\n", folder);
+    const agent = await seedAgentParticipant(f.org, "Helper", f.member.userId);
+    const { token } = await createAgentToken({
+      organizationId: f.org,
+      mintedBy: f.member.userId,
+      participantId: agent,
+      name: "scoped",
+      scopes: [{ resourceType: "folder", resourceId: folder, permission: "view" }],
+    });
+    const r = await mcp(token, "query_knowledge", { vaultId: f.vault, near: "kestrel migration plan", consistency: "allow-stale" });
+    expect(r.isError, r.raw).toBe(false);
+    expect(r.data.items.map((i: any) => i.docId)).toEqual([inside]);
+    expect(r.raw).not.toContain(p.alpha);
+
+    const other = await fixture();
+    const { token: outsider } = await createMcpToken({ userId: other.member.userId, organizationId: other.org }, "outsider");
+    const o = await mcp(outsider, "query_knowledge", { vaultId: f.vault, near: "kestrel", consistency: "allow-stale" });
+    expect(o.isError).toBe(true);
+    expect(o.raw).not.toContain(p.alpha);
+  });
+
+  it("is the MCP tool's alone: the HTTP route and other parsers refuse near", async () => {
+    const f = await fixture();
+    const res = await http(f.member, "POST", `/vaults/${f.vault}/knowledge/query`, { near: "kestrel" });
+    expect(res.status).toBe(400);
+    expect(() => parseKnowledgeArgs({ vaultId: "v", near: "kestrel" })).toThrow(/near/);
+    expect(parseKnowledgeArgs({ vaultId: "v", near: "kestrel" }, { near: true }).query.near).toBe("kestrel");
+    expect(() => parseKnowledgeArgs({ vaultId: "v", near: "   " }, { near: true })).toThrow(/near/);
+    expect(() => parseKnowledgeArgs({ vaultId: "v", near: "x".repeat(1001) }, { near: true })).toThrow(/near/);
+  });
+
+  it("never sends a tainted run's query to an external embedder a managed space forbids", async (ctx) => {
+    if (!(await pgvectorAvailable())) ctx.skip("needs pgvector (without it no query is ever embedded)");
+    const f = await fixture();
+    const EMB_MODEL = "emb-external";
+    const EMB_URL = "https://embeddings.example.test/v1";
+    const hr = await seedFolder(f.vault, null, "HR", "HR");
+    const remote = await f.note("HR/Remote work.md", "---\ntype: policy\n---\n# Remote work\n\nThe heron stipend is six hundred.\n", hr);
+    await f.note("Sales/Pricing.md", "---\ntype: policy\n---\n# Pricing\n\nThe heron discount needs approval.\n");
+    await pool.query("INSERT INTO egress_allowlist (org_id, kind, name) VALUES ($1, 'model', $2), ($1, 'model', $3)", [f.org, MODEL, EMB_MODEL]);
+    await pool.query("INSERT INTO managed_folders (folder_id, org_id, allowed_models) VALUES ($1, $2, $3)", [hr, f.org, [MODEL]]);
+    await pool.query(
+      `INSERT INTO embedding_settings (org_id, enabled, adapter, model, base_url, dim, fingerprint, reembed_required)
+       VALUES ($1, true, 'openai', $2, $3, 64, $4, false)
+       ON CONFLICT (org_id) DO UPDATE SET enabled = true, adapter = 'openai', model = $2, base_url = $3, dim = 64,
+         fingerprint = $4, reembed_required = false`,
+      [f.org, EMB_MODEL, EMB_URL, fingerprintOf("openai", EMB_MODEL, 64, EMB_URL)],
+    );
+    const sent: string[] = [];
+    const external: EmbedderFactory = (spec) => {
+      const inner = createHashedEmbedder({ dim: spec.dim, adapter: spec.adapter, model: spec.model, baseUrl: spec.baseUrl, isExternal: true });
+      return { ...inner, embed: async (texts: string[], o?: EmbedOptions) => (sent.push(...texts), inner.embed(texts, o)) };
+    };
+    setQueryEmbedderFactory(external);
+    const { token } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "agent");
+    const near = { vaultId: f.vault, near: "heron policy", where: [{ propertyId: "type", op: "eq", value: "policy" }], consistency: "allow-stale" };
+    // Untainted: the query is embedded (control).
+    expect((await mcp(token, "query_knowledge", near)).isError).toBe(false);
+    expect(sent.length).toBe(1);
+    // After reading the managed page, the run's next query stays on keywords.
+    expect((await mcp(token, "read_note", { docId: remote })).isError).toBe(false);
+    sent.length = 0;
+    const after = await mcp(token, "query_knowledge", near);
+    expect(after.isError, after.raw).toBe(false);
+    expect(sent).toEqual([]);
+    expect(after.data.items.map((i: any) => i.docId)).toContain(remote);
+    const { rows } = await pool.query(
+      "SELECT outcome, reason, tool FROM egress_audit WHERE org_id = $1 AND action = 'embed' AND destination = $2",
+      [f.org, `model:${EMB_MODEL}`],
+    );
+    expect(rows).toContainEqual(expect.objectContaining({ outcome: "refused", reason: "model_not_approved", tool: "query_knowledge" }));
+  });
+});

@@ -1021,6 +1021,8 @@ export async function mcpQueryEmbedCheck(
   contextDocIds: string[],
   model: string,
   db: Queryable = defaultPool,
+  /** The tool its audit rows name. */
+  tool = "search_notes",
 ): Promise<{ beforeSend: () => Promise<void> } | null> {
   // Owner of each space: its managed row, else its folder's vault, else (the
   // folder is gone) the workspace the run was in when it touched it.
@@ -1041,7 +1043,7 @@ export async function mcpQueryEmbedCheck(
   const principal: EgressPrincipal = { kind: "mcp", auth };
   const destination: EgressDestination = { type: "model", name: model };
   const audit = (entry: { orgId?: string; docIds: string[]; managedFolderIds: string[]; outcome: "allowed" | "refused"; reason?: string }) =>
-    recordEgress({ principal, action: "embed", destination: destinationString(destination), tool: "search_notes", ...entry }, db);
+    recordEgress({ principal, action: "embed", destination: destinationString(destination), tool, ...entry }, db);
   const own = rows.filter((r) => r.org_id === auth.organizationId);
 
   // Another workspace's spaces first, each by its own rules.
@@ -1085,7 +1087,7 @@ export async function mcpQueryEmbedCheck(
   const decision = await egressCheck(principal, contextDocIds, destination, {
     action: "embed",
     managedFolderIds: own.map((r) => r.managed_folder_id),
-    tool: "search_notes",
+    tool,
     audit: false,
     db,
   });

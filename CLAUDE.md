@@ -1358,6 +1358,28 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   search in `graph.ts`, on the same ranking and sets (published-only pages, no hidden kinds). `GET /api/vaults/:vaultId/personal-space`
   returns `{ folderId, path }` or 404 `no_personal_space` and never creates (`findPersonalSpace`). Proofs:
   `tests/search-api.test.ts`, `tests/hybrid-search.test.ts`; latency `pnpm run bench:hybrid` (opt-in).
+  **Graph-aware retrieval** (#203): web search, MCP `search_notes` and the Ask (`hybridSearch` `graph` +
+  `signals`) follow ONE hop from the top `GRAPH.seeds` (3) direct hits along `[[wikilinks]]` (`note_links`, which
+  holds link-valued properties too) and typed relationships (`note_relationships`), at most `perSeed` (3) per seed
+  and `max` (6) per search, the query's own matches first (`index/graph-expansion.ts`). A neighbor is resolved
+  ONLY among the pages the search runs over (after every gate, hidden kind and web operator), so an unreadable
+  target is never reached; of two pages with the linked name, the one nearest the linking page; a published-only
+  seed follows its current approval's links only, and a published-only neighbor is matched by its approved name
+  and needs an approval. The neighbors are one more fused RRF list, each capped at `belowSeed` (0.98) of the
+  LOWEST seed's score, so the top direct hits keep their places (`search_notes` marks a neighbor `linkedFrom` +
+  `via`); the Ask takes up to `ASK_LINKED_BEYOND_K` (3) neighbors ON TOP of its six direct sources
+  (`hybridSearch` `neighborsBeyondK`), since in its six slots a neighbor cost a multi-page answer its second page.
+  Then the ranking signals (`index/ranking-signals.ts`): helpful votes, views (180 days, decayed over 90) and recency
+  for time questions only (a published-only page by its approval's time) are on; `verified` (approved text served), `stale` and `structure` (inbound links from pages the caller reads live) are
+  implemented and tested but weighted 0, because the ablation found each cost a kind of question
+  (`DEFAULT_SIGNAL_WEIGHTS`). Workspace-wide aggregates over pages already retrieved, a multiplier within
+  ±`SIGNAL_CAP` (0.5%), so they only break near-ties; page ranks are competition ranks, so a true tie stays one. MCP
+  `query_knowledge` takes `near` (≤ 1000 chars): its candidates are what `search_notes` would rank for that text
+  inside the tool's readable set (same search set, `mcpQueryEmbedCheck` with tool `query_knowledge`, graph,
+  signals; `QUERY_KNOWLEDGE_NEAR_K` 200), then `where` / `traverse` / `text` narrow them and results come in rank
+  order (a cursor binds to that order); `parseKnowledgeArgs` refuses `near` for every other caller (the HTTP
+  `knowledge/query` route, factory selectors). Ablation: `RETRIEVAL_EVAL_ABLATION=1 pnpm run eval:retrieval`.
+  Proofs: `tests/graph-retrieval.test.ts`.
   **Saved filters** (migration 052; `filters/`, `http/routes/filters.ts`; the web's Filters group and window
   are its UI). `saved_filters` holds a person's own filters per (vault, user): a name (1–60, unique per person
   case-insensitively) and 1–8 rules `{ field, op, value }`, all of which a page must meet. Fields `type`, `team`,

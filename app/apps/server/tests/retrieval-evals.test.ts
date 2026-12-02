@@ -11,7 +11,8 @@ import { pool, resetDb } from "./helpers/db.js";
 import { chunkEmbedderChoice, configuredEmbedder, indexWith, restoreLocalEmbedder } from "./evals/retrieval/embedder.js";
 import { updateEmbeddingSettings } from "../src/index/embedding-settings.js";
 import { createEmbeddingWorker } from "../src/index/embedding-worker.js";
-import { setQueryEmbedderFactory } from "../src/index/hybrid-search.js";
+import { GRAPH, setQueryEmbedderFactory, setRetrievalTuning, type GraphTuning } from "../src/index/hybrid-search.js";
+import { DEFAULT_SIGNAL_WEIGHTS, NO_SIGNALS, type SignalWeights } from "../src/index/ranking-signals.js";
 import { pgvectorAvailable } from "../src/index/vector-index.js";
 import { GOLD, GOLD_ASKER, goldPages, PERMISSION_CASES, type EntryPoint, type GoldQuestion } from "./evals/retrieval/gold.js";
 import { enqueueChunkBackfill, runChunkBackfill } from "../src/index/chunk-backfill.js";
@@ -53,6 +54,12 @@ import { APPROVED_MODEL, seedEvalWorkspace, UNAPPROVED_MODEL, type EvalWorkspace
  *   RETRIEVAL_EVAL_ASK=anthropic                the real Ask model (ASK_ANTHROPIC_API_KEY, ASK_MODEL)
  *   RETRIEVAL_EVAL_DISTRACTORS=<n>              Team Journal notes around the handbook (default 400)
  *   RETRIEVAL_EVAL_REPORT=<file>                also write the report there
+ *   RETRIEVAL_EVAL_RANKS=<file>                 also write each question's rank and top ten (JSON)
+ *   RETRIEVAL_EVAL_GRAPH=off                    no graph expansion (#203 ablation)
+ *   RETRIEVAL_EVAL_SIGNALS=none | trust,usage   no ranking signals, or only these at their default weights
+ *   RETRIEVAL_EVAL_ABLATION=1                   also measure graph and each signal on/off on THIS seeded
+ *                                               workspace (one table; runs are not comparable to each other,
+ *                                               since every seed draws new ids and times)
  *
  * The permission cases, and the Ask answering approved-only questions from the
  * approved text, are hard assertions on every run. The metric floors
@@ -61,6 +68,17 @@ import { APPROVED_MODEL, seedEvalWorkspace, UNAPPROVED_MODEL, type EvalWorkspace
  */
 
 const DISTRACTORS = Number(process.env.RETRIEVAL_EVAL_DISTRACTORS ?? 400);
+/** The #203 ablation switches: graph expansion and each ranking signal, on by default. */
+const GRAPH_ON = process.env.RETRIEVAL_EVAL_GRAPH !== "off";
+const ABLATION = process.env.RETRIEVAL_EVAL_ABLATION === "1";
+const SIGNALS: SignalWeights = (() => {
+  const v = process.env.RETRIEVAL_EVAL_SIGNALS;
+  if (!v) return DEFAULT_SIGNAL_WEIGHTS;
+  const keep = new Set(v === "none" ? [] : v.split(","));
+  return Object.fromEntries(
+    (Object.keys(NO_SIGNALS) as Array<keyof SignalWeights>).map((k) => [k, keep.has(k) ? DEFAULT_SIGNAL_WEIGHTS[k] : 0]),
+  ) as unknown as SignalWeights;
+})();
 const REAL_ASK = process.env.RETRIEVAL_EVAL_ASK === "anthropic";
 const OPTED_IN = REAL_ASK || !!(process.env.RETRIEVAL_EVAL_EMBEDDER && process.env.RETRIEVAL_EVAL_EMBEDDER !== "local");
 const ASK_MODEL = REAL_ASK ? process.env.ASK_MODEL || DEFAULT_ASK_MODEL : APPROVED_MODEL;
@@ -78,11 +96,14 @@ const SLOW = OPTED_IN ? 1_800_000 : 120_000;
  * hashed stand-in: web 0.91 / 0.71, MCP 0.91 / 0.71, Ask 0.88 / 0.71, cite
  * support 0.72; with the built-in model (opt-in) 0.95 / 0.84–0.86 on all three,
  * above both keyword-only and vector-only chunks.
+ * Graph expansion + ranking signals (#203), hashed stand-in: web 0.91 / 0.73,
+ * MCP 0.93 / 0.74, Ask 0.91 / 0.73, cite support 0.72 (from 0.91 / 0.70,
+ * 0.91 / 0.72, 0.88 / 0.72 on the same workspace with both off).
  */
 const FLOORS: Record<EntryPoint, { recall10: number; mrr: number; citeSupport?: number }> = {
-  web: { recall10: 0.86, mrr: 0.66 },
-  mcp: { recall10: 0.86, mrr: 0.66 },
-  ask: { recall10: 0.83, mrr: 0.66, citeSupport: 0.67 },
+  web: { recall10: 0.86, mrr: 0.68 },
+  mcp: { recall10: 0.88, mrr: 0.69 },
+  ask: { recall10: 0.86, mrr: 0.68, citeSupport: 0.67 },
   chunks: { recall10: 0.88, mrr: 0.78 },
   vectors: { recall10: 0.69, mrr: 0.49 },
 };
@@ -134,6 +155,7 @@ describe("retrieval evals", () => {
     vectorsOn = await pgvectorAvailable();
     // Every entry point embeds its query with the same embedder the chunks were filled with.
     setQueryEmbedderFactory(chunkEmbedder.factory);
+    setRetrievalTuning({ graph: GRAPH_ON ? GRAPH : null, weights: SIGNALS });
     await updateEmbeddingSettings(ws.orgId, { enabled: true, ...chunkEmbedder.patch }, "retrieval-eval");
     await createEmbeddingWorker({
       factory: chunkEmbedder.factory,
@@ -158,11 +180,13 @@ describe("retrieval evals", () => {
     corpus =
       `${ws.noteCount} notes, ${DISTRACTORS} synthetic distractors, embedder ${real?.name ?? "local hashed bag-of-words"}, ` +
       `Ask model ${REAL_ASK ? ASK_MODEL : "deterministic extractive reader"}, ` +
-      `chunk vectors ${vectorsOn ? chunkEmbedder.name : "off (no pgvector)"}`;
+      `chunk vectors ${vectorsOn ? chunkEmbedder.name : "off (no pgvector)"}, ` +
+      `graph ${GRAPH_ON ? "on" : "off"}, signals ${Object.entries(SIGNALS).filter(([, w]) => w > 0).map(([k]) => k).join("+") || "none"}`;
   }, 600_000);
 
   afterAll(async () => {
     setQueryEmbedderFactory(undefined);
+    setRetrievalTuning(undefined);
     restoreLocalEmbedder();
     await resetDb();
   });
@@ -382,6 +406,11 @@ describe("retrieval evals", () => {
       const text = report({ summaries, rows, permissions, corpus });
       process.stdout.write(`\n${text}\n\n${misses(rows)}\n`);
       if (process.env.RETRIEVAL_EVAL_REPORT) writeFileSync(process.env.RETRIEVAL_EVAL_REPORT, `${text}\n\n${misses(rows)}\n`);
+      // Per question and entry point: its reciprocal rank and top ten, to see what an ablation moved.
+      if (process.env.RETRIEVAL_EVAL_RANKS) {
+        const ranks = rows.map((r) => ({ id: r.question.id, entry: r.entry, rr: r.rr, top: r.run.ranked.slice(0, 10) }));
+        writeFileSync(process.env.RETRIEVAL_EVAL_RANKS, JSON.stringify({ paths: Object.fromEntries([...ws.docIdByPath].map(([p, id]) => [id, p])), ranks }));
+      }
 
       // Hard: an approved-only page reaches the model as its approved text, never its draft.
       expect(draftProblems).toEqual([]);
@@ -417,5 +446,67 @@ describe("retrieval evals", () => {
       }
     },
     SLOW,
+  );
+  it.runIf(ABLATION)(
+    "ablation: graph expansion and each ranking signal, on one workspace",
+    async () => {
+      // Each signal alone at a trial weight (the default's when it has one), so a signal kept at 0 is still measured.
+      const TRIAL: SignalWeights = { verified: 0.002, stale: 0.002, feedback: 0.002, usage: 0.002, structure: 0.001, recency: 0.003 };
+      const only = (k: keyof SignalWeights): SignalWeights => ({ ...NO_SIGNALS, [k]: DEFAULT_SIGNAL_WEIGHTS[k] || TRIAL[k] });
+      const configs: Array<{ name: string; graph: GraphTuning | null; weights: SignalWeights }> = [
+        { name: "graph off, no signals (#202)", graph: null, weights: NO_SIGNALS },
+        { name: "graph below its own seed, no signals", graph: { ...GRAPH, belowAllSeeds: false }, weights: NO_SIGNALS },
+        { name: "graph below all seeds, no signals", graph: { ...GRAPH, belowAllSeeds: true }, weights: NO_SIGNALS },
+        ...(Object.keys(NO_SIGNALS) as Array<keyof SignalWeights>).map((k) => ({ name: `graph + ${k}`, graph: GRAPH, weights: only(k) })),
+        { name: "graph + default signals", graph: GRAPH, weights: DEFAULT_SIGNAL_WEIGHTS },
+        { name: "no graph + default signals", graph: null, weights: DEFAULT_SIGNAL_WEIGHTS },
+      ];
+      const kinds = ["exact", "paraphrase", "multi", "linked", "approved"] as const;
+      const lines = [
+        "| Config | Entry | recall@10 | MRR@10 | " + kinds.map((k) => `${k} R@10 / MRR`).join(" | ") + " |",
+        "| --- | --- | ---: | ---: | " + kinds.map(() => "---:").join(" | ") + " |",
+      ];
+      const lena = GOLD_ASKER;
+      const dump: Record<string, Array<{ id: string; entry: string; rr: number; top: string[] }>> = {};
+      try {
+        for (const c of configs) {
+          setRetrievalTuning({ graph: c.graph, weights: c.weights });
+          const rows: Scored[] = [];
+          for (const q of GOLD) {
+            // Many configs over one minute would exhaust the MCP read budget (calls per minute): age this run's calls.
+            await pool.query("UPDATE mcp_audit SET at = at - interval '1 day' WHERE at > now() - interval '1 hour'");
+            const facts = factDocsOf(q);
+            rows.push(score(q, "web", facts, await webSearch(app, ws.people[lena].token, ws.vaultId, q.question)));
+            rows.push(score(q, "mcp", facts, await mcpSearch(app, ws.mcpTokens[lena], ws.vaultId, q.question)));
+            rows.push(score(q, "ask", facts, await ask(app, goldAsk, ws.people[lena].token, asker(lena), q.question)));
+          }
+          dump[c.name] = rows.map((r) => ({ id: r.question.id, entry: r.entry, rr: r.rr, top: r.run.ranked.slice(0, 10) }));
+          for (const e of ["web", "mcp", "ask"] as const) {
+            const rs = rows.filter((r) => r.entry === e);
+            const m = (xs: Scored[], f: (r: Scored) => number) => (xs.reduce((a, r) => a + f(r), 0) / xs.length).toFixed(2);
+            lines.push(
+              `| ${c.name} | ${e} | ${m(rs, (r) => r.r10)} | ${m(rs, (r) => r.rr)} | ` +
+                kinds.map((k) => {
+                  const of = rs.filter((r) => r.question.kind === k);
+                  return `${m(of, (r) => r.r10)} / ${m(of, (r) => r.rr)}`;
+                }).join(" | ") +
+                " |",
+            );
+          }
+        }
+      } finally {
+        setRetrievalTuning({ graph: GRAPH_ON ? GRAPH : null, weights: SIGNALS });
+      }
+      const table = `### Ablation (${corpus})\n\n${lines.join("\n")}\n`;
+      process.stdout.write(`\n${table}\n`);
+      if (process.env.RETRIEVAL_EVAL_REPORT) writeFileSync(`${process.env.RETRIEVAL_EVAL_REPORT}.ablation.md`, table);
+      if (process.env.RETRIEVAL_EVAL_RANKS) {
+        writeFileSync(
+          `${process.env.RETRIEVAL_EVAL_RANKS}.ablation.json`,
+          JSON.stringify({ paths: Object.fromEntries([...ws.docIdByPath].map(([p, id]) => [id, p])), configs: dump }),
+        );
+      }
+    },
+    SLOW * 10,
   );
 });

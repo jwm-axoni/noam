@@ -43,6 +43,19 @@ describe("query_knowledge MCP contract", () => {
     });
   });
 
+  it("advertises near, parses it for the tool only, and bounds it", () => {
+    const tool = TOOLS.find((candidate) => candidate.name === "query_knowledge");
+    expect(tool?.inputSchema).toMatchObject({ properties: { near: { type: "string", maxLength: 1000 } } });
+    expect(parseKnowledgeArgs({ vaultId: "v", near: "launch risks", where: [{ propertyId: "type", op: "eq", value: "project" }] }, { near: true }))
+      .toEqual({ vaultId: "v", query: { near: "launch risks", where: [{ propertyId: "type", op: "eq", value: "project" }] } });
+    // Every other caller (the HTTP route, a factory's source selector) refuses it instead of ignoring it.
+    expect(() => parseKnowledgeArgs({ vaultId: "v", near: "launch risks" })).toThrow(/near/);
+    expect(() => parseKnowledgeArgs({ vaultId: "v", near: "" }, { near: true })).toThrow(/near/);
+    expect(() => parseKnowledgeArgs({ vaultId: "v", near: " \t" }, { near: true })).toThrow(/near/);
+    expect(() => parseKnowledgeArgs({ vaultId: "v", near: "x".repeat(1_001) }, { near: true })).toThrow(/near/);
+    expect(() => parseKnowledgeArgs({ vaultId: "v", near: 7 }, { near: true })).toThrow(/near/);
+  });
+
   it("rejects pathological inputs before any data read", () => {
     expect(() => parseKnowledgeArgs({ vaultId: "vault", limit: 51 })).toThrow(/limit/);
     expect(() => parseKnowledgeArgs({

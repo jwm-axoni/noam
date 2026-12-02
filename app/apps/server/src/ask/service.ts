@@ -100,6 +100,9 @@ export interface AskLimits {
   maxTokens: number;
 }
 
+/** Linked pages (graph neighbors) the Ask may read beyond its `retrievalK` direct hits. */
+export const ASK_LINKED_BEYOND_K = 3;
+
 export function defaultAskLimits(): AskLimits {
   return {
     perMinute: config.askRequestsPerMinute,
@@ -758,6 +761,9 @@ export async function runAsk(
       // external embedder its space does not allow.
       hits = (await reads.searchNotes(ctx, input.vaultId, input.question, limits.retrievalK, {
         contextDocIds: input.docId ? [input.docId] : [],
+        // A page a top hit links to comes on top of the six, never in place of
+        // one (#203: in the eval it took a multi-page answer's second page).
+        linkedBeyondK: ASK_LINKED_BEYOND_K,
       })) as Array<{
         docId: string;
         access?: "live" | "published";
