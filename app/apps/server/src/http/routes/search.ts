@@ -95,6 +95,11 @@ interface SearchCursor {
    * refused, never shown with a row repeated or skipped.
    */
   r?: string;
+  /**
+   * "1" = before every row: a first page that showed nothing. An explicit
+   * marker, since any string `d` could hold is also a possible note id.
+   */
+  b?: "1";
 }
 
 const PG_BIGINT_MAX = 9223372036854775807n;
@@ -122,9 +127,8 @@ export function encodeSearchCursor(c: SearchCursor, userId: string, vaultId: str
  * row keeps the cursor good.
  */
 export function rankHashOf(rows: ReadonlyArray<{ d: string }>): string {
-  const h = createHash("sha256");
-  for (const r of rows) h.update(`${r.d}\n`, "utf8");
-  return h.digest("base64url").slice(0, 32);
+  // JSON, so ids holding any separator cannot run together: ["a", "b\nc"] is not ["a\nb", "c"].
+  return createHash("sha256").update(JSON.stringify(rows.map((r) => r.d)), "utf8").digest("base64url").slice(0, 32);
 }
 
 function isBigint(v: unknown): v is string {
@@ -147,9 +151,18 @@ export function decodeSearchCursor(raw: string, q: string, userId: string, vault
         c.d.length <= CURSOR_D_UNITS &&
         !c.d.includes("\u0000") &&
         (c.n === undefined || (typeof c.n === "string" && /^\d{1,15}$/.test(c.n))) &&
-        (c.r === undefined || (typeof c.r === "string" && /^[A-Za-z0-9_-]{32}$/.test(c.r)))
+        (c.r === undefined || (typeof c.r === "string" && /^[A-Za-z0-9_-]{32}$/.test(c.r))) &&
+        (c.b === undefined || c.b === "1")
       ) {
-        return { h: c.h, s: c.s, t: c.t, d: c.d, ...(c.n !== undefined ? { n: c.n } : {}), ...(c.r !== undefined ? { r: c.r } : {}) };
+        return {
+          h: c.h,
+          s: c.s,
+          t: c.t,
+          d: c.d,
+          ...(c.n !== undefined ? { n: c.n } : {}),
+          ...(c.r !== undefined ? { r: c.r } : {}),
+          ...(c.b !== undefined ? { b: c.b } : {}),
+        };
       }
     } catch {
       // fall through
@@ -417,11 +430,12 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
     }
     // Same order, so the next page starts right after the cursor's row by
     // POSITION: its score may have moved (a view), its place has not. The
-    // keyset below is only for a cursor that names no row of this list.
-    const cursorAt = cursor ? keyed.findIndex((r) => r.d === cursor.d) : -1;
+    // keyset below is only for a cursor that names no row of this list; a
+    // start-of-results cursor (`b`) starts at the top.
+    const cursorAt = cursor && !cursor.b ? keyed.findIndex((r) => r.d === cursor.d) : -1;
     const after = cursorAt >= 0
       ? keyed.slice(cursorAt + 1)
-      : cursor
+      : cursor && !cursor.b
       ? keyed.filter((r) => {
           const cs = BigInt(cursor.s);
           const ct = BigInt(cursor.t);
@@ -500,12 +514,12 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
     const shown = new Set(items.map((i) => i.docId));
     const dropped = new Set(page.filter((r) => !shown.has(r.d)).map((r) => r.d));
     const last = [...page].reverse().find((r) => shown.has(r.d));
-    const at = last
+    const at: Pick<SearchCursor, "s" | "t" | "d" | "b"> = last
       ? { s: last.s.toString(), t: last.t.toString(), d: last.d }
       : cursor
-        ? { s: cursor.s, t: cursor.t, d: cursor.d }
-        : // Nothing shown on a first page: start before every row.
-          { s: PG_BIGINT_MAX.toString(), t: "0", d: "~" };
+        ? { s: cursor.s, t: cursor.t, d: cursor.d, ...(cursor.b ? { b: cursor.b } : {}) }
+        : // Nothing shown on a first page: start before every row (`b`; `d` is unused then).
+          { s: PG_BIGINT_MAX.toString(), t: "0", d: "-", b: "1" };
     const nextCursor =
       after.length > limit
         ? encodeSearchCursor(

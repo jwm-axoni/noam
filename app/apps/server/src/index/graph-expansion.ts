@@ -24,9 +24,11 @@ import { parseWikilinks } from "./indexer.js";
  *     follows its CURRENT APPROVAL's text, never `note_links` /
  *     `note_relationships`, which are derived from the live draft;
  *   - a published-only neighbor is reached by a wikilink only, matched by the
- *     name it was approved under (`publishedFace`); it is never a typed
- *     relationship target (see {@link resolveDocumentIds}), so an unpublished
- *     rename or a draft claiming an id moves nothing.
+ *     name its approval recorded (`publishedFace`); an approval that recorded
+ *     no name (older than `note_approvals.rel_path`) is no link target until it
+ *     is next verified. It is never a typed relationship target (see
+ *     {@link resolveDocumentIds}), so an unpublished rename or a draft claiming
+ *     an id moves nothing.
  *
  * Bounded before the work is done: a seed's links are read off the first
  * {@link LINK_SCAN_CHARS} of its text, at most {@link MAX_EDGES_PER_SEED} of
@@ -215,9 +217,14 @@ export const LINK_CANDIDATES_PER_NAME = 16;
  * reads live by its live path and title; a published-only page by the name it
  * was approved under (`publishFace`), looked up by that name, so an
  * unpublished rename neither hides it nor lets another page take its name.
- * Each name is answered by at most {@link LINK_CANDIDATES_PER_NAME} pages in
- * SQL (one more is read to know it is crowded), so the rows handed back are
- * bounded by the number of names, never by how many pages share one.
+ *
+ * Per NAME, never per link: each file name and each title is ranked once
+ * among the pages that hold it, and its first {@link LINK_CANDIDATES_PER_NAME}
+ * + 1 are handed back (one more, to know it is crowded), so the work grows
+ * with the pages that share a name, not with them times the links naming it.
+ * A page whose full path a link names is handed back whatever the cap.
+ * Crowded is decided per key from both kinds of page together (see
+ * {@link crowdedKeys}).
  */
 async function candidateFaces(
   db: Queryable,
@@ -228,18 +235,14 @@ async function candidateFaces(
   publishFace: (liveRelPath: string, approvedRelPath: string | null, approvedHead: string | null) => NameFace,
 ): Promise<{ faces: Map<string, NameFace>; crowded: Set<string> }> {
   const faces = new Map<string, NameFace>();
-  const crowded = new Set<string>();
-  if (keys.length === 0) return { faces, crowded };
+  if (keys.length === 0) return { faces, crowded: new Set() };
   const baseOf = (k: string) => k.split("/").pop() ?? k;
   const bases = [...new Set(keys.map(baseOf))];
   const stemSql = (col: string) => `lower(regexp_replace(regexp_replace(${col}, '^.*/', ''), '\\.[^.]+$', ''))`;
   const cap = LINK_CANDIDATES_PER_NAME;
   const [liveRows, approvedRows] = await Promise.all([
-    live.size === 0 ? { rows: [] } : db.query<{ key: string; id: string; rel_path: string; title: string; tier: number; rn: string }>(
-      // Per key, its candidates in the resolver's order (path, then file name,
-      // then title), the first cap + 1 only.
-      `WITH k AS (SELECT DISTINCT key, base FROM unnest($3::text[], $4::text[]) AS k(key, base)),
-       c AS (
+    live.size === 0 ? { rows: [] } : db.query<{ id: string; rel_path: string; title: string; s: string; t: string; rs: string; rt: string }>(
+      `WITH c AS (
          SELECT n.id, n.rel_path,
                 COALESCE(n.title, regexp_replace(regexp_replace(n.rel_path, '^.*/', ''), '\\.[^.]+$', '')) AS title,
                 lower(regexp_replace(n.rel_path, '\\.md$', '', 'i')) AS p, ${stemSql("n.rel_path")} AS s,
@@ -250,66 +253,88 @@ async function candidateFaces(
                  OR ${stemSql("n.rel_path")} = ANY($4::text[])
                  OR lower(COALESCE(n.title, '')) = ANY($3::text[]))
        ),
-       m AS (
-         SELECT k.key, c.id, c.rel_path, c.title, CASE WHEN c.p = k.key THEN 0 WHEN c.s = k.base THEN 1 ELSE 2 END AS tier
-           FROM k JOIN c ON c.p = k.key OR c.s = k.base OR c.t = k.key
-       ),
-       r AS (SELECT m.*, row_number() OVER (PARTITION BY m.key ORDER BY m.tier, m.rel_path) AS rn FROM m)
-       SELECT key, id, rel_path, title, tier, rn FROM r WHERE rn <= $5 + 1`,
-      [vaultId, [...live], keys, keys.map(baseOf), cap],
+       r AS (
+         SELECT c.*, row_number() OVER (PARTITION BY c.s ORDER BY c.rel_path) AS rs,
+                     row_number() OVER (PARTITION BY c.t ORDER BY c.rel_path) AS rt
+           FROM c
+       )
+       SELECT id, rel_path, title, s, t, rs, rt FROM r
+        WHERE p = ANY($3::text[]) OR (s = ANY($4::text[]) AND rs <= $5 + 1) OR (t = ANY($3::text[]) AND rt <= $5 + 1)`,
+      [vaultId, [...live], keys, bases, cap],
     ),
-    approved.size === 0 ? { rows: [] } : db.query<{
-      id: string;
-      rel_path: string;
-      approved_rel_path: string | null;
-      approved_head: string | null;
-      grp: string;
-      rn: string;
-    }>(
-      // By the approved name: the approval's file name, or for an approval that
-      // recorded none, a name its approved text could give (exact match below).
-      // Each approved file name (and the legacy ones together) gives at most cap + 1.
-      `SELECT id, rel_path, approved_rel_path, approved_head, grp, rn FROM (
-         SELECT n.id, n.rel_path, ap.rel_path AS approved_rel_path,
-                CASE WHEN ap.rel_path IS NULL THEN left(ap.content, 8000) END AS approved_head,
-                COALESCE(${stemSql("ap.rel_path")}, '') AS grp,
-                row_number() OVER (PARTITION BY COALESCE(${stemSql("ap.rel_path")}, '') ORDER BY n.rel_path) AS rn
+    approved.size === 0 ? { rows: [] } : db.query<{ id: string; rel_path: string; approved_rel_path: string; s: string; rn: string }>(
+      // By the approved name only: the approval's file name in the page's
+      // folder (publishedRelPath), ranked by that name, never the draft's. An
+      // approval that recorded no name is no link target (see the module comment).
+      `WITH named AS (
+         SELECT n.id, n.rel_path, ap.rel_path AS approved_rel_path, ${stemSql("ap.rel_path")} AS s,
+                lower(regexp_replace(regexp_replace(n.rel_path, '[^/]*$', '') || regexp_replace(ap.rel_path, '^.*/', ''),
+                                     '\\.md$', '', 'i')) AS p
            FROM notes n
            JOIN LATERAL (
-             SELECT a.rel_path, a.content FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
-           ) ap ON true
+             SELECT a.rel_path FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
+           ) ap ON ap.rel_path IS NOT NULL
           WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
-            AND ((ap.rel_path IS NOT NULL AND ${stemSql("ap.rel_path")} = ANY($3::text[]))
-                 OR (ap.rel_path IS NULL
-                     -- "untitled": the name publishedFace gives text with no title or heading.
-                     AND ('untitled' = ANY($3::text[])
-                          OR EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE strpos(lower(left(ap.content, 8000)), k) > 0))))
-       ) x WHERE rn <= $4 + 1`,
-      [vaultId, [...approved], bases, cap],
+       ),
+       nr AS (
+         SELECT named.*, row_number() OVER (PARTITION BY named.s ORDER BY named.p, named.id) AS rn
+           FROM named WHERE named.s = ANY($4::text[]) OR named.p = ANY($3::text[])
+       )
+       SELECT id, rel_path, approved_rel_path, s, rn FROM nr
+        WHERE p = ANY($3::text[]) OR (s = ANY($4::text[]) AND rn <= $5 + 1)`,
+      [vaultId, [...approved], keys, bases, cap],
     ),
   ]);
-  // A name is crowded when the tier that decides it (the first one with any
-  // candidate) was cut short.
-  const firstTier = new Map<string, number>();
-  const inFirst = new Map<string, number>();
+  // A name more than `cap` pages of one kind answer to (the cap + 1-th row came back).
+  const overBase = new Set<string>();
+  const overTitle = new Set<string>();
+  const keySet = new Set(keys);
+  const baseSet = new Set(bases);
   for (const r of liveRows.rows) {
-    if (Number(r.rn) <= cap) faces.set(r.id, { relPath: r.rel_path, title: r.title });
-    if (!firstTier.has(r.key)) firstTier.set(r.key, r.tier);
-    if (firstTier.get(r.key) === r.tier) inFirst.set(r.key, (inFirst.get(r.key) ?? 0) + 1);
+    faces.set(r.id, { relPath: r.rel_path, title: r.title });
+    if (Number(r.rs) > cap && baseSet.has(r.s)) overBase.add(r.s);
+    if (Number(r.rt) > cap && keySet.has(r.t)) overTitle.add(r.t);
   }
-  for (const [key, n] of inFirst) if (n > cap && firstTier.get(key) !== 0) crowded.add(key);
-  let legacyCrowded = false;
   for (const r of approvedRows.rows) {
-    if (Number(r.rn) > cap) {
-      if (r.grp === "") legacyCrowded = true;
-      else for (const k of keys) if (baseOf(k) === r.grp) crowded.add(k);
-      continue;
-    }
-    faces.set(r.id, publishFace(r.rel_path, r.approved_rel_path, r.approved_head));
+    faces.set(r.id, publishFace(r.rel_path, r.approved_rel_path, null));
+    if (Number(r.rn) > cap) overBase.add(r.s);
   }
-  // More legacy approvals (no stored name) than the cap could answer any name: none is guessed.
-  if (legacyCrowded) for (const k of keys) crowded.add(k);
-  return { faces, crowded };
+  return { faces, crowded: crowdedKeys(keys, faces, overBase, overTitle) };
+}
+
+/**
+ * Keys whose deciding name is crowded, each key on its own: the file-name
+ * tier when any page has that file name, else the title tier (the order
+ * {@link resolveLinkKeys} falls through them). Crowded = more than
+ * {@link LINK_CANDIDATES_PER_NAME} pages answer to it, live and published-only
+ * counted together, or one kind alone already said so (`over*`). A full path
+ * still resolves a crowded key: the resolver checks it first.
+ */
+function crowdedKeys(
+  keys: string[],
+  faces: ReadonlyMap<string, NameFace>,
+  overBase: ReadonlySet<string>,
+  overTitle: ReadonlySet<string>,
+): Set<string> {
+  const byStem = new Map<string, number>();
+  const byTitle = new Map<string, number>();
+  for (const f of faces.values()) {
+    const s = stem(f.relPath).toLowerCase();
+    byStem.set(s, (byStem.get(s) ?? 0) + 1);
+    const t = f.title.toLowerCase();
+    byTitle.set(t, (byTitle.get(t) ?? 0) + 1);
+  }
+  const cap = LINK_CANDIDATES_PER_NAME;
+  const crowded = new Set<string>();
+  for (const key of keys) {
+    const base = key.split("/").pop() ?? key;
+    const stems = byStem.get(base) ?? 0;
+    const full = stems > 0 || overBase.has(base)
+      ? overBase.has(base) || stems > cap
+      : overTitle.has(key) || (byTitle.get(key) ?? 0) > cap;
+    if (full) crowded.add(key);
+  }
+  return crowded;
 }
 
 /**

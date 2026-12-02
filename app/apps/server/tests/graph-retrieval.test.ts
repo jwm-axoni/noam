@@ -5,6 +5,7 @@ import type { AskModelRequest, AskProvider } from "../src/ask/provider.js";
 import { defaultAskLimits, runAsk } from "../src/ask/service.js";
 import { searchNotes } from "../src/mcp/service.js";
 import { createApp } from "../src/http/app.js";
+import { rankHashOf } from "../src/http/routes/search.js";
 import { chunkReadingsFor } from "../src/index/chunk-search.js";
 import { createHashedEmbedder } from "../src/index/embedders/hashed.js";
 import { fingerprintOf, type EmbedOptions } from "../src/index/embedders/types.js";
@@ -1115,14 +1116,14 @@ describe("review round 2", () => {
     }
   });
 
-  it("6: a legacy approval named Untitled by its text is found by that name", async () => {
+  it("6: a legacy approval (no stored name) is no link target, by any name its text gives (#244)", async () => {
     const f = await publishedOnly();
-    const seed = await f.add("Partner pricing", "# Partner pricing\n\nSilver partners get a 12% margin. See [[Untitled]].\n");
+    const seed = await f.add("Partner pricing", "# Partner pricing\n\nSilver partners get a 12% margin. See [[Untitled]] and [[Old note]].\n");
     const plain = await f.add("Old note", "Just some words with no heading.\n");
     await pool.query("UPDATE note_approvals SET rel_path = NULL WHERE doc_id = $1", [plain]);
     const pages = (await searchAs(f, f.member, "silver partners margin")).pages;
     expect(pages[0].docId).toBe(seed);
-    expect(pages.find((p) => p.docId === plain)?.graph).toMatchObject({ fromDocId: seed, via: "link" });
+    expect(pages.find((p) => p.docId === plain)?.graph).toBeUndefined();
   });
 });
 
@@ -1361,14 +1362,22 @@ describe("review round 4", () => {
   it("1: a view that moves a score but not the order keeps web page two", async () => {
     const f = await fixture();
     const top = await f.note("Kestrel.md", "# Kestrel\n\nKestrel kestrel kestrel nesting kestrel notes.\n");
-    await f.note("Second.md", "# Second\n\nA kestrel was seen twice, another kestrel.\n");
+    const second = await f.note("Second.md", "# Second\n\nA kestrel was seen twice, another kestrel.\n");
     const third = await f.note("Third.md", "# Third\n\nOne kestrel.\n");
     const q = encodeURIComponent("kestrel");
     const one = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=2`);
-    expect(one.body.items.map((i: any) => i.docId)[0]).toBe(top);
+    expect(one.body.items.map((i: any) => i.docId)).toEqual([top, second]);
     // A first view of the top hit: its usage score moves, the order does not.
     await pool.query(`INSERT INTO page_view_days (doc_id, user_id, vault_id, day, views) VALUES ($1, $2, $3, current_date, 1)`, [
       top,
+      f.editor.userId,
+      f.vault,
+    ]);
+    // A "not helpful" on the row the cursor names: ITS score drops below the
+    // cursor's, still above the third. Only the cursor's position keeps it off
+    // page two; the keyset alone would show it again.
+    await pool.query(`INSERT INTO page_feedback (doc_id, user_id, vault_id, helpful) VALUES ($1, $2, $3, false)`, [
+      second,
       f.editor.userId,
       f.vault,
     ]);
@@ -1433,5 +1442,251 @@ describe("review round 4", () => {
     ]);
     expect(resolveLinkKeys(["readme"], faces, "B/Hub.md").get("readme")).toBe("b");
     expect(resolveLinkKeys(["readme"], faces, "B/Hub.md", new Set(["readme"])).get("readme")).toBeUndefined();
+  });
+});
+
+/** Issue #243: follow-ups to #242. Each test reproduces one finding. */
+describe("#243 follow-ups", () => {
+  /** A knowledge base the member reads as published only; `add` publishes a page at `relPath` inside it. */
+  async function publishedOnly() {
+    const f = await fixture();
+    await pool.query("DELETE FROM shares WHERE org_id = $1 AND resource_type = 'vault'", [f.org]);
+    await seedVaultGrant(f.org, "view");
+    const made = await http(f.owner, "POST", `/vaults/${f.vault}/knowledge-base`, {});
+    const kbFolder = made.body.folderId as string;
+    const folders = new Map<string, string>();
+    /** `sub/Name` inside the knowledge base, approved as it is. */
+    const add = async (inKb: string, text: string) => {
+      const parts = inKb.split("/");
+      let folder = kbFolder;
+      if (parts.length > 1) {
+        const sub = parts.slice(0, -1).join("/");
+        if (!folders.has(sub)) folders.set(sub, await seedFolder(f.vault, kbFolder, sub, `Knowledge base/${sub}`));
+        folder = folders.get(sub)!;
+      }
+      const id = await f.note(`Knowledge base/${inKb}.md`, text, folder, f.owner.userId);
+      expect((await http(f.owner, "POST", `/notes/${id}/approvals`, { expectedRevision: revisionOf(text) })).status).toBe(201);
+      return id;
+    };
+    return { ...f, add };
+  }
+
+  async function hop(f: Fixture, seed: string, relPath: string, access: "live" | "published" = "live", db: typeof pool = pool) {
+    const { live, approved } = await chunkReadingsFor(f.member.userId, f.vault);
+    return expandOneHop({
+      vaultId: f.vault,
+      seeds: [{ docId: seed, access, reading: access === "published" ? "approved" : "live", relPath }],
+      live,
+      approved,
+      relevance: new Map(),
+      perSeed: GRAPH.perSeed,
+      max: GRAPH.max,
+      publishFace: publishedFace,
+      db,
+    });
+  }
+
+  it("1: a first page whose only hit went away starts the next page at the top, even past a note whose id is ~", async () => {
+    const f = await fixture();
+    const make = async (id: string, name: string, words: string) => {
+      await seedNote(f.vault, null, `${name}.md`, f.owner.userId, id);
+      await pool.query("UPDATE notes SET title = NULL WHERE id = $1", [id]);
+      await docWriter.setContent(f.vault, id, `# ${name}\n\nNotes: ${words}.\n`);
+    };
+    const first = randomUUID();
+    const second = randomUUID();
+    // More of the query's words rank higher: First, then Second, then the page whose id is ~.
+    await make(first, "First", "marmot burrow den");
+    await make(second, "Second", "marmot burrow");
+    await make("~", "Tilde", "marmot");
+    const q = encodeURIComponent("marmot burrow den");
+    const control = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=3`);
+    expect(control.body.items.map((i: any) => i.docId), JSON.stringify(control.body)).toEqual([first, second, "~"]);
+    const original = pool.query.bind(pool);
+    let fired = false;
+    const spy = vi.spyOn(pool, "query").mockImplementation((async (text: unknown, params?: unknown[]) => {
+      if (!fired && typeof text === "string" && text.includes("approved_content")) {
+        fired = true;
+        // The one row of page one goes between the time and detail queries.
+        await original("UPDATE notes SET deleted_at = now() WHERE id = $1", [first]);
+      }
+      return original(text as string, params as unknown[]);
+    }) as unknown as typeof pool.query);
+    let one;
+    try {
+      one = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1`);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(fired).toBe(true);
+    expect(one.body.items).toEqual([]);
+    expect(one.body.nextCursor).toBeTruthy();
+    const two = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1&cursor=${encodeURIComponent(one.body.nextCursor)}`);
+    expect(two.status, JSON.stringify(two.body)).toBe(200);
+    expect(two.body.items.map((i: any) => i.docId)).toEqual([second]);
+  });
+
+  it("2: two different result lists never share a rank hash, whatever the ids hold", () => {
+    expect(rankHashOf([{ d: "a" }, { d: "b\nc" }])).not.toBe(rankHashOf([{ d: "a\nb" }, { d: "c" }]));
+    expect(rankHashOf([{ d: "a" }, { d: "b" }])).toBe(rankHashOf([{ d: "a" }, { d: "b" }]));
+  });
+
+  it("3: a full-path link reaches the exact published copy however many share its file name", async () => {
+    const f = await publishedOnly();
+    const ids: string[] = [];
+    for (let i = 1; i <= LINK_CANDIDATES_PER_NAME + 1; i++) {
+      const n = String(i).padStart(2, "0");
+      ids.push(await f.add(`F${n}/README`, `# Readme ${n}\n\nCopy ${n}.\n`));
+    }
+    const last = ids[ids.length - 1]!;
+    const seed = await f.add("Hub", "# Hub\n\nSee [[Knowledge base/F17/README]].\n");
+    expect(await hop(f, seed, "Knowledge base/Hub.md", "published")).toEqual([{ docId: last, fromDocId: seed, via: "link" }]);
+  });
+
+  it("4: live and published-only pages are counted together when a name is crowded", async () => {
+    const f = await publishedOnly();
+    for (let i = 1; i <= LINK_CANDIDATES_PER_NAME; i++) {
+      await f.note(`L${String(i).padStart(2, "0")}/README.md`, `# Readme\n\nLive copy ${i}.\n`);
+    }
+    await f.add("README", "# Readme\n\nThe published copy.\n");
+    const seed = await f.note("Hub.md", "# Hub\n\nSee [[README]].\n");
+    // 17 pages answer to README: none is guessed.
+    expect(await hop(f, seed, "Hub.md")).toEqual([]);
+  });
+
+  it("5: legacy approvals crowding one name never stop another link from resolving", async () => {
+    const f = await publishedOnly();
+    const legacy: string[] = [];
+    for (let i = 1; i <= LINK_CANDIDATES_PER_NAME + 1; i++) legacy.push(await f.add(`Old ${i}`, `Plain words ${i}, no heading.\n`));
+    await pool.query("UPDATE note_approvals SET rel_path = NULL WHERE doc_id = ANY($1::text[])", [legacy]);
+    // In a folder, so only its file name (not its full path) answers [[Manual]].
+    const manual = await f.note("Docs/Manual.md", "# Manual\n\nHow it works.\n");
+    const seed = await f.note("Hub.md", "# Hub\n\nSee [[Untitled]] and [[Manual]].\n");
+    // Legacy approvals (no stored name) are no link targets: Untitled reaches nothing and never crowds Manual.
+    expect(await hop(f, seed, "Hub.md")).toEqual([{ docId: manual, fromDocId: seed, via: "link" }]);
+  });
+
+  it("R1 P1: legacy approvals mentioning a name in their text never stop it resolving", async () => {
+    const f = await publishedOnly();
+    const legacy: string[] = [];
+    for (let i = 1; i <= LINK_CANDIDATES_PER_NAME + 1; i++) legacy.push(await f.add(`Old ${i}`, `Plain words ${i}. See the Manual.\n`));
+    await pool.query("UPDATE note_approvals SET rel_path = NULL WHERE doc_id = ANY($1::text[])", [legacy]);
+    const manual = await f.note("Docs/Manual.md", "# Manual\n\nHow it works.\n");
+    const seed = await f.note("Hub.md", "# Hub\n\nSee [[Manual]].\n");
+    expect(await hop(f, seed, "Hub.md")).toEqual([{ docId: manual, fromDocId: seed, via: "link" }]);
+  });
+
+  it("R1 P1: an unpublished rename never changes what a published-only reader's links reach", async () => {
+    const f = await publishedOnly();
+    // 18 legacy approvals (no stored name) whose text mentions "pricing"; the target is named Pricing by its heading.
+    const others: string[] = [];
+    for (let i = 1; i <= LINK_CANDIDATES_PER_NAME + 1; i++) {
+      others.push(await f.add(`B ${String(i).padStart(2, "0")}`, `# Other ${i}\n\nAbout pricing ${i}.\n`));
+    }
+    const target = await f.add("A target", "# Pricing\n\nThe price list.\n");
+    await pool.query("UPDATE note_approvals SET rel_path = NULL WHERE doc_id = ANY($1::text[])", [[...others, target]]);
+    const seed = await f.add("Hub", "# Hub\n\nSee [[Knowledge base/Pricing]].\n");
+    const before = await hop(f, seed, "Knowledge base/Hub.md", "published");
+    // A draft rename the reader cannot see moves the target's live file name to the end.
+    await pool.query("UPDATE notes SET rel_path = 'Knowledge base/zz target.md' WHERE id = $1", [target]);
+    const after = await hop(f, seed, "Knowledge base/Hub.md", "published");
+    expect(after).toEqual(before);
+    // A page whose approval predates stored names is no link target by name at all.
+    expect(before).toEqual([]);
+  });
+
+  it("R1 P2: legacy approvals cost nothing per linked name", async () => {
+    const f = await publishedOnly();
+    const kb = (await pool.query("SELECT folder_id FROM knowledge_bases WHERE vault_id = $1", [f.vault])).rows[0].folder_id as string;
+    const COPIES = 2_000;
+    const names = Array.from({ length: 50 }, (_, i) => `name${i}`);
+    const { rows } = await pool.query<{ id: string }>(
+      `WITH x AS (SELECT g, gen_random_uuid()::text AS id FROM generate_series(1, $3::int) g),
+       n AS (INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by)
+             SELECT x.id, $1, $4, NULL, 'Knowledge base/L' || x.g || '.md', x.id, $2 FROM x RETURNING id)
+       INSERT INTO note_approvals (doc_id, vault_id, revision, content, rel_path)
+       SELECT n.id, $1, 'r', $5, NULL FROM n RETURNING doc_id AS id`,
+      [f.vault, f.owner.userId, COPIES, kb, `Every name: ${names.join(" ")}.`],
+    );
+    const seed = await f.note("Hub.md", `# Hub\n\n${names.map((n) => `[[${n}]]`).join(" ")}\n`);
+    const { live } = await chunkReadingsFor(f.member.userId, f.vault);
+    // Rows every plan node looked at (kept + filtered out) × loops, over the published-only lookup.
+    let examined = 0;
+    const walk = (node: any) => {
+      examined += (Number(node["Actual Rows"] ?? 0) + Number(node["Rows Removed by Filter"] ?? 0)) * Number(node["Actual Loops"] ?? 1);
+      for (const child of node.Plans ?? []) walk(child);
+    };
+    const db = {
+      query: async (text: string, params?: unknown[]) => {
+        if (/note_approvals/.test(text) && /row_number\(\)/.test(text)) {
+          const res = await pool.query(`EXPLAIN (ANALYZE, FORMAT JSON) ${text}`, params as unknown[]);
+          walk((res.rows[0] as any)["QUERY PLAN"][0].Plan);
+        }
+        return pool.query(text, params as unknown[]);
+      },
+    } as unknown as typeof pool;
+    const out = await expandOneHop({
+      vaultId: f.vault,
+      seeds: [{ docId: seed, access: "live", reading: "live", relPath: "Hub.md" }],
+      live,
+      approved: new Set(rows.map((r) => r.id)),
+      relevance: new Map(),
+      perSeed: GRAPH.perSeed,
+      max: GRAPH.max,
+      publishFace: publishedFace,
+      db,
+    });
+    expect(out).toEqual([]);
+    expect(examined, "rows examined").toBeGreaterThan(0);
+    // One pass over the pages, never pages × names (2000 × 50 = 100 000).
+    expect(examined, "rows examined").toBeLessThanOrEqual(10 * COPIES);
+  });
+
+  it("6: the candidate lookup's work does not multiply by the links that share a file name", async () => {
+    const f = await fixture();
+    const COPIES = 2_000;
+    await pool.query(
+      `WITH x AS (SELECT g, gen_random_uuid()::text AS id FROM generate_series(1, $3::int) g)
+       INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by)
+       SELECT x.id, $1, NULL, NULL, 'F' || x.g || '/README.md', x.id, $2 FROM x`,
+      [f.vault, f.owner.userId, COPIES],
+    );
+    // Three seeds, 50 distinct path links each, every one ending in /README.
+    const seeds: string[] = [];
+    for (let s = 0; s < 3; s++) {
+      const links = Array.from({ length: 50 }, (_, i) => `[[Elsewhere${s}x${i}/README]]`).join(" ");
+      seeds.push(await f.note(`Hub${s}.md`, `# Hub ${s}\n\n${links}\n`));
+    }
+    const { live, approved } = await chunkReadingsFor(f.member.userId, f.vault);
+    // The most rows any plan node of the candidate lookup produced (rows × loops).
+    let widest = 0;
+    const walk = (node: any) => {
+      widest = Math.max(widest, Number(node["Actual Rows"] ?? 0) * Number(node["Actual Loops"] ?? 1));
+      for (const child of node.Plans ?? []) walk(child);
+    };
+    const db = {
+      query: async (text: string, params?: unknown[]) => {
+        if (/row_number\(\)/.test(text)) {
+          const { rows } = await pool.query(`EXPLAIN (ANALYZE, FORMAT JSON) ${text}`, params as unknown[]);
+          walk((rows[0] as any)["QUERY PLAN"][0].Plan);
+        }
+        return pool.query(text, params as unknown[]);
+      },
+    } as unknown as typeof pool;
+    const out = await expandOneHop({
+      vaultId: f.vault,
+      seeds: seeds.map((docId, s) => ({ docId, access: "live" as const, reading: "live" as const, relPath: `Hub${s}.md` })),
+      live,
+      approved,
+      relevance: new Map(),
+      perSeed: GRAPH.perSeed,
+      max: GRAPH.max,
+      publishFace: publishedFace,
+      db,
+    });
+    expect(out).toEqual([]);
+    expect(widest, "rows a plan node produced").toBeGreaterThan(0);
+    // Bounded by the pages that share the name, never by them × the links: 2000 × 150 would be 300 000.
+    expect(widest, "rows a plan node produced").toBeLessThanOrEqual(2 * COPIES);
   });
 });

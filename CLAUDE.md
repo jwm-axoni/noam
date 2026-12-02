@@ -1370,8 +1370,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `note_relationships` (the draft's), read from that approval's first `LINK_SCAN_CHARS` only (one
   `note_approvals_doc_idx` probe per seed, `ORDER BY id DESC LIMIT 1`, never its history). A published-only
   neighbor is reached by a WIKILINK only, looked up and matched by its approved name and needing an approval, so an
-  unpublished rename moves nothing for that reader; a legacy approval with no stored name is found under the name
-  `publishedFace` gives it, "Untitled" included. A typed relationship resolves only among pages the caller reads
+  unpublished rename moves nothing for that reader. Known gap: a published-only page whose approval predates stored
+  paths (`note_approvals.rel_path` NULL) is not reachable by `[[link]]` until it is next verified. A typed relationship resolves only among pages the caller reads
   LIVE, by their indexed identity (`note_knowledge_identities`), exactly one holder or nothing: `query_knowledge`
   traversal's rule, whose readable set is live only. So a published-only page is never a relationship target and
   its approved ids are not counted (no approval is read to resolve one, and no draft can move one); known gap: a
@@ -1381,12 +1381,17 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   (the web's time and detail queries skip it). The rows read are bounded: one 20 000-character head per seed
   (`LINK_SCAN_CHARS`), its first `MAX_EDGES_PER_SEED` (50) links each checked by one `note_links` primary-key
   probe on `(from_doc, to_title)` alone, and its first 50 relationships through a per-seed `LIMIT`, so at most
-  seeds × 50 rows of each kind. Resolving link names hands back at most `LINK_CANDIDATES_PER_NAME` (16) pages per
-  name (one more is read to know it is crowded; path, then file name, then title order): a name more pages answer
-  to is CROWDED and resolves only by its full path, never by guessing a copy, so 10 000 `README`s cost 17 rows. A
+  seeds × 50 rows of each kind. Resolving link names (path, then file name, then title order) ranks each file name
+  and each title ONCE among the caller's pages that hold it, never once per link naming it, and hands back its
+  first `LINK_CANDIDATES_PER_NAME` (16) + 1 (the one more says it is crowded), plus any page whose full path a link
+  names whatever the cap: 10 000 `README`s named by 150 path links cost one ranking of those 10 000 rows and 17 rows
+  back, never 1.5 million (page, link) pairs. A key is CROWDED when more than 16 pages answer to its deciding name
+  (its file name when any page has it, else its title), live and published-only pages counted together, decided
+  per key (`crowdedKeys`), so one crowded name never stops another link: a crowded key resolves only by its full
+  path, never by guessing a copy. Published-only candidates are ranked by their approved path, never the draft's
+  file name. A
   published-only candidate is matched by its approved name, which is on its current approval, so whenever a seed
-  has a link the lookup reads ONE current approval (an index probe, `left(content, 8000)` only for a legacy one
-  with no stored name) for every page of the caller's published-only set before the name filter; a fresh
+  has a link the lookup reads ONE current approval's stored path (an index probe, never its text) for every page of the caller's published-only set before the name filter; a fresh
   neighbor's approval is checked with one `EXISTS` probe, never its history. The neighbors are one more fused RRF list,
   each capped at `belowSeed` (0.98) of the LOWEST seed's score, so the top direct hits keep their places. A neighbor
   the query matched none of the words of is `graph.linkedOnly` (`search_notes` marks it `linkedFrom` + `via`); a
@@ -1407,14 +1412,18 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   ±`SIGNAL_CAP` (0.5%), so they only break near-ties; page ranks are competition ranks, so a true tie stays one.
   Signals are judged at one moment per search (`hybridSearch` `now`, which usage and recency read instead of SQL
   `now()`; usage reads the 180 days ENDING at that moment, never more): the web search cursor carries it (`n`) and
-  a hash of the ORDER of the ranked rows (`r`, `rankHashOf`: their ids in order, never their scores), and is signed with the `query_knowledge`
+  a hash of the ORDER of the ranked rows (`r`, `rankHashOf`: their ids in order as one JSON array, never their scores,
+  so ids holding a newline cannot make two lists hash alike), and is signed with the `query_knowledge`
   cursor's HMAC (`knowledge/query.ts sealCursor` / `openCursor`, which also bind the person and the vault into the
   MAC, `cursorBind`, and compare it with `timingSafeEqual`), so an edited cursor or one replayed by someone else is
   400 `invalid_cursor` and the client cannot pick the moment. A later page whose ORDER differs from page one's
   (an edit, a delete, a vote or view that swaps two rows) is 400 `invalid_cursor` too, never a repeated or skipped
   row; one whose scores moved but whose order did not (a first view of the top hit) is served, starting by position
   right after the cursor's row. The web app reads page one only. The next cursor starts after the last row SHOWN (a row
-  deleted between the time and detail queries is not named in it, and the hash leaves it out). MCP
+  deleted between the time and detail queries is not named in it, and the hash leaves it out); a first page that
+  showed nothing that way hands back a START-of-results cursor (`b: "1"`), never a sentinel id a real note could
+  have. (The `near` cursor's hash joins ids with NUL, which a Postgres `TEXT` id cannot hold, so it is unambiguous
+  as it is.) MCP
   `query_knowledge` takes `near` (≤ 1000 chars): its candidates are what `search_notes` would rank for that text
   inside the tool's readable set, i.e. pages read LIVE only (a published-only knowledge base page is not in it, as
   for every `query_knowledge` filter, since its property filters and evidence read the live text; the tool
