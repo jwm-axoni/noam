@@ -1369,7 +1369,8 @@ describe("meaning search", () => {
     /**
      * A db whose FIRST `release` stops on the job row, held by `jobHold`
      * (taken right after the release locked the settings row); `locked`
-     * resolves once it is held.
+     * resolves once it is held. `stop()` keeps a late release from touching
+     * `jobHold` once the test is tearing down.
      */
     function releaseWaitsOn(org: string, jobHold: pg.PoolClient) {
       let fired = false;
@@ -1397,7 +1398,7 @@ describe("meaning search", () => {
           };
         },
       } as unknown as NonNullable<EmbeddingWorkerOptions["db"]>;
-      return { db, locked };
+      return { db, locked, stop: () => void (fired = true) };
     }
 
     it("held chunks are never sent while held, the rest of the workspace moves on, and they embed once released", async () => {
@@ -1489,17 +1490,18 @@ describe("meaning search", () => {
       await turnOn(f.org);
       await backingOff(f.org);
       const jobHold = await pool.connect();
+      const { db, locked, stop } = releaseWaitsOn(f.org, jobHold);
+      let running: Promise<unknown> | undefined;
       try {
         await holding(async (hold) => {
           await hold.query("SELECT 1 FROM note_chunks WHERE vault_id = $1 FOR UPDATE", [f.vault]);
-          const { db, locked } = releaseWaitsOn(f.org, jobHold);
-          const running = worker({ db, contendedPauseMs: 1_000 }).runOnce();
+          running = worker({ db, contendedPauseMs: 1_000 }).runOnce();
           await within(locked, "the job row lock");
           await blockedOnJobRow();
           // The release waits longer than the pause it is about to write.
           await new Promise((r) => setTimeout(r, 1_500));
           await jobHold.query("COMMIT");
-          expect(await within(running, "the pass")).toBe("contended");
+          expect(await within(running!, "the pass")).toBe("contended");
           const job = await jobOf(f.org);
           expect(job).toMatchObject({ backoff_count: 3, last_error: "rate_limited", lease_owner: null });
           // Timed from the clock after the wait, not the transaction's start (that one would be past already).
@@ -1508,7 +1510,12 @@ describe("meaning search", () => {
           expect(await settingsErrorOf(f.org)).toBe("rate_limited");
         });
       } finally {
+        // Locks go first (the chunk hold is already rolled back by `holding`), then
+        // the pass is let finish before its client goes back to the pool: no worker
+        // call may outlive the test.
+        stop();
         await jobHold.query("ROLLBACK").catch(() => {});
+        await running?.catch(() => {});
         jobHold.release();
       }
     });
@@ -1519,23 +1526,29 @@ describe("meaning search", () => {
       await turnOn(f.org);
       await backingOff(f.org);
       const jobHold = await pool.connect();
+      const { db, locked, stop } = releaseWaitsOn(f.org, jobHold);
+      let running: Promise<unknown> | undefined;
       try {
         await holding(async (hold) => {
           await hold.query("SELECT 1 FROM note_chunks WHERE vault_id = $1 FOR UPDATE", [f.vault]);
-          const { db, locked } = releaseWaitsOn(f.org, jobHold);
-          const running = worker({ db, contendedPauseMs: 60_000 }).runOnce();
+          running = worker({ db, contendedPauseMs: 60_000 }).runOnce();
           await within(locked, "the job row lock");
           await blockedOnJobRow();
           await jobHold.query("UPDATE embedding_jobs SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE org_id = $1", [f.org]);
           await jobHold.query("COMMIT");
-          expect(await within(running, "the pass")).toBe("lost_lease");
+          expect(await within(running!, "the pass")).toBe("lost_lease");
           const job = await jobOf(f.org);
           expect(job).toMatchObject({ backoff_count: 3, last_error: "rate_limited", lease_owner: null });
           // No pause was written: the schedule is still the one before the pass.
           expect(job.wait_ms).toBeLessThanOrEqual(0);
         });
       } finally {
+        // Locks go first (the chunk hold is already rolled back by `holding`), then
+        // the pass is let finish before its client goes back to the pool: no worker
+        // call may outlive the test.
+        stop();
         await jobHold.query("ROLLBACK").catch(() => {});
+        await running?.catch(() => {});
         jobHold.release();
       }
     });
