@@ -216,14 +216,15 @@
   }
   /* Windows people read (Share, Verification, dialogs) hold paragraphs and
      small grey labels, which a see-through sheet took under 4.5:1 over a dark
-     page: they are never less than 90% solid, at any level. Menus, whose
-     items are the primary colour, keep the whole range. */
+     page: they are never less than 97% solid, at any level (at 90% Share's
+     count and foot note still measured 3.9 to 4.4:1 over a black or white
+     cover). Menus, whose items are the primary colour, keep the whole range. */
   :root[data-theme-preset="serenity"] .web-share,
   :root[data-theme-preset="serenity"] .web-verify,
   :root[data-theme-preset="serenity"] .modal {
     background: color-mix(
       in srgb,
-      var(--glass-tint) calc(max(0.9, var(--glass-alpha-fixed, 0) + var(--glass-alpha-share, 1) * var(--glass-alpha)) * 100%),
+      var(--glass-tint) calc(max(0.97, var(--glass-alpha-fixed, 0) + var(--glass-alpha-share, 1) * var(--glass-alpha)) * 100%),
       transparent
     );
   }

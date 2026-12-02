@@ -330,6 +330,20 @@ try {
     check(`${mode}: …40px at Clear`, /blur\(40px\)/.test(await noteAt("100", mode)));
   }
 
+  // Share holds small grey text, so it stays nearly solid even at Clear: at 90%
+  // its count and foot note measured under 4.5:1 over a black or white cover.
+  for (const mode of ["light", "dark"]) {
+    await noteAt("100", mode);
+    await page.locator(".web-share-btn").click();
+    await page.locator(".web-share").waitFor({ timeout: 5000 });
+    const share = await page.evaluate(() => {
+      const slash = /\/\s*([\d.]+)\s*\)$/.exec(getComputedStyle(document.querySelector(".web-share")).backgroundColor);
+      return slash ? Number(slash[1]) : 1;
+    });
+    check(`${mode} Clear: the Share window is at least 97% solid`, share >= 0.97, String(share));
+    await page.keyboard.press("Escape");
+  }
+
   await page.evaluate(() => localStorage.removeItem("noam.web.pageWidth"));
 
   // ── Another colour theme: off, with a plain line ───────────────────────────
