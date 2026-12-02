@@ -1309,8 +1309,13 @@ describe("meaning search", () => {
 
   describe("lock contention (#236): a chunk the indexer holds is no failure", () => {
     async function jobOf(org: string) {
-      const { rows } = await pool.query<{ backoff_count: number; last_error: string | null; wait_ms: number }>(
-        `SELECT backoff_count, last_error, (extract(epoch FROM next_run_at - now()) * 1000)::float8 AS wait_ms
+      const { rows } = await pool.query<{
+        backoff_count: number;
+        last_error: string | null;
+        lease_owner: string | null;
+        wait_ms: number;
+      }>(
+        `SELECT backoff_count, last_error, lease_owner, (extract(epoch FROM next_run_at - now()) * 1000)::float8 AS wait_ms
            FROM embedding_jobs WHERE org_id = $1`,
         [org],
       );
@@ -1320,21 +1325,92 @@ describe("meaning search", () => {
       const { rows } = await pool.query<{ last_error: string | null }>(`SELECT last_error FROM embedding_settings WHERE org_id = $1`, [org]);
       return rows[0].last_error;
     }
+    /** A workspace that was backing off after a rate limit before this pass. */
+    async function backingOff(org: string) {
+      await pool.query(
+        `INSERT INTO embedding_jobs (org_id, backoff_count, last_error) VALUES ($1, 3, 'rate_limited')
+         ON CONFLICT (org_id) DO UPDATE SET backoff_count = 3, last_error = 'rate_limited', next_run_at = now()`,
+        [org],
+      );
+      await pool.query(`UPDATE embedding_settings SET last_error = 'rate_limited', last_error_at = now() WHERE org_id = $1`, [org]);
+    }
     /** The pause has passed: the workspace may be claimed again. */
     const pauseOver = (org: string) =>
       pool.query("UPDATE embedding_jobs SET next_run_at = now() - interval '1 second' WHERE org_id = $1", [org]);
+    /** Fails instead of hanging when `p` never settles. */
+    const within = <T,>(p: Promise<T>, what: string, ms = 10_000) =>
+      Promise.race([
+        p,
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`timed out waiting for ${what}`)), ms)),
+      ]);
+    /** A connection holding locks like the indexer; always rolled back and returned. */
+    async function holding<T>(fn: (hold: pg.PoolClient) => Promise<T>): Promise<T> {
+      const hold = await pool.connect();
+      try {
+        await hold.query("BEGIN");
+        return await fn(hold);
+      } finally {
+        await hold.query("ROLLBACK").catch(() => {});
+        hold.release();
+      }
+    }
+    async function blockedOnJobRow() {
+      for (let i = 0; i < 500; i++) {
+        const { rows } = await pool.query(
+          `SELECT 1 FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'
+              AND query ILIKE '%FROM embedding_jobs WHERE org_id = $1 AND lease_owner = $2 FOR UPDATE%'`,
+        );
+        if (rows.length > 0) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error("the release never waited on the job row");
+    }
+    /**
+     * A db whose FIRST `release` stops on the job row, held by `jobHold`
+     * (taken right after the release locked the settings row); `locked`
+     * resolves once it is held.
+     */
+    function releaseWaitsOn(org: string, jobHold: pg.PoolClient) {
+      let fired = false;
+      let isLocked!: () => void;
+      const locked = new Promise<void>((r) => (isLocked = r));
+      const after = async (text: string) => {
+        if (fired || !text.includes("AND generation = $2 FOR SHARE")) return;
+        fired = true;
+        await jobHold.query("BEGIN");
+        await jobHold.query("SELECT 1 FROM embedding_jobs WHERE org_id = $1 FOR UPDATE", [org]);
+        isLocked();
+      };
+      const run = async (send: () => Promise<unknown>, text: string) => {
+        const out = await send();
+        await after(text);
+        return out;
+      };
+      const db = {
+        query: (text: string, values?: unknown[]) => run(() => pool.query(text, values), text),
+        connect: async () => {
+          const c = await pool.connect();
+          return {
+            query: (text: string, values?: unknown[]) => run(() => c.query(text, values), text),
+            release: (err?: Error) => c.release(err),
+          };
+        },
+      } as unknown as NonNullable<EmbeddingWorkerOptions["db"]>;
+      return { db, locked };
+    }
 
     it("held chunks are never sent while held, the rest of the workspace moves on, and they embed once released", async () => {
       const f = await fixture();
       const salary = await f.note("Salary bands.md", SALARY);
       const leave = await f.note("Leave policy.md", LEAVE);
       await turnOn(f.org);
+      // Backing off before: this pass embeds the leave page, a success, so both reset.
+      await backingOff(f.org);
       const rec = recording();
       const w = worker({ factory: rec.factory, contendedPauseMs: 60_000 });
-      const hold = await pool.connect();
-      try {
+      await holding(async (hold) => {
         // The indexer rewriting the salary page, for longer than several worker ticks.
-        await hold.query("BEGIN");
         await hold.query("SELECT 1 FROM note_chunks WHERE doc_id = $1 FOR UPDATE", [salary]);
         expect(await w.runOnce()).toBe("contended");
         for (let i = 0; i < 5; i++) expect(await w.runOnce()).toBe("idle");
@@ -1345,13 +1421,10 @@ describe("meaning search", () => {
         expect(held.length).toBeGreaterThan(0);
         expect(held.every((c) => c.embedding_state === "pending" && c.embedding_attempts === 0 && c.embedding_error === null)).toBe(true);
         const job = await jobOf(f.org);
-        expect(job).toMatchObject({ backoff_count: 0, last_error: null });
+        expect(job).toMatchObject({ backoff_count: 0, last_error: null, lease_owner: null });
         expect(job.wait_ms).toBeGreaterThan(50_000);
         expect(await settingsErrorOf(f.org)).toBeNull();
-        await hold.query("COMMIT");
-      } finally {
-        hold.release();
-      }
+      });
       await pauseOver(f.org);
       await w.drain();
       expect((await chunksOf(f.vault, salary)).every((c) => c.embedding_state === "embedded")).toBe(true);
@@ -1359,10 +1432,11 @@ describe("meaning search", () => {
       expect(await jobOf(f.org)).toMatchObject({ backoff_count: 0, last_error: null });
     });
 
-    it("a batch whose chunks the indexer takes during the embed call pauses instead of re-sending in a loop", async () => {
+    it("a batch whose chunks the indexer takes during the embed call pauses instead of re-sending in a loop, keeping the backoff and error it had", async () => {
       const f = await fixture();
       await f.note("Salary bands.md", SALARY);
       await turnOn(f.org);
+      await backingOff(f.org);
       let calls = 0;
       let open!: () => void;
       let entered!: () => void;
@@ -1381,30 +1455,89 @@ describe("meaning search", () => {
         };
       };
       const w = worker({ factory: counting, contendedPauseMs: 60_000 });
-      const hold = await pool.connect();
+      let running: Promise<unknown> | null = null;
       try {
-        const running = w.runOnce();
-        await inside;
-        // The indexer takes the batch's chunks while the request is out, and keeps them.
-        await hold.query("BEGIN");
-        await hold.query("SELECT 1 FROM note_chunks WHERE vault_id = $1 FOR UPDATE", [f.vault]);
-        open();
-        expect(await running).toBe("contended");
-        for (let i = 0; i < 5; i++) expect(await w.runOnce()).toBe("idle");
-        expect(calls).toBe(1);
-        expect((await chunksOf(f.vault)).every((c) => c.embedding === null && c.embedding_state === "pending" && c.embedding_attempts === 0)).toBe(true);
-        const job = await jobOf(f.org);
-        expect(job).toMatchObject({ backoff_count: 0, last_error: null });
-        expect(job.wait_ms).toBeGreaterThan(50_000);
-        expect(await settingsErrorOf(f.org)).toBeNull();
-        await hold.query("COMMIT");
+        await holding(async (hold) => {
+          running = w.runOnce();
+          await within(inside, "the embed call");
+          // The indexer takes the batch's chunks while the request is out, and keeps them.
+          await hold.query("SELECT 1 FROM note_chunks WHERE vault_id = $1 FOR UPDATE", [f.vault]);
+          open();
+          expect(await within(running, "the pass")).toBe("contended");
+          for (let i = 0; i < 5; i++) expect(await w.runOnce()).toBe("idle");
+          expect(calls).toBe(1);
+          expect((await chunksOf(f.vault)).every((c) => c.embedding === null && c.embedding_state === "pending" && c.embedding_attempts === 0)).toBe(true);
+          // Nothing was embedded: the backoff and the error it had stay exactly as they were.
+          const job = await jobOf(f.org);
+          expect(job).toMatchObject({ backoff_count: 3, last_error: "rate_limited", lease_owner: null });
+          expect(job.wait_ms).toBeGreaterThan(50_000);
+          expect(await settingsErrorOf(f.org)).toBe("rate_limited");
+        });
       } finally {
-        hold.release();
+        open();
+        await (running as Promise<unknown> | null)?.catch(() => {});
       }
       await pauseOver(f.org);
       await w.drain();
       expect((await chunksOf(f.vault)).every((c) => c.embedding_state === "embedded")).toBe(true);
       expect(calls).toBe(2);
+    });
+
+    it("a pass that finds only held chunks keeps the backoff and error, and pauses from when the release got its locks", async () => {
+      const f = await fixture();
+      await f.note("Salary bands.md", SALARY);
+      await turnOn(f.org);
+      await backingOff(f.org);
+      const jobHold = await pool.connect();
+      try {
+        await holding(async (hold) => {
+          await hold.query("SELECT 1 FROM note_chunks WHERE vault_id = $1 FOR UPDATE", [f.vault]);
+          const { db, locked } = releaseWaitsOn(f.org, jobHold);
+          const running = worker({ db, contendedPauseMs: 1_000 }).runOnce();
+          await within(locked, "the job row lock");
+          await blockedOnJobRow();
+          // The release waits longer than the pause it is about to write.
+          await new Promise((r) => setTimeout(r, 1_500));
+          await jobHold.query("COMMIT");
+          expect(await within(running, "the pass")).toBe("contended");
+          const job = await jobOf(f.org);
+          expect(job).toMatchObject({ backoff_count: 3, last_error: "rate_limited", lease_owner: null });
+          // Timed from the clock after the wait, not the transaction's start (that one would be past already).
+          expect(job.wait_ms).toBeGreaterThan(500);
+          expect(await worker().runOnce()).toBe("idle");
+          expect(await settingsErrorOf(f.org)).toBe("rate_limited");
+        });
+      } finally {
+        await jobHold.query("ROLLBACK").catch(() => {});
+        jobHold.release();
+      }
+    });
+
+    it("a lease that runs out while the contended release waits is reported lost, and writes no pause", async () => {
+      const f = await fixture();
+      await f.note("Salary bands.md", SALARY);
+      await turnOn(f.org);
+      await backingOff(f.org);
+      const jobHold = await pool.connect();
+      try {
+        await holding(async (hold) => {
+          await hold.query("SELECT 1 FROM note_chunks WHERE vault_id = $1 FOR UPDATE", [f.vault]);
+          const { db, locked } = releaseWaitsOn(f.org, jobHold);
+          const running = worker({ db, contendedPauseMs: 60_000 }).runOnce();
+          await within(locked, "the job row lock");
+          await blockedOnJobRow();
+          await jobHold.query("UPDATE embedding_jobs SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE org_id = $1", [f.org]);
+          await jobHold.query("COMMIT");
+          expect(await within(running, "the pass")).toBe("lost_lease");
+          const job = await jobOf(f.org);
+          expect(job).toMatchObject({ backoff_count: 3, last_error: "rate_limited", lease_owner: null });
+          // No pause was written: the schedule is still the one before the pass.
+          expect(job.wait_ms).toBeLessThanOrEqual(0);
+        });
+      } finally {
+        await jobHold.query("ROLLBACK").catch(() => {});
+        jobHold.release();
+      }
     });
   });
 

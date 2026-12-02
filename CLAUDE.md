@@ -2582,8 +2582,11 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   settings and leaves the chunks pending. A chunk the indexer is rewriting is no failure (#236): the batch
   read skips held chunks (`FOR UPDATE OF c SKIP LOCKED`, released with the statement), so their text is not sent
   while held, and a pass that finds only held chunks, or whose write lands nothing because the indexer took them
-  during the call, gives the workspace back with a 2 s pause (outcome `contended`, `contendedPauseMs`) and no
-  backoff step or error, instead of re-claiming at once and re-sending the same text. An EXTERNAL embedder is a `model:<name>` egress (`egressCheck`
+  during the call, gives the workspace back with a 2 s pause (outcome `contended`, `contendedPauseMs`) instead of
+  re-claiming at once and re-sending the same text. The pause is no backoff step: a pass that embedded nothing
+  leaves `backoff_count` and `last_error` as they were, one that embedded some chunks first resets them like any
+  success. `release` times the next run from its post-lock `clock_timestamp()` reading and answers whether the
+  lease was still held, so a lease that ran out while it waited is `lost_lease`, never `contended`. An EXTERNAL embedder is a `model:<name>` egress (`egressCheck`
   with the `system` principal, action `embed`, migration 064 widens `egress_audit`'s checks): a managed
   page whose spaces do not allow the model is never sent, its chunks are `egress_blocked` (keyword-only)
   with one refused audit row per group, and are looked at again only when the egress rules or the model

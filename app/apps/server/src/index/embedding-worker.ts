@@ -59,8 +59,10 @@ import { ensureVectorIndex } from "./vector-index.js";
  * moving. A batch that still writes nothing because the indexer took its
  * chunks during the embed call, or a read that found only held chunks, gives
  * the workspace back with a short pause (`contendedPauseMs`), never the
- * immediate re-claim that would send the same text again in a loop, and with
- * no backoff and no error.
+ * immediate re-claim that would send the same text again in a loop. The pause
+ * is no backoff step and records no error: a pass that embedded nothing leaves
+ * `backoff_count` and `last_error` as they were, and one that embedded some
+ * chunks first resets them like any successful pass.
  *
  * EGRESS. An external embedder is a `model:<name>` destination: a chunk of a
  * managed page is sent only when `egress/policy.ts` approves that model for
@@ -333,17 +335,23 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
    * the UPDATE waits on nothing, and the lease is judged by ONE clock reading
    * taken after both locks (`clock_timestamp()`, never `now()`, which stays at
    * the transaction's start while it waits), shared by every column so they
-   * can never disagree about whether the lease was live.
+   * can never disagree about whether the lease was live. The next run is
+   * timed from that same reading: a release that waited on a lock must not
+   * spend its delay while waiting.
    *
    * `pauseMs` delays the next run like a backoff but counts as none: no
    * `backoff_count` step and no error (lock contention).
+   *
+   * Answers whether this worker still held an unexpired lease (`leaseHeld`)
+   * and whether the schedule was written (`written`: the lease was held AND
+   * the settings were still of `generation`).
    */
   async function release(
     org: string,
     generation: number | null,
     patch: { backoffMs?: number; pauseMs?: number; error?: string | null; ok?: boolean } = {},
-  ): Promise<void> {
-    await tx(async (c) => {
+  ): Promise<{ leaseHeld: boolean; written: boolean }> {
+    return tx(async (c) => {
       let current = true;
       if (generation !== null) {
         const { rows } = await c.query(`SELECT 1 FROM embedding_settings WHERE org_id = $1 AND generation = $2 FOR SHARE`, [
@@ -353,20 +361,24 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
         current = rows.length > 0;
       }
       await c.query(`SELECT 1 FROM embedding_jobs WHERE org_id = $1 AND lease_owner = $2 FOR UPDATE`, [org, id]);
-      await c.query(
+      const { rows } = await c.query<{ held: boolean; live: boolean }>(
         `UPDATE embedding_jobs j
             SET lease_owner = NULL, lease_expires_at = NULL, updated_at = now(),
-                last_run_at = CASE WHEN l.live THEN now() ELSE j.last_run_at END,
-                next_run_at = CASE WHEN l.live THEN now() + make_interval(secs => ($3::float8 + $7::float8) / 1000) ELSE j.next_run_at END,
+                last_run_at = CASE WHEN l.live THEN l.ts ELSE j.last_run_at END,
+                next_run_at = CASE WHEN l.live THEN l.ts + make_interval(secs => ($3::float8 + $7::float8) / 1000) ELSE j.next_run_at END,
                 backoff_count = CASE WHEN NOT l.live THEN j.backoff_count
                                      WHEN $4 THEN 0 WHEN $3 > 0 THEN j.backoff_count + 1 ELSE j.backoff_count END,
                 last_error = CASE WHEN NOT l.live THEN j.last_error
                                   WHEN $4 THEN NULL ELSE coalesce($5, j.last_error) END
-           FROM (SELECT coalesce($6::boolean AND lease_expires_at > clock_timestamp(), false) AS live
-                   FROM embedding_jobs WHERE org_id = $1) l
-          WHERE j.org_id = $1 AND j.lease_owner = $2`,
+           FROM (SELECT coalesce(lease_expires_at > clock.ts, false) AS held,
+                        coalesce($6::boolean AND lease_expires_at > clock.ts, false) AS live, clock.ts
+                   FROM embedding_jobs CROSS JOIN (SELECT clock_timestamp() AS ts) clock
+                  WHERE org_id = $1) l
+          WHERE j.org_id = $1 AND j.lease_owner = $2
+          RETURNING l.held, l.live`,
         [org, id, patch.backoffMs ?? 0, patch.ok === true, patch.error ?? null, current, patch.pauseMs ?? 0],
       );
+      return { leaseHeld: rows[0]?.held === true, written: rows[0]?.live === true };
     });
   }
 
@@ -850,9 +862,14 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
       return "nothing_due";
     }
     if (contended) {
-      // Contention is no failure: no backoff step, no error. Chunks written
-      // earlier in this claim still count as a success.
-      await release(org, row.generation, { pauseMs: contendedPauseMs, ok: embedded > 0 });
+      // Contention is no failure. With nothing embedded in this claim the
+      // backoff count and the error are left exactly as they were; chunks
+      // embedded earlier in this claim are a success like any other pass, so
+      // they reset both (`ok`). Either way the pause is no backoff step.
+      const { leaseHeld, written } = await release(org, row.generation, { pauseMs: contendedPauseMs, ok: embedded > 0 });
+      if (!leaseHeld) return "lost_lease";
+      // The settings changed meanwhile: their reset stands, the next claim starts fresh.
+      if (!written) return "nothing_due";
       return "contended";
     }
     await release(org, row.generation, { ok: true });
