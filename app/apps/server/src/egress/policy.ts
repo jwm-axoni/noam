@@ -951,8 +951,84 @@ export async function mcpRecordListed(
   tool: string,
   db: Queryable = defaultPool,
 ): Promise<boolean> {
-  if (auth.kind !== "service") return false;
+  if (auth.kind !== "service") {
+    // Not write taint, but the run now holds these names: its next search
+    // query may carry them (see `mcpQueryEmbedCheck`).
+    if (docIds.length > 0) {
+      const managed = await managedRootsOfDocs([...new Set(docIds)], db);
+      await touchListedTaint(auth, [...managed.values()].flat(), db);
+    }
+    return false;
+  }
   return mcpRecordReturned(auth, docIds, tool, db);
+}
+
+async function touchListedTaint(auth: McpAuth, roots: string[], db: Queryable): Promise<void> {
+  for (const r of new Set(roots)) {
+    await db.query(
+      `INSERT INTO egress_listed_taint (run_key, org_id, managed_folder_id, last_at)
+       VALUES ($1, $2, $3, now())
+       ON CONFLICT (run_key, managed_folder_id) DO UPDATE SET last_at = now()`,
+      [runKey(auth), auth.organizationId, r],
+    );
+  }
+}
+
+/**
+ * May this MCP or Ask run's search query go to the workspace's EXTERNAL
+ * embedder (`model`)? The query text may carry managed content: the pages it
+ * was built from (`contextDocIds`, the Ask's open note), everything the run
+ * READ from managed spaces (`egress_taint`) and every managed name it was
+ * LISTED (`egress_listed_taint`). Judged like the embedding worker judges a
+ * page (`egressCheck`, `model:<model>`, action `embed`), and FAIL CLOSED on a
+ * managed space that no longer exists: its folder is gone, so no rule of its
+ * own can be checked, and what the run took from it may still be in the
+ * query (refused `managed_space_gone`, audited). False = search by keyword.
+ */
+export async function mcpQueryEmbedCheck(
+  auth: McpAuth,
+  contextDocIds: string[],
+  model: string,
+  db: Queryable = defaultPool,
+): Promise<boolean> {
+  const { rows } = await db.query<{ managed_folder_id: string; gone: boolean }>(
+    `SELECT t.managed_folder_id, bool_or(f.id IS NULL) AS gone
+       FROM (SELECT managed_folder_id, last_at FROM egress_taint WHERE run_key = $1
+             UNION ALL
+             SELECT managed_folder_id, last_at FROM egress_listed_taint WHERE run_key = $1) t
+       LEFT JOIN managed_folders m ON m.folder_id = t.managed_folder_id
+       LEFT JOIN folders f ON f.id = t.managed_folder_id
+      WHERE t.last_at > now() - make_interval(mins => $2)
+        AND (m.folder_id IS NOT NULL OR f.id IS NULL)
+      GROUP BY t.managed_folder_id`,
+    [runKey(auth), config.egressRunWindowMinutes],
+  );
+  const principal: EgressPrincipal = { kind: "mcp", auth };
+  const destination: EgressDestination = { type: "model", name: model };
+  const gone = rows.filter((r) => r.gone).map((r) => r.managed_folder_id);
+  if (gone.length > 0) {
+    await recordEgress(
+      {
+        principal,
+        action: "embed",
+        destination: destinationString(destination),
+        docIds: contextDocIds,
+        managedFolderIds: rows.map((r) => r.managed_folder_id),
+        outcome: "refused",
+        reason: "managed_space_gone",
+        tool: "search_notes",
+      },
+      db,
+    );
+    return false;
+  }
+  const decision = await egressCheck(principal, contextDocIds, destination, {
+    action: "embed",
+    managedFolderIds: rows.map((r) => r.managed_folder_id),
+    tool: "search_notes",
+    db,
+  });
+  return decision.allowed;
 }
 
 /**
@@ -968,11 +1044,15 @@ export async function mcpRecordReturnedFolders(
   tool: string,
   db: Queryable = defaultPool,
 ): Promise<void> {
-  if (auth.kind !== "service") return;
   if (folderIds.length === 0) return;
   const rootsOf = await managedRootsOfFolders(vaultId, folderIds, db);
   if (rootsOf.size === 0) return;
   const roots = [...new Set([...rootsOf.values()].flat())];
+  if (auth.kind !== "service") {
+    // The names only matter to the run's next query (`mcpQueryEmbedCheck`).
+    await touchListedTaint(auth, roots, db);
+    return;
+  }
   await recordEgress(
     {
       principal: { kind: "mcp", auth },

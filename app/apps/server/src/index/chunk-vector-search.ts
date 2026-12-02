@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import type { ChunkSearchHit } from "./chunk-search.js";
+import { approvedTitleSql } from "./chunks.js";
 import type { AsyncEmbedder } from "./embedders/types.js";
 import { defaultEmbedderFactory, readSettingsRow, specOf, type EmbedderFactory } from "./embedding-settings.js";
 import { semanticBlocker, type SemanticReason } from "./embedding-status.js";
@@ -28,7 +29,7 @@ import { iterativeScanSupported, literal, vectorExpr, vectorIndexReady, vectorLi
  *          scan keeps going until enough chunks of THIS vault pass, over-
  *          fetching in proportion to how much of the vault the caller reads,
  *          then the result is intersected with the candidates. If that comes
- *          up short of `k` while more chunks may exist, the exact scan answers.
+ *          up short of `k` at all, the exact scan answers.
  *
  * The query is embedded with the same embedder; an external one receives the
  * query text (never a page's). Vectors are never returned, only the chunk and
@@ -38,7 +39,7 @@ import { iterativeScanSupported, literal, vectorExpr, vectorIndexReady, vectorLi
 type Queryable = Pick<pg.Pool, "query">;
 type MaybePool = Queryable & Partial<Pick<pg.Pool, "connect">>;
 
-export const VECTOR_SEARCH_MAX_K = 1000;
+export const VECTOR_SEARCH_MAX_K = 3000;
 /** Above this many candidate pages, an index scan (when there is one) replaces the exact scan. */
 export const EXACT_SCAN_MAX_DOCS = 1000;
 /** The most chunks one ANN scan returns before the candidate filter. */
@@ -59,12 +60,22 @@ interface Row {
   text: string;
   revision: string;
   score: number;
-  fetched?: number;
 }
 
 const CAND = `
      docs AS (
        SELECT d.id AS doc_id, d.approved_only,
+              -- A published-only reader's approved reading counts only once its
+              -- chunks carry the approved name (\`approvedTitleOf\`): chunks cut
+              -- before that rule (an approval with no recorded name, under the
+              -- LIVE title) wait for the backfill, so a draft rename is never
+              -- matched or shown through their heading paths.
+              CASE WHEN d.approved_only THEN EXISTS (
+                SELECT 1 FROM note_chunk_state s
+                 WHERE s.doc_id = d.id AND s.reading = 'approved'
+                   AND s.title = (SELECT ${approvedTitleSql("a")} FROM note_approvals a
+                                   WHERE a.doc_id = d.id ORDER BY a.id DESC LIMIT 1)
+              ) END AS title_ok,
               -- Only where a reading can use it: a live page outside approvedFirst never does.
               CASE WHEN d.approved_only OR $4 THEN
                 (SELECT a.revision FROM note_approvals a WHERE a.doc_id = d.id ORDER BY a.id DESC LIMIT 1)
@@ -81,7 +92,7 @@ const CAND = `
               CASE WHEN approved_only OR ($4 AND approved_rev IS NOT NULL) THEN 'approved' ELSE 'live' END AS reading,
               approved_rev
          FROM docs
-        WHERE NOT approved_only OR approved_rev IS NOT NULL
+        WHERE NOT approved_only OR (approved_rev IS NOT NULL AND title_ok)
      )`;
 
 function toHit(r: Row): ChunkSearchHit {
@@ -112,6 +123,8 @@ export async function searchChunkVectors(opts: {
   strategy?: "auto" | VectorStrategy;
   /** Tests: the `auto` threshold. */
   exactScanMaxDocs?: number;
+  /** Tests: the most chunks one index scan may return (`ANN_MAX_FETCH`). */
+  annMaxFetch?: number;
   /** Most chunks per page, applied before `k` (see `searchChunks`). */
   perPage?: number;
   /**
@@ -164,6 +177,7 @@ export async function searchChunkVectors(opts: {
       k,
       perPage,
       candidates,
+      maxFetch: opts.annMaxFetch ?? ANN_MAX_FETCH,
     });
     if (ann) return { off: null, strategy: "ann", hits: keep(ann) };
   }
@@ -193,9 +207,11 @@ export async function searchChunkVectors(opts: {
 }
 
 /**
- * The index scan. Returns null when it cannot vouch for a full answer (it
- * came up short while the scan may have stopped early), so the caller falls
- * back to the exact scan.
+ * The index scan. Returns null whenever it comes up short of `k`: the scan has
+ * a budget (its fetch, `hnsw.max_scan_tuples`), and nearer chunks the caller
+ * may not read, or the live reading of a page searched approved-first, can
+ * fill it before every eligible chunk is reached. The caller then answers with
+ * the exact scan, so a short ANN answer is never taken for the whole one.
  */
 async function annSearch(
   db: Queryable & Pick<pg.Pool, "connect">,
@@ -210,6 +226,7 @@ async function annSearch(
     k: number;
     perPage: number;
     candidates: number;
+    maxFetch: number;
   },
 ): Promise<ChunkSearchHit[] | null> {
   const { rows: count } = await db.query<{ n: number }>(
@@ -219,7 +236,7 @@ async function annSearch(
   const vaultNotes = Math.max(count[0]?.n ?? 0, o.candidates);
   // Over-fetch by how little of the vault the caller reads (×2 for the
   // approved-first readings the index also holds), within one scan's budget.
-  const fetch = Math.min(ANN_MAX_FETCH, Math.max(o.k * 4, Math.ceil((o.k * 2 * vaultNotes) / o.candidates)));
+  const fetch = Math.min(o.maxFetch, Math.max(o.k * 4, Math.ceil((o.k * 2 * vaultNotes) / o.candidates)));
   const expr = vectorExpr(o.dim, "c");
   const client = await db.connect();
   let rows: Row[];
@@ -249,7 +266,7 @@ async function annSearch(
           WHERE nn.reading = 'live' OR nn.revision = cand.approved_rev
        )
        SELECT doc_id, reading, chunk_id, ordinal, heading_path, block_id, text, revision,
-              (1 - dist)::float8 AS score, (SELECT count(*)::int FROM nn) AS fetched
+              (1 - dist)::float8 AS score
          FROM hit
         WHERE rn <= $8
         ORDER BY dist, doc_id, ordinal
@@ -263,7 +280,6 @@ async function annSearch(
   } finally {
     client.release();
   }
-  // Short, and the scan filled its budget (or said nothing): more may exist.
-  if (rows.length < o.k && (rows.length === 0 || (rows[0].fetched ?? 0) >= fetch)) return null;
+  if (rows.length < o.k) return null;
   return rows.map(toHit);
 }

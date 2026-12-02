@@ -5,7 +5,7 @@ import { listReadableDocsInVault } from "../../permissions/vault-docs.js";
 import { getSession } from "../session.js";
 import { chunkReadingsFor } from "../../index/chunk-search.js";
 import { hybridSearch, noteTextRanks, pageFaces } from "../../index/hybrid-search.js";
-import { hiddenNotesAmong } from "../../registry/note-kinds.js";
+import { hiddenNotesAmong, hiddenPublishedAmong } from "../../registry/note-kinds.js";
 
 /**
  * Read-only views over the note index (spec: links + vectors).
@@ -127,11 +127,9 @@ graphRoutes.get("/vaults/:vaultId/search", async (c) => {
   // live, the pages it may read only as published (matched and named by their
   // approved text alone), and no hidden kinds (index pages, folder companions).
   const { live, approved } = await chunkReadingsFor(session.userId, vaultId);
-  const hidden = await hiddenNotesAmong([...live, ...approved], vaultId);
-  for (const id of hidden) {
-    live.delete(id);
-    approved.delete(id);
-  }
+  // A published-only page's kind is its approved text's, never the draft's.
+  for (const id of await hiddenNotesAmong([...live], vaultId)) live.delete(id);
+  for (const id of await hiddenPublishedAmong([...approved], vaultId)) approved.delete(id);
   const { pages } = await hybridSearch({
     orgId: (await vaultOrg(vaultId)) ?? "",
     vaultId,

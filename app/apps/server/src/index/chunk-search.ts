@@ -1,7 +1,7 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { listPublishedReadableDocsInVault, listReadableDocsInVault } from "../permissions/vault-docs.js";
-import type { ChunkReading } from "./chunks.js";
+import { approvedTitleSql, type ChunkReading } from "./chunks.js";
 
 /**
  * Keyword search over the passage index (migration 062), readable set FIRST.
@@ -36,7 +36,8 @@ import type { ChunkReading } from "./chunks.js";
 
 type Queryable = Pick<pg.Pool, "query">;
 
-export const CHUNK_SEARCH_MAX_K = 1000;
+/** Most chunks one search returns: `HYBRID_MAX_PAGES` pages × 3 passages. */
+export const CHUNK_SEARCH_MAX_K = 3000;
 const K1 = 1.2;
 const B = 0.75;
 
@@ -125,6 +126,17 @@ export async function searchChunksRanked(
   }>(
     `WITH docs AS (
        SELECT d.id AS doc_id, d.approved_only,
+              -- A published-only reader's approved reading counts only once its
+              -- chunks carry the approved name (\`approvedTitleOf\`): chunks cut
+              -- before that rule (an approval with no recorded name, under the
+              -- LIVE title) wait for the backfill, so a draft rename is never
+              -- matched or shown through their heading paths.
+              CASE WHEN d.approved_only THEN EXISTS (
+                SELECT 1 FROM note_chunk_state s
+                 WHERE s.doc_id = d.id AND s.reading = 'approved'
+                   AND s.title = (SELECT ${approvedTitleSql("a")} FROM note_approvals a
+                                   WHERE a.doc_id = d.id ORDER BY a.id DESC LIMIT 1)
+              ) END AS title_ok,
               -- Only where a reading can use it: a live page outside approvedFirst never does.
               CASE WHEN d.approved_only OR $5 THEN
                 (SELECT a.revision FROM note_approvals a WHERE a.doc_id = d.id ORDER BY a.id DESC LIMIT 1)
@@ -146,7 +158,7 @@ export async function searchChunksRanked(
                 AS reading,
               approved_rev
          FROM docs
-        WHERE NOT approved_only OR approved_rev IS NOT NULL
+        WHERE NOT approved_only OR (approved_rev IS NOT NULL AND title_ok)
      ),
      stats AS (
        SELECT count(*)::float8 AS n, coalesce(avg(c.term_count), 1)::float8 AS avgdl

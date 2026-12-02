@@ -62,11 +62,20 @@ type MaybePool = Queryable & Partial<Pick<pg.Pool, "connect">>;
 export const RRF_K = 60;
 export const PASSAGES_PER_PAGE = 3;
 export const HYBRID_MAX_PAGES = 1000;
-/** Pages each passage list reaches (k × 3, within these bounds), at most `passagesPerPage` chunks each. */
+/**
+ * DISTINCT pages the keyword list reaches (k × 3, within these bounds). Each
+ * page holds at most `passagesPerPage` of its chunks (capped in SQL before the
+ * limit), so fetching `pages × passagesPerPage` chunks reaches at least that
+ * many pages whenever they exist, however many chunks each one matches.
+ */
 const MIN_PAGE_DEPTH = 50;
-const MAX_PAGE_DEPTH = 500;
-/** Most chunks one passage list returns. */
-const MAX_DEPTH = 1000;
+const MAX_PAGE_DEPTH = HYBRID_MAX_PAGES;
+/**
+ * Pages the vector list reaches: nearest neighbours always exist, so past the
+ * first hundred they only add noise (an RRF weight under 1/160) and inflate
+ * `total` with pages nothing matched.
+ */
+const VECTOR_PAGE_DEPTH = 100;
 
 let queryFactory: EmbedderFactory | undefined;
 
@@ -139,6 +148,8 @@ export async function hybridSearch(opts: {
   factory?: EmbedderFactory;
   strategy?: "auto" | VectorStrategy;
   exactScanMaxDocs?: number;
+  /** Tests: the vector side's index scan budget. */
+  annMaxFetch?: number;
   /** Passed to the vector side: may this query's text go to an external embedder? (`searchChunkVectors`) */
   mayEmbedQuery?: (embedder: AsyncEmbedder) => Promise<boolean>;
   db?: MaybePool;
@@ -157,11 +168,10 @@ export async function hybridSearch(opts: {
   // holds at most `perPage` of its rows and the rest reach `pageDepth` pages.
   const perPage = Math.max(1, Math.floor(opts.passagesPerPage ?? PASSAGES_PER_PAGE));
   const pageDepth = Math.min(MAX_PAGE_DEPTH, Math.max(MIN_PAGE_DEPTH, k * 3));
-  const depth = Math.min(MAX_DEPTH, pageDepth * perPage);
   const sets = {
     vaultId: opts.vaultId,
     query: opts.query,
-    k: depth,
+    k: pageDepth * perPage,
     perPage,
     live,
     approved: approvedOnly,
@@ -174,10 +184,12 @@ export async function hybridSearch(opts: {
     words.length === 0 ? { hits: [], matchedDocs: [] } : searchChunksRanked(sets),
     words.length === 0 ? none : searchChunkVectors({
       ...sets,
+      k: Math.min(pageDepth, VECTOR_PAGE_DEPTH) * perPage,
       orgId: opts.orgId,
       factory: opts.factory ?? queryFactory,
       strategy: opts.strategy,
       exactScanMaxDocs: opts.exactScanMaxDocs,
+      annMaxFetch: opts.annMaxFetch,
       mayEmbedQuery: opts.mayEmbedQuery,
     }).catch((err) => {
       console.warn("[search] vector side skipped:", (err as Error)?.message ?? err);
@@ -289,7 +301,7 @@ export async function noteTextRanks(opts: {
         AND NOT EXISTS (SELECT 1 FROM note_chunk_state s WHERE s.doc_id = ni.doc_id AND s.reading = 'live')
       ORDER BY ts_rank_cd(ni.search_tsv, $3::tsquery, 32) DESC, ni.doc_id
       LIMIT $4`,
-    [opts.vaultId, ids, terms.map((t) => `'${t}'`).join(" | "), Math.min(opts.k, MAX_DEPTH)],
+    [opts.vaultId, ids, terms.map((t) => `'${t}'`).join(" | "), Math.min(opts.k, HYBRID_MAX_PAGES)],
   );
   return rows.map((r) => r.doc_id);
 }

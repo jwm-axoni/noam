@@ -9,6 +9,7 @@ import { searchChunkVectors } from "../src/index/chunk-vector-search.js";
 import { createHashedEmbedder } from "../src/index/embedders/hashed.js";
 import { fingerprintOf } from "../src/index/embedders/types.js";
 import { chunkDoc } from "../src/index/chunks.js";
+import { recordApproval } from "../src/approvals/store.js";
 import { indexDoc } from "../src/index/indexer.js";
 import { updateEmbeddingSettings, type EmbedderFactory } from "../src/index/embedding-settings.js";
 import { createEmbeddingWorker } from "../src/index/embedding-worker.js";
@@ -135,7 +136,8 @@ describe("the readable set holds on every vector path", () => {
       const as = async (userId: string) => {
         const { live, approved } = await chunkReadingsFor(userId, f.vault);
         return {
-          vectors: await searchChunkVectors({ orgId: f.org, vaultId: f.vault, query, k: 20, live, approved, strategy, factory: standIn }),
+          // k = 3: few enough for the index scan to fill in a 7-page vault, so its answer stands.
+          vectors: await searchChunkVectors({ orgId: f.org, vaultId: f.vault, query, k: 3, live, approved, strategy, factory: standIn }),
           hybrid: await hybridSearch({ orgId: f.org, vaultId: f.vault, query, k: 20, live, approved, strategy }),
         };
       };
@@ -144,7 +146,9 @@ describe("the readable set holds on every vector path", () => {
       expect(owner.vectors.strategy, strategy).toBe(strategy);
       expect(owner.vectors.hits[0].docId, strategy).toBe(secret);
       expect(owner.hybrid.pages[0].docId, strategy).toBe(secret);
-      expect(owner.hybrid.strategy).toBe(strategy);
+      // The hybrid asks for 50+ pages, more than this vault has: its index scan is
+      // always short here and the exact scan answers (the scan still ran, filtered).
+      expect(owner.hybrid.strategy).toBe("exact");
       // The member never does, by either path.
       const member = await as(f.member.userId);
       expect(member.vectors.strategy, strategy).toBe(strategy);
@@ -155,7 +159,7 @@ describe("the readable set holds on every vector path", () => {
     }
     // `auto` picks the index scan once the candidate set is over the threshold.
     const { live } = await chunkReadingsFor(f.member.userId, f.vault);
-    const auto = await searchChunkVectors({ orgId: f.org, vaultId: f.vault, query, k: 5, live, exactScanMaxDocs: 2, factory: standIn });
+    const auto = await searchChunkVectors({ orgId: f.org, vaultId: f.vault, query, k: 3, live, exactScanMaxDocs: 2, factory: standIn });
     expect(auto.strategy).toBe("ann");
     expect(auto.hits.map((h) => h.docId)).not.toContain(secret);
     const small = await searchChunkVectors({ orgId: f.org, vaultId: f.vault, query, k: 5, live, factory: standIn });
@@ -177,6 +181,32 @@ describe("the readable set holds on every vector path", () => {
     expect([...live]).toEqual([open]);
     const r = await searchChunkVectors({ orgId: f.org, vaultId: f.vault, query, k: 5, live, strategy: "ann", factory: standIn });
     expect(r.hits.map((h) => h.docId)).toEqual([open]);
+  });
+});
+
+describe("an index scan that comes up short", () => {
+  it("falls back to the exact scan when nearer chunks the caller cannot read fill its budget", async (ctx) => {
+    if (!pgv) ctx.skip("needs pgvector");
+    const f = await fixture();
+    const query = "zebra quartz lantern";
+    // One readable page near the query, two far from it, and many nearer pages the member may not read.
+    const near = await f.note("Near.md", "# Near\n\nzebra quartz lantern open.\n");
+    const far = [await f.note("Far one.md", "# Far one\n\nTrains and the travel desk.\n"), await f.note("Far two.md", "# Far two\n\nInvoices and vendors.\n")];
+    for (let i = 0; i < 30; i++) {
+      const id = await f.note(`Hidden ${i}.md`, `# Hidden ${i}\n\nzebra quartz lantern ${i}.\n`);
+      await seedItemPrivate(f.org, "file", id);
+    }
+    await embedAll(f.org);
+    const { live } = await chunkReadingsFor(f.member.userId, f.vault);
+    expect(new Set(live)).toEqual(new Set([near, ...far]));
+    // A tiny scan budget: the nearest five chunks are the near page and four the member cannot read.
+    const short = await searchChunkVectors({ orgId: f.org, vaultId: f.vault, query, k: 5, live, strategy: "ann", annMaxFetch: 5, factory: standIn });
+    expect(short.strategy).toBe("exact");
+    expect(new Set(short.hits.map((h) => h.docId))).toEqual(new Set([near, ...far]));
+    // When the scan does fill `k`, its answer stands.
+    const full = await searchChunkVectors({ orgId: f.org, vaultId: f.vault, query, k: 1, live, strategy: "ann", factory: standIn });
+    expect(full).toMatchObject({ strategy: "ann" });
+    expect(full.hits.map((h) => h.docId)).toEqual([near]);
   });
 });
 
@@ -356,6 +386,115 @@ describe("published-only readers: legacy route and draft metadata", () => {
     expect(read.data).toMatchObject({ title: "Partner tiers", relPath: "Knowledge base/Pricing/Partner tiers.md" });
     expect(read.raw).not.toContain("Secret rename");
   });
+
+  it("never matches or shows a pre-upgrade approved chunk cut under the live title", async () => {
+    const f = await kb();
+    // As the chunker wrote an approval with no recorded name BEFORE this release:
+    // under the live title, which a draft has since renamed.
+    await pool.query("UPDATE notes SET rel_path = 'Knowledge base/Pricing/Secret rename two.md', title = NULL WHERE id = $1", [f.old]);
+    await pool.query("UPDATE note_chunk_state SET title = 'Secret rename two' WHERE doc_id = $1 AND reading = 'approved'", [f.old]);
+    await pool.query(
+      `UPDATE note_chunks SET heading_path = 'Secret rename two' || CASE WHEN heading_path = '' THEN '' ELSE ' › ' || heading_path END
+        WHERE doc_id = $1 AND reading = 'approved'`,
+      [f.old],
+    );
+    const { token } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "reader");
+    const look = async (q: string) => {
+      const web = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${encodeURIComponent(q)}&limit=20`);
+      const legacy = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${encodeURIComponent(q)}&k=20`);
+      const m = await mcp(token, "search_notes", { vaultId: f.vault, query: q });
+      return { ids: [web.body.items, legacy.body.results, m.data.results].map((l: any[]) => l.map((x) => x.docId)), raw: JSON.stringify([web.body, legacy.body]) + m.raw };
+    };
+    for (const q of ["silver margin", "Secret rename two"]) {
+      const r = await look(q);
+      expect(r.raw).not.toContain("Secret rename");
+      for (const ids of r.ids) expect(ids).not.toContain(f.old);
+    }
+    // The backfill re-cuts it under its approved name; then it is found, by that name only.
+    await chunkDoc(f.old);
+    const after = await look("silver margin");
+    for (const ids of after.ids) expect(ids).toContain(f.old);
+    expect(after.raw).not.toContain("Secret rename");
+    expect(after.raw).toContain("Partner tiers");
+  });
+
+  it("reads a published-only page's hidden kind from its approved text, not the draft", async () => {
+    const f = await kb();
+    const { token } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "reader");
+    const seen = async () => {
+      const web = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${encodeURIComponent("silver margin")}&limit=20`);
+      const legacy = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${encodeURIComponent("silver margin")}&k=20`);
+      const m = await mcp(token, "search_notes", { vaultId: f.vault, query: "silver margin" });
+      return {
+        total: web.body.total as number,
+        web: web.body.items.map((i: any) => i.docId) as string[],
+        legacy: legacy.body.results.map((r: any) => r.docId) as string[],
+        mcp: m.data.results.map((r: any) => r.docId) as string[],
+      };
+    };
+    const before = await seen();
+    expect(before.total).toBe(2);
+    // A draft that turns the page into an index page changes nothing for this reader...
+    await docWriter.setContent(f.vault, f.page, `---\nnoam_kind: index\n---\n${PUBLISHED}`);
+    await indexDoc(f.page);
+    expect(await seen()).toEqual(before);
+    // ...until it is approved; then a draft that drops it again changes nothing either.
+    await recordApproval({ docId: f.page, vaultId: f.vault, content: `---\nnoam_kind: index\n---\n${PUBLISHED}`, approvedBy: f.owner.userId });
+    await chunkDoc(f.page);
+    const hidden = await seen();
+    expect(hidden.total).toBe(1);
+    for (const ids of [hidden.web, hidden.legacy, hidden.mcp]) expect(ids).not.toContain(f.page);
+    await docWriter.setContent(f.vault, f.page, PUBLISHED);
+    await indexDoc(f.page);
+    expect(await seen()).toEqual(hidden);
+  });
+
+  it("pages through every published-only match, however many passages each one matches", async () => {
+    const f = await kb();
+    const n = 400; // 3 matching passages each: past the 334 pages a 1000-chunk cap reached
+    const { rows } = await pool.query<{ id: string; rel_path: string }>(
+      `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by)
+       SELECT u, $1, $2, NULL, 'Knowledge base/Pricing/Bulk ' || g || '.md', u, $3
+         FROM (SELECT g, gen_random_uuid()::text AS u FROM generate_series(1, $4) g) x
+       RETURNING id, rel_path`,
+      [f.vault, f.pricing, f.editor.userId, n],
+    );
+    const ids = rows.map((r) => r.id);
+    await pool.query(
+      `INSERT INTO note_approvals (doc_id, vault_id, revision, content, rel_path)
+       SELECT id, $1, 'rev-' || id, 'Heron one. Heron two. Heron three.', rel_path FROM unnest($2::text[], $3::text[]) AS u(id, rel_path)`,
+      [f.vault, ids, rows.map((r) => r.rel_path)],
+    );
+    await pool.query(
+      `INSERT INTO note_chunk_state (doc_id, reading, vault_id, revision, title, chunker_version, chunk_count)
+       SELECT id, 'approved', $1, 'rev-' || id, regexp_replace(regexp_replace(rel_path, '^.*/', ''), '\\.[^.]+$', ''), 1, 3
+         FROM unnest($2::text[], $3::text[]) AS u(id, rel_path)`,
+      [f.vault, ids, rows.map((r) => r.rel_path)],
+    );
+    await pool.query(
+      `INSERT INTO note_chunks (doc_id, reading, chunk_id, vault_id, revision, ordinal, heading_path, text, content_hash, start_offset, end_offset)
+       SELECT id, 'approved', 'h:' || o, $1, 'rev-' || id, o, 'Section', 'The heron count, part ' || o || '.', md5(id || o), 0, 0
+         FROM unnest($2::text[]) AS u(id), generate_series(1, 3) o`,
+      [f.vault, ids],
+    );
+    await pool.query("ANALYZE notes");
+    await pool.query("ANALYZE note_chunks");
+    await pool.query("ANALYZE note_approvals");
+    const seen = new Set<string>();
+    let cursor: string | null = null;
+    let total = 0;
+    for (let i = 0; i < 20; i++) {
+      const res = await http(f.member, "GET", `/vaults/${f.vault}/search?q=heron&limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      total = res.body.total;
+      for (const it of res.body.items) seen.add(it.docId);
+      cursor = res.body.nextCursor;
+      if (!cursor) break;
+    }
+    expect(total).toBe(n);
+    expect(seen.size).toBe(n);
+    expect([...seen].every((id) => ids.includes(id))).toBe(true);
+  });
 });
 
 describe("the query never reaches an external embedder a managed space forbids", () => {
@@ -432,6 +571,46 @@ describe("the query never reaches an external embedder a managed space forbids",
     expect(after.isError, after.raw).toBe(false);
     expect(f.sent).toEqual([]);
     expect(after.data.results.map((h: any) => h.docId)).toContain(f.remote);
+  });
+
+  it("fails closed when a managed space the run read from has since been deleted", async (ctx) => {
+    if (!pgv) ctx.skip("needs pgvector (without it no query is ever embedded)");
+    const f = await managedFixture();
+    const { token } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "agent");
+    expect((await mcp(token, "read_note", { docId: f.remote })).isError).toBe(false);
+    // The space (and its own model rules) goes; what the run read from it does not.
+    expect((await http(f.owner, "DELETE", `/folders/${f.hr}`)).status).toBe(200);
+    expect((await pool.query("SELECT 1 FROM managed_folders WHERE folder_id = $1", [f.hr])).rowCount).toBe(0);
+    f.sent.length = 0;
+    const after = await mcp(token, "search_notes", { vaultId: f.vault, query: "heron stipend core hours" });
+    expect(after.isError, after.raw).toBe(false);
+    expect(f.sent).toEqual([]);
+    expect(after.data.results.map((h: any) => h.docId)).toContain(f.sales);
+    const { rows } = await pool.query(
+      "SELECT outcome, reason FROM egress_audit WHERE org_id = $1 AND action = 'embed' ORDER BY id DESC LIMIT 1",
+      [f.org],
+    );
+    expect(rows).toEqual([{ outcome: "refused", reason: "managed_space_gone" }]);
+  });
+
+  it("a run that was only LISTED a managed page's name keeps that name off the external embedder", async (ctx) => {
+    if (!pgv) ctx.skip("needs pgvector (without it no query is ever embedded)");
+    const f = await managedFixture();
+    const { token } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "agent");
+    const listed = await mcp(token, "list_notes", { vaultId: f.vault });
+    expect(listed.isError, listed.raw).toBe(false);
+    expect(listed.raw).toContain("HR/Remote work.md");
+    // Still no WRITE taint: a person's assistant may list a managed space and write elsewhere.
+    expect((await pool.query("SELECT count(*)::int AS n FROM egress_taint")).rows[0].n).toBe(0);
+    f.sent.length = 0;
+    const search = await mcp(token, "search_notes", { vaultId: f.vault, query: "Remote work" });
+    expect(search.isError, search.raw).toBe(false);
+    expect(f.sent).toEqual([]);
+    expect(search.data.results.map((h: any) => h.docId)).toContain(f.remote);
+    // Another person's run, which was listed nothing, still embeds.
+    const { token: other } = await createMcpToken({ userId: f.editor.userId, organizationId: f.org }, "other");
+    await mcp(other, "search_notes", { vaultId: f.vault, query: "heron discount" });
+    expect(f.sent.length).toBe(1);
   });
 });
 

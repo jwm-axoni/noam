@@ -1,7 +1,7 @@
 import type pg from "pg";
 import { CHUNKER_VERSION } from "@noam/contracts/chunks";
 import { pool as defaultPool } from "../db/pool.js";
-import { approvedTitleOf, chunkDoc, liveTitleOf } from "./chunks.js";
+import { approvedTitleOf, approvedTitleSql, chunkDoc, liveTitleOf } from "./chunks.js";
 
 /**
  * The passage index backfill (migration 062 `chunk_backfill`): chunks every
@@ -73,8 +73,6 @@ const ORPHAN_SQL = `EXISTS (
    WHERE c.doc_id = n.id
      AND NOT EXISTS (SELECT 1 FROM note_chunk_state cs WHERE cs.doc_id = c.doc_id AND cs.reading = c.reading))`;
 
-/** `stem()` of `chunks.ts` in SQL: the file name of `path`, its extension cut. */
-const stemSql = (path: string) => `regexp_replace(regexp_replace(${path}, '^.*/', ''), '\\.[^.]+$', '')`;
 
 /**
  * `approvedTitleOf` in SQL for note `n` and its current approval `a`: the
@@ -82,7 +80,7 @@ const stemSql = (path: string) => `regexp_replace(regexp_replace(${path}, '^.*/'
  * `note_approvals.rel_path`. (Postgres text holds no NUL, so `pgText` has
  * nothing to strip here.)
  */
-const APPROVED_TITLE_SQL = `CASE WHEN a.rel_path IS NULL THEN '' ELSE ${stemSql("a.rel_path")} END`;
+const APPROVED_TITLE_SQL = approvedTitleSql("a");
 
 /**
  * Note `n` (a live note) has a reading that is not current: no live state at

@@ -1,6 +1,6 @@
 import { isRename, renameWouldSendBack, sendBackForRename } from "../governance/rename-review.js";
 import { randomBytes, randomUUID } from "node:crypto";
-import { FRONTMATTER_CHARS, hiddenNotesAmong } from "../registry/note-kinds.js";
+import { FRONTMATTER_CHARS, hiddenNotesAmong, hiddenPublishedAmong } from "../registry/note-kinds.js";
 import { applyFilterRules } from "../filters/apply.js";
 import { readFilter, type SavedFilter } from "../filters/store.js";
 import {
@@ -97,9 +97,8 @@ import {
 } from "../knowledge/database-page.js";
 import {
   EgressBlockedError,
-  egressCheck,
-  liveTaint,
   managedMoveCheck,
+  mcpQueryEmbedCheck,
   mcpFilterFolders,
   mcpFilterReadable,
   mcpReadEgress,
@@ -2419,7 +2418,9 @@ export async function mcpSearchReadings(
   const publishedOnly = new Set([...publishedAll].filter((id) => !live.has(id)));
   const approved = publishedOnly.size > 0 ? await mcpFilterReadable(auth, vaultId, publishedOnly, tool) : publishedOnly;
   const drop = await hiddenStaleDocs(auth.organizationId, vaultId);
-  for (const id of await hiddenNotesAmong([...live, ...approved], vaultId)) drop.add(id);
+  // A published-only page's kind is its approved text's, never the draft's.
+  for (const id of await hiddenNotesAmong([...live], vaultId)) drop.add(id);
+  for (const id of await hiddenPublishedAmong([...approved], vaultId)) drop.add(id);
   for (const id of drop) {
     live.delete(id);
     approved.delete(id);
@@ -2427,27 +2428,9 @@ export async function mcpSearchReadings(
   return { live, approved };
 }
 
-/**
- * May an MCP or Ask query's text go to the workspace's EXTERNAL embedder?
- * The text can carry managed content: the pages it was built from
- * (`contextDocIds`, the Ask's open note) and everything this credential's run
- * has read from managed spaces (`liveTaint`: an agent that read a managed page
- * and searches with its words). Both are judged like the embedding worker
- * judges a page (`egressCheck`, `model:<embedder model>`, action `embed`): a
- * space whose rules do not allow that model keeps the query off it, and the
- * search carries on by keyword alone. Unmanaged context passes unaudited.
- * The built-in embedder is never asked about (it sends nothing anywhere).
- */
+/** The query-embedding gate for one search: `egress/policy.ts mcpQueryEmbedCheck`. */
 function mayEmbedQueryFor(auth: McpAuth, contextDocIds: string[]) {
-  return async (embedder: { model: string }): Promise<boolean> => {
-    const decision = await egressCheck(
-      { kind: "mcp", auth },
-      contextDocIds,
-      { type: "model", name: embedder.model },
-      { action: "embed", managedFolderIds: await liveTaint(auth), tool: "search_notes" },
-    );
-    return decision.allowed;
-  };
+  return (embedder: { model: string }): Promise<boolean> => mcpQueryEmbedCheck(auth, contextDocIds, embedder.model);
 }
 
 function cutPassage(text: string): string {

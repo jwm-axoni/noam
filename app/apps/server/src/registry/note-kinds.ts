@@ -100,3 +100,32 @@ export async function hiddenNotesAmong(
   );
   return out;
 }
+
+/**
+ * {@link hiddenNotesAmong} for pages read ONLY as published: their kind is the
+ * one their CURRENT approval's text declares, never the live draft's, so an
+ * unpublished draft that adds or drops `noam_kind` changes nothing for those
+ * readers until it is approved.
+ */
+export async function hiddenPublishedAmong(
+  ids: readonly string[],
+  vaultId: string | null = null,
+  db: Queryable = pool,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const chunk of scanChunks(ids)) {
+    const { rows } = await db.query<{ id: string; head: string }>(
+      `SELECT n.id, left(ap.content, ${FRONTMATTER_CHARS}) AS head
+         FROM notes n
+         JOIN LATERAL (
+           SELECT a.content FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
+         ) ap ON true
+        WHERE ($1::text IS NULL OR n.vault_id = $1) AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
+          AND (ap.content LIKE '---%' OR ap.content LIKE E'\\uFEFF---%')
+          AND strpos(left(ap.content, ${FRONTMATTER_CHARS}), 'noam_kind') > 0`,
+      [vaultId, chunk],
+    );
+    for (const row of rows) if (isHiddenHead(row.head)) out.add(row.id);
+  }
+  return out;
+}

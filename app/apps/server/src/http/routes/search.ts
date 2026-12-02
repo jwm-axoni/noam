@@ -5,7 +5,7 @@ import { HYBRID_MAX_PAGES, hybridSearch, publishedFace } from "../../index/hybri
 import { listPublishedReadableDocsInVault } from "../../permissions/vault-docs.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { EXCERPT_CONCURRENCY, excerptOf, mapLimit } from "../../portal/excerpt.js";
-import { hiddenNotesAmong } from "../../registry/note-kinds.js";
+import { hiddenNotesAmong, hiddenPublishedAmong } from "../../registry/note-kinds.js";
 import { NEEDS_REVIEW_PEEK_CAP } from "./governance.js";
 import { approvalState } from "./sidebar-lists.js";
 import { gate as vaultGate, TITLE_SQL } from "./vault-reads.js";
@@ -289,12 +289,16 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
     let ids = g.readable;
     const liveSet = new Set(ids);
     let published = [...(await listPublishedReadableDocsInVault(g.userId, g.vaultId))].filter((id) => !liveSet.has(id));
-    if (ids.length + published.length > 0) {
-      const hidden = await hiddenNotesAmong([...ids, ...published], g.vaultId);
-      if (hidden.size > 0) {
-        ids = ids.filter((id) => !hidden.has(id));
-        published = published.filter((id) => !hidden.has(id));
-      }
+    // Hidden kinds: a live page's kind from its live text, a published-only
+    // page's from its approved text (a draft adding `noam_kind` changes nothing
+    // for that reader until it is approved).
+    if (ids.length > 0) {
+      const hidden = await hiddenNotesAmong(ids, g.vaultId);
+      if (hidden.size > 0) ids = ids.filter((id) => !hidden.has(id));
+    }
+    if (published.length > 0) {
+      const hidden = await hiddenPublishedAmong(published, g.vaultId);
+      if (hidden.size > 0) published = published.filter((id) => !hidden.has(id));
     }
     if (ids.length + published.length === 0) return c.json({ items: [], nextCursor: null, total: 0 });
 
@@ -338,6 +342,8 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
       live: ids,
       approved: published,
       pageLists: [matched.map((m) => m.id)],
+      // A row shows its best passage only: one per page reaches 1000 pages.
+      passagesPerPage: 1,
       boost: new Map(matched.filter((m) => Number(m.name) > 0).map((m) => [m.id, Number(m.name)])),
     });
     const ranked = result.pages;
