@@ -2952,9 +2952,11 @@ a.web-home-tile:focus-visible,
 :root[data-theme-preset="serenity"] .web-home-ask-send:hover:not(:disabled) {
   background: var(--accent-hover, var(--accent));
 }
-/* Off, but still readable: a quiet fill, never a faded one. */
+/* Off, but still readable: an outline on the bar's own paper, so the label
+   keeps the palette's secondary-text contrast. Never a faded fill. */
 .web-home-ask-send:disabled {
-  background: var(--pill-bg);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
   color: var(--text-secondary);
   cursor: not-allowed;
 }

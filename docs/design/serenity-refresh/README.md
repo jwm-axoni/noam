@@ -262,7 +262,7 @@ Option B (below 700 px):
 | Featured as a list: thumbnail, title, excerpt, "HR · Priya Nair", Verified pill | Built. The excerpt is clamped to two lines. |
 | News by date: "Nov 29", title, body, team | Built. There's no megaphone and no chevron here; the whole row is still the link when the post opens something. |
 | Find your way as link lists with small icons in two columns | Built. Groups flow into two columns, rows are 44 px. |
-| The Ask button, off | Built differently: a quiet grey fill with readable text instead of a faded accent, so it still reads (4.5:1). Under the other colour themes the button is ink on paper; Serenity fills it with its accent. |
+| The Ask button, off | Built differently: an outlined arrow in the secondary text colour instead of a faded one, so it still reads. On, the phone's arrow is a quiet grey fill under every colour theme (the desktop button is ink on paper, and the accent under Serenity). |
 | Touch targets | Rows (Featured, News, links, sources) are at least 44 px tall, checked in the browser run. Inputs are 16 px. |
 
 ### Contrast
