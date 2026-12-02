@@ -129,8 +129,14 @@ export interface HybridPassage {
 
 export interface HybridPage {
   docId: string;
-  /** Reached by graph expansion: the direct hit it was linked from (absent for a direct hit). */
-  graph?: { fromDocId: string; via: "link" | "relationship" };
+  /**
+   * Lifted by graph expansion: the direct hit it was linked from. `linkedOnly`
+   * = in the results only through that link (the query matched none of its
+   * words); false = a direct match the link raised.
+   */
+  graph?: { fromDocId: string; via: "link" | "relationship"; linkedOnly: boolean };
+  /** Its relevance without any graph lift (after signals): what `topK` picks direct hits by. */
+  directScore?: number;
   /** The reading the page was searched in. */
   reading: ChunkReading;
   /** `published` = the caller may read only its approved text. */
@@ -410,29 +416,32 @@ export async function hybridSearch(opts: {
 }
 
 /**
- * The first `k` pages. With `beyond`, graph neighbors never count toward `k`:
- * the first `k` direct hits are always kept, plus up to `beyond` neighbors
- * ranked before the k-th of them; any further neighbor is left out, never
- * given a direct hit's place.
+ * The first `k` pages. With `beyond` (a caller with few slots, the Ask), the
+ * `k` DIRECT slots go to the pages with the best relevance of their own
+ * (`directScore`, no graph lift), so a link never pushes out a direct hit;
+ * then up to `beyond` pages the graph lifted that did not make those `k` (a
+ * linked-only page, or a direct match a link raised from further down) come
+ * on top, each only if it ranks before the last of the direct ones. The
+ * result keeps the final ranking's order.
  */
 export function topK(ranked: HybridPage[], k: number, beyond: number): HybridPage[] {
   if (beyond <= 0) return ranked.slice(0, k);
-  const out: HybridPage[] = [];
-  let direct = 0;
+  const own = (p: HybridPage) => p.directScore ?? p.score;
+  const direct = ranked
+    .filter((p) => !p.graph?.linkedOnly && own(p) > 0)
+    .sort((a, b) => own(b) - own(a) || (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0))
+    .slice(0, k);
+  const kept = new Set(direct.map((p) => p.docId));
+  // Fewer than k direct hits: there is no k-th to rank before, every lifted page may join.
+  const floor = direct.length < k ? -Infinity : Math.min(...direct.map((p) => p.score));
   let linked = 0;
   for (const p of ranked) {
-    if (direct >= k) break;
-    if (p.graph) {
-      if (linked < beyond) {
-        out.push(p);
-        linked++;
-      }
-      continue;
-    }
-    out.push(p);
-    direct++;
+    if (linked >= beyond) break;
+    if (!p.graph || kept.has(p.docId) || p.score < floor) continue;
+    kept.add(p.docId);
+    linked++;
   }
-  return out;
+  return ranked.filter((p) => kept.has(p.docId));
 }
 
 const byScore = (a: HybridPage, b: HybridPage) => b.score - a.score || (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0);
@@ -533,9 +542,9 @@ async function graphAndSignals(input: {
     // Already at least its seed by its own words: the link adds nothing.
     if (own >= seedScore) continue;
     const score = Math.min(own + graph!.weight / (RRF_K + i + 1), seedScore * graph!.belowSeed);
-    if (score > own) out.set(n.docId, { ...page, score, graph: { fromDocId: n.fromDocId, via: n.via } });
+    if (score > own) out.set(n.docId, { ...page, score, graph: { fromDocId: n.fromDocId, via: n.via, linkedOnly: own <= 0 } });
   }
-  for (const [id, p] of out) out.set(id, { ...p, score: p.score * f(id) });
+  for (const [id, p] of out) out.set(id, { ...p, score: p.score * f(id), directScore: (relevance.get(id) ?? 0) * f(id) });
   return [...out.values()].sort(byScore);
 }
 

@@ -1367,21 +1367,36 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   come from the text the caller is SERVED of it: a seed searched in its approved reading (published-only, or
   approved-first for MCP and the Ask) follows its current approval's links only, never `note_links` /
   `note_relationships` (the draft's); a published-only neighbor is looked up and matched by its approved name, its
-  identity is its approval's `noam_document_id` (uniqueness counted the same way), and it needs an approval, so an
-  unpublished rename or a draft claiming an id moves nothing for that reader. The work is bounded before it is
-  done: links are read off the first `LINK_SCAN_CHARS` (20 000) of a seed's text, at most `MAX_EDGES_PER_SEED`
-  (50) links and 50 relationships per seed. The neighbors are one more fused RRF list, each capped at `belowSeed`
-  (0.98) of the LOWEST seed's score, so the top direct hits keep their places (`search_notes` marks a neighbor
-  `linkedFrom` + `via`); the Ask takes up to `ASK_LINKED_BEYOND_K` (3) neighbors ON TOP of its six direct sources
-  (`hybridSearch` `neighborsBeyondK`, `topK`: neighbors never count toward k and any past the three are left out),
-  since in its six slots a neighbor cost a multi-page answer its second page.
+  identity is its approval's `noam_document_id` read off its whole frontmatter (up to `APPROVED_FRONTMATTER_CHARS`,
+  64 KB; a frontmatter that does not close inside that makes every id it mentions count as shared, so none of them
+  resolves), uniqueness is counted the same way, and it needs an approval, so an unpublished rename or a draft
+  claiming an id moves nothing for that reader; a legacy approval with no stored name is found under the name
+  `publishedFace` gives it, "Untitled" included. A note deleted after the readable set was taken is no relationship
+  target (the identity lookup joins live notes) and no web result (the web's time and detail queries skip it). The
+  rows read are bounded: one 20 000-character head per seed (`LINK_SCAN_CHARS`), its first `MAX_EDGES_PER_SEED`
+  (50) links each checked by one `note_links` primary-key probe, and its first 50 relationships through a
+  per-seed `LIMIT`, so at most seeds × 50 rows of each kind; resolving the link names and ids then reads only
+  pages of the caller's sets whose name or text matches one of them. The neighbors are one more fused RRF list,
+  each capped at `belowSeed` (0.98) of the LOWEST seed's score, so the top direct hits keep their places. A neighbor
+  the query matched none of the words of is `graph.linkedOnly` (`search_notes` marks it `linkedFrom` + `via`); a
+  direct match a link raised is still a direct hit. The Ask (`hybridSearch` `neighborsBeyondK`, `topK`) gives its
+  six DIRECT slots to the six pages with the best relevance of their own (`directScore`, no graph lift), so a link
+  never pushes out a direct hit, then takes up to `ASK_LINKED_BEYOND_K` (3) more pages the graph lifted (linked-only,
+  or a direct match a link raised from further down) that rank before the sixth direct one (any rank when there are
+  fewer than six); and it reads every direct hit, charging the context budget, before any linked-only one, so a
+  linked page only gets what the direct ones leave (a direct hit is still cut to `maxDocChars` and to whatever
+  budget is left when it is read).
   Then the ranking signals (`index/ranking-signals.ts`): helpful votes, views (180 days, decayed over 90) and recency
   for time questions only (a published-only page by its approval's time) are on; `verified` (approved text served), `stale` and `structure` (inbound links from pages the caller reads live) are
   implemented and tested but weighted 0, because the ablation found each cost a kind of question
   (`DEFAULT_SIGNAL_WEIGHTS`). Workspace-wide aggregates over pages already retrieved, a multiplier within
   ±`SIGNAL_CAP` (0.5%), so they only break near-ties; page ranks are competition ranks, so a true tie stays one.
-  Signals are judged at one moment per search (`hybridSearch` `now`): the web search cursor carries it (`n`), so
-  recency's decay between requests never drops a row below its own cursor. MCP
+  Signals are judged at one moment per search (`hybridSearch` `now`, which usage and recency read instead of SQL
+  `now()`; usage reads the 180 days ENDING at that moment, never more): the web search cursor carries it (`n`) and
+  is signed with the `query_knowledge` cursor's HMAC (`knowledge/query.ts sealCursor` / `openCursor`), so an edited
+  cursor is 400 `invalid_cursor` and the client cannot pick the moment; time passing between pages therefore never
+  drops a row below its own cursor. A vote or view landing between two pages can still move a near-tie (the web
+  cursor is a keyset position, not a snapshot). MCP
   `query_knowledge` takes `near` (≤ 1000 chars): its candidates are what `search_notes` would rank for that text
   inside the tool's readable set, i.e. pages read LIVE only (a published-only knowledge base page is not in it, as
   for every `query_knowledge` filter, since its property filters and evidence read the live text; the tool

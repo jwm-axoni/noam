@@ -2504,7 +2504,7 @@ export async function searchNotes(
       blockId: best?.blockId ?? null,
       revision: best?.revision ?? null,
       // Found through a link or relationship from another result, not by its own words.
-      ...(p.graph ? { linkedFrom: p.graph.fromDocId, via: p.graph.via } : {}),
+      ...(p.graph?.linkedOnly ? { linkedFrom: p.graph.fromDocId, via: p.graph.via } : {}),
       passages: p.passages.map((x) => ({
         headingPath: x.headingPath,
         blockId: x.blockId,

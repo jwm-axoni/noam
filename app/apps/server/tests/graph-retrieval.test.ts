@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "@hocuspocus/server";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AskModelRequest, AskProvider } from "../src/ask/provider.js";
+import { defaultAskLimits, runAsk } from "../src/ask/service.js";
+import { searchNotes } from "../src/mcp/service.js";
 import { createApp } from "../src/http/app.js";
 import { chunkReadingsFor } from "../src/index/chunk-search.js";
 import { createHashedEmbedder } from "../src/index/embedders/hashed.js";
@@ -192,9 +194,9 @@ describe("one hop from the top direct hits", () => {
     expect(ids[0]).toBe(p.seed);
     const seedScore = r.pages[0].score;
     const via = Object.fromEntries(r.pages.filter((x) => x.graph).map((x) => [x.docId, x.graph]));
-    expect(via[p.runbook]).toEqual({ fromDocId: p.seed, via: "link" });
-    expect(via[p.budget]).toEqual({ fromDocId: p.seed, via: "link" });
-    expect(via[p.vendors]).toEqual({ fromDocId: p.seed, via: "relationship" });
+    expect(via[p.runbook]).toEqual({ fromDocId: p.seed, via: "link", linkedOnly: true });
+    expect(via[p.budget]).toEqual({ fromDocId: p.seed, via: "link", linkedOnly: true });
+    expect(via[p.vendors]).toEqual({ fromDocId: p.seed, via: "relationship", linkedOnly: true });
     for (const id of [p.runbook, p.budget, p.vendors]) {
       const page = r.pages.find((x) => x.docId === id)!;
       expect(page.score).toBeLessThan(seedScore);
@@ -684,7 +686,7 @@ describe("review round 1", () => {
     await pool.query("UPDATE notes SET rel_path = 'Knowledge base/Office guide.md' WHERE id = $1", [roadmap]);
     const pages = await memberSearch(f, "silver partners margin");
     expect(pages[0].docId).toBe(f.seed);
-    expect(pages.find((p) => p.docId === office)?.graph).toEqual({ fromDocId: f.seed, via: "link" });
+    expect(pages.find((p) => p.docId === office)?.graph).toEqual({ fromDocId: f.seed, via: "link", linkedOnly: true });
     expect(pages.map((p) => p.docId)).not.toContain(roadmap);
   });
 
@@ -696,7 +698,7 @@ describe("review round 1", () => {
     await docWriter.setContent(f.vault, other, "---\nnoam_document_id: doc-vendors\n---\n# Other\n\nUnrelated.\n");
     await docWriter.setContent(f.vault, vendors, "# Vendors\n\nSuppliers, draft.\n");
     const pages = await memberSearch(f, "silver partners margin");
-    expect(pages.find((p) => p.docId === vendors)?.graph).toEqual({ fromDocId: f.seed, via: "relationship" });
+    expect(pages.find((p) => p.docId === vendors)?.graph).toEqual({ fromDocId: f.seed, via: "relationship", linkedOnly: true });
     expect(pages.find((p) => p.docId === other)?.graph).toBeUndefined();
   });
 
@@ -792,16 +794,28 @@ describe("review round 1", () => {
     const old = await f.note("B/Ibex.md", text("B"), await seedFolder(f.vault, null, "B", "B"));
     await pool.query("UPDATE notes SET last_edited_at = now() - interval '200 days', updated_at = now() - interval '200 days' WHERE id = $1", [old]);
     await pool.query("UPDATE notes SET last_edited_at = now(), updated_at = now() WHERE id = $1", [fresh]);
-    const q = encodeURIComponent("latest ibex trail");
-    const one = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1`);
-    expect(one.body.items.map((i: any) => i.docId)).toEqual([fresh]);
-    const real = Date.now();
-    const spy = vi.spyOn(Date, "now").mockReturnValue(real + 60 * 86_400_000);
+    // The moment the recency query judges ages at, as the SQL receives it.
+    const judged: unknown[] = [];
+    const original = pool.query.bind(pool);
+    const spy = vi.spyOn(pool, "query").mockImplementation(((text: unknown, params?: unknown[]) => {
+      if (typeof text === "string" && text.includes("AS age_days")) judged.push(params?.[2]);
+      return original(text as string, params as unknown[]);
+    }) as typeof pool.query);
+    const clock = vi.spyOn(Date, "now");
     try {
+      const q = encodeURIComponent("latest ibex trail");
+      const one = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1`);
+      expect(one.body.items.map((i: any) => i.docId)).toEqual([fresh]);
+      expect(judged.at(-1)).toBeInstanceOf(Date);
+      const first = (judged.at(-1) as Date).getTime();
+      // Sixty days pass on the server between the two pages.
+      clock.mockReturnValue(first + 60 * 86_400_000);
       const two = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1&cursor=${one.body.nextCursor}`);
+      expect((judged.at(-1) as Date).getTime()).toBe(first);
       expect(two.body.items.map((i: any) => i.docId)).toEqual([old]);
     } finally {
       spy.mockRestore();
+      clock.mockRestore();
     }
   });
 
@@ -900,3 +914,206 @@ async function managedEmbedder(f: Fixture) {
   const near = { vaultId: f.vault, near: "heron policy", where: [{ propertyId: "type", op: "eq", value: "policy" }], consistency: "allow-stale" };
   return { remote, pricing, sent, near };
 }
+
+/** Review round 2 on #242: each test reproduces one finding. */
+describe("review round 2", () => {
+  const approve = async (f: Fixture, id: string, text: string) =>
+    expect((await http(f.owner, "POST", `/notes/${id}/approvals`, { expectedRevision: revisionOf(text) })).status).toBe(201);
+
+  it("1a: a web search cursor whose time was changed is refused", async () => {
+    const f = await fixture();
+    for (const n of ["A", "B"]) await f.note(`${n}/Ibex.md`, `# Ibex ${n}\n\nThe latest ibex trail notes.\n`, await seedFolder(f.vault, null, n, n));
+    const q = encodeURIComponent("latest ibex trail");
+    const one = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1`);
+    const cursor = one.body.nextCursor as string;
+    expect(cursor).toBeTruthy();
+    const [body, ...rest] = cursor.split(".");
+    for (const n of ["1", "999999999999999", String(Date.now() + 86_400_000 * 365)]) {
+      const payload = JSON.parse(Buffer.from(body!, "base64url").toString("utf8"));
+      payload.n = n;
+      const forged = [Buffer.from(JSON.stringify(payload), "utf8").toString("base64url"), ...rest].join(".");
+      const res = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1&cursor=${encodeURIComponent(forged)}`);
+      expect(res.status, `n=${n}`).toBe(400);
+      expect(res.body.code).toBe("invalid_cursor");
+    }
+    const ok = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1&cursor=${encodeURIComponent(cursor)}`);
+    expect(ok.status).toBe(200);
+  });
+
+  it("1b: the usage signal reads a fixed window ending at the judged time, whatever time it is given", async () => {
+    const f = await fixture();
+    const id = await f.note("Notes.md", "# Notes\n\nSome notes.\n");
+    await pool.query(
+      `INSERT INTO page_view_days (doc_id, user_id, vault_id, day, views) VALUES ($1, $2, $3, current_date, 40), ($1, $2, $3, current_date - 400, 40)`,
+      [id, f.member.userId, f.vault],
+    );
+    const pages = [{ docId: id, access: "live" as const, reading: "live" as const, relPath: "Notes.md", title: "Notes" }];
+    const usage = async (now: number) =>
+      (await readSignals({ vaultId: f.vault, orgId: f.org, query: "notes", pages, live: new Set([id]), weights: EVERY_SIGNAL, now, db: pool })).get(id)!.usage;
+    const today = await usage(Date.now());
+    expect(today).toBeGreaterThan(0);
+    expect(today).toBeLessThanOrEqual(1);
+    // Far past: nothing in its window; far future: today's views are past its lookback.
+    expect(await usage(0)).toBe(0);
+    expect(await usage(Date.now() + 5 * 365 * 86_400_000)).toBe(0);
+  });
+
+  it("2a: a direct match that a link also lifts never counts against the linked slots", async () => {
+    const f = await fixture();
+    const boosted = await Promise.all(
+      Array.from({ length: 5 }, (_, i) => f.note(`Direct ${i}.md`, `# Direct ${i}\n\n${"Filler words. ".repeat(30)}One quasar mention.\n`)),
+    );
+    const seeds = await Promise.all(
+      [0, 1, 2].map((h) =>
+        f.note(`Quasar hub ${h}.md`, `# Quasar hub ${h}\n\nThe quasar hub.\n\n${boosted.map((_, i) => `- [[Direct ${i}]]`).slice(h * 2, h * 2 + 3).join("\n")}\n`),
+      ),
+    );
+    await Promise.all(Array.from({ length: 6 }, (_, i) => f.note(`Weak ${i}.md`, `# Weak ${i}\n\n${"Other words. ".repeat(80)}quasar.\n`)));
+    const { live, approved } = await chunkReadingsFor(f.member.userId, f.vault);
+    const r = await hybridSearch({
+      orgId: f.org, vaultId: f.vault, query: "quasar hub", k: 8, live, approved, graph: true, neighborsBeyondK: 3, pageLists: [seeds],
+    });
+    const ids = r.pages.map((p) => p.docId);
+    for (const id of [...seeds, ...boosted]) expect(ids, id).toContain(id);
+    // The boosted ones are direct hits: none is marked as reached only by a link.
+    expect(r.pages.filter((p) => boosted.includes(p.docId) && p.graph?.linkedOnly)).toEqual([]);
+    // And no link pushed out a direct hit: the direct pages are the top 8 without the graph.
+    const plain = await hybridSearch({ orgId: f.org, vaultId: f.vault, query: "quasar hub", k: 8, live, approved, pageLists: [seeds] });
+    for (const p of plain.pages) expect(ids, `direct ${p.docId}`).toContain(p.docId);
+  });
+
+  it("2b: the Ask reads and budgets every direct hit before any linked page", async () => {
+    const f = await fixture();
+    const direct = await Promise.all(
+      [1, 2, 3, 4].map((i) => f.note(`D${i}.md`, `# D${i}\n\nDirect marker d${i}-marker. ${"Direct words. ".repeat(30)}\n`)),
+    );
+    const linked = await f.note("Linked.md", `# Linked\n\nlinked-marker ${"Long linked page. ".repeat(400)}\n`);
+    const before = provider.requests.length;
+    const order = [direct[0], direct[1], direct[2], linked, direct[3]];
+    const reads = {
+      searchNotes: (async () =>
+        order.map((docId) => ({ docId, access: "live", ...(docId === linked ? { linkedFrom: direct[0], via: "link" } : {}) }))) as unknown as typeof searchNotes,
+    };
+    await runAsk(
+      { provider, docWriter, limits: { ...defaultAskLimits(), perMinute: 1000, maxContextChars: 2_500 }, reads },
+      { userId: f.member.userId, orgId: f.org },
+      { question: "direct words", vaultId: f.vault },
+    );
+    const sent = JSON.stringify(provider.requests.slice(before));
+    for (const i of [1, 2, 3, 4]) expect(sent, `d${i}`).toContain(`d${i}-marker`);
+    // The linked page comes last and gets only what is left.
+    expect(sent.indexOf("d4-marker")).toBeLessThan(sent.indexOf("linked-marker") === -1 ? Infinity : sent.indexOf("linked-marker"));
+  });
+
+  it("3: the link and relationship queries read at most the per-seed cap, however big the hubs", async () => {
+    const f = await fixture();
+    const links = Array.from({ length: 150 }, (_, i) => `[[Shared ${i}]]`).join(" ");
+    const hubs = await Promise.all([0, 1, 2].map((h) => f.note(`Hub ${h}.md`, `# Hub ${h}\n\n${links}\n`)));
+    const rels = Array.from({ length: 500 }, (_, i) => `"rel:doc-${i}"`).join(", ");
+    const relHub = await f.note("Rel hub.md", `---\nnoam_relationships: [${rels}]\n---\n# Rel hub\n\nRelated.\n`);
+    const { live, approved } = await chunkReadingsFor(f.member.userId, f.vault);
+    const client = await pool.connect();
+    const rows: Array<{ text: string; n: number }> = [];
+    try {
+      await client.query("BEGIN");
+      const counting = {
+        query: async (text: string, params?: unknown[]) => {
+          const res = await client.query(text, params as unknown[]);
+          rows.push({ text, n: res.rows.length });
+          return res;
+        },
+      } as unknown as typeof pool;
+      await expandOneHop({
+        vaultId: f.vault,
+        seeds: [...hubs, relHub].map((docId, i) => ({ docId, access: "live", reading: "live", relPath: i < 3 ? `Hub ${i}.md` : "Rel hub.md" })),
+        live,
+        approved,
+        relevance: new Map(),
+        perSeed: GRAPH.perSeed,
+        max: GRAPH.max,
+        publishFace: publishedFace,
+        db: counting,
+      });
+      const { rows: stats } = await client.query<{ relname: string; read: string }>(
+        `SELECT relname, (coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0))::text AS read
+           FROM pg_stat_xact_user_tables WHERE relname IN ('note_relationships', 'note_links')`,
+      );
+      const read = Object.fromEntries(stats.map((r) => [r.relname, Number(r.read)]));
+      // Four seeds, at most 50 links and 50 relationships each.
+      expect(read.note_relationships ?? 0, "relationship rows read").toBeLessThanOrEqual(4 * 50);
+      expect(read.note_links ?? 0, "link rows read").toBeLessThanOrEqual(4 * 50);
+      for (const q of rows) expect(q.n, q.text.slice(0, 60)).toBeLessThanOrEqual(4 * 50);
+      await client.query("ROLLBACK");
+    } finally {
+      client.release();
+    }
+  });
+
+  async function publishedOnly() {
+    const f = await fixture();
+    await pool.query("DELETE FROM shares WHERE org_id = $1 AND resource_type = 'vault'", [f.org]);
+    await seedVaultGrant(f.org, "view");
+    const made = await http(f.owner, "POST", `/vaults/${f.vault}/knowledge-base`, {});
+    const kbFolder = made.body.folderId as string;
+    const add = async (name: string, text: string) => {
+      const id = await f.note(`Knowledge base/${name}.md`, text, kbFolder, f.owner.userId);
+      await approve(f, id, text);
+      return id;
+    };
+    return { ...f, add };
+  }
+
+  it("4: an approved id read past a long frontmatter still makes a duplicate a duplicate", async () => {
+    const f = await publishedOnly();
+    const filler = (n: number) => Array.from({ length: n }, (_, i) => `field_${i}: some ordinary property value here`).join("\n");
+    const seed = await f.add("Partner pricing", '---\nnoam_relationships: ["depends_on:doc-x", "depends_on:doc-y"]\n---\n# Partner pricing\n\nSilver partners get a 12% margin.\n');
+    // doc-x: one holder whose frontmatter closes past 8 000 characters, one short one.
+    const longX = await f.add("Long X", `---\nnoam_document_id: doc-x\n${filler(250)}\n---\n# Long X\n\nLong.\n`);
+    const shortX = await f.add("Short X", "---\nnoam_document_id: doc-x\n---\n# Short X\n\nShort.\n");
+    // doc-y: one holder whose frontmatter never closes inside the part that is read.
+    const hugeY = await f.add("Huge Y", `---\nnoam_document_id: doc-y\n${filler(2000)}\n---\n# Huge Y\n\nHuge.\n`);
+    const shortY = await f.add("Short Y", "---\nnoam_document_id: doc-y\n---\n# Short Y\n\nShort.\n");
+    const pages = (await searchAs(f, f.member, "silver partners margin")).pages;
+    expect(pages[0].docId).toBe(seed);
+    for (const id of [longX, shortX, hugeY, shortY]) expect(pages.find((p) => p.docId === id)?.graph, id).toBeUndefined();
+  });
+
+  it("5: a relationship target deleted during the request never reaches the web results", async () => {
+    for (const at of ["FROM note_knowledge_identities", "AS at_us"]) {
+      await resetDb();
+      const f = await fixture();
+      await f.note("Plan.md", '---\nnoam_relationships: ["depends_on:doc-gone"]\n---\n# Gazelle plan\n\nThe gazelle plan.\n');
+      const target = await f.note("Target.md", "---\nnoam_document_id: doc-gone\n---\n# Target\n\nwalrus secret words.\n");
+      const control = await http(f.member, "GET", `/vaults/${f.vault}/search?q=gazelle`);
+      expect(control.body.items.map((i: any) => i.docId), "control").toContain(target);
+      const original = pool.query.bind(pool);
+      let fired = false;
+      const spy = vi.spyOn(pool, "query").mockImplementation((async (text: unknown, params?: unknown[]) => {
+        if (!fired && typeof text === "string" && text.includes(at)) {
+          fired = true;
+          // The delete lands after the readable set was taken, before the index rows are purged.
+          await original("UPDATE notes SET deleted_at = now() WHERE id = $1", [target]);
+        }
+        return original(text as string, params as unknown[]);
+      }) as unknown as typeof pool.query);
+      try {
+        const res = await http(f.member, "GET", `/vaults/${f.vault}/search?q=gazelle`);
+        expect(fired, at).toBe(true);
+        expect(res.body.items.map((i: any) => i.docId), at).not.toContain(target);
+        expect(JSON.stringify(res.body), at).not.toContain("walrus");
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  });
+
+  it("6: a legacy approval named Untitled by its text is found by that name", async () => {
+    const f = await publishedOnly();
+    const seed = await f.add("Partner pricing", "# Partner pricing\n\nSilver partners get a 12% margin. See [[Untitled]].\n");
+    const plain = await f.add("Old note", "Just some words with no heading.\n");
+    await pool.query("UPDATE note_approvals SET rel_path = NULL WHERE doc_id = $1", [plain]);
+    const pages = (await searchAs(f, f.member, "silver partners margin")).pages;
+    expect(pages[0].docId).toBe(seed);
+    expect(pages.find((p) => p.docId === plain)?.graph).toMatchObject({ fromDocId: seed, via: "link" });
+  });
+});

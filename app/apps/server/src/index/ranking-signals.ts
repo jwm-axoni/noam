@@ -184,7 +184,8 @@ export async function readSignals(opts: {
         .query<{ doc_id: string; v: number }>(
           `SELECT doc_id, sum(views * exp(-($3::timestamptz::date - day) / 90.0))::float8 AS v
              FROM page_view_days
-            WHERE vault_id = $1 AND doc_id = ANY($2::text[]) AND day > $3::timestamptz::date - 180
+            WHERE vault_id = $1 AND doc_id = ANY($2::text[])
+              AND day > $3::timestamptz::date - 180 AND day <= $3::timestamptz::date
             GROUP BY doc_id`,
           [opts.vaultId, ids, now],
         )

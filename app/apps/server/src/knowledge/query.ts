@@ -111,9 +111,31 @@ function stable(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function encodeCursor(payload: CursorPayload): string {
+/**
+ * A cursor the server signed: `<base64url JSON>.<HMAC-SHA256 of it>`. Used by
+ * `query_knowledge` and the web search (`http/routes/search.ts`), so no
+ * caller can choose a cursor's fields (a position, the moment a ranking was
+ * judged at) by editing one.
+ */
+export function sealCursor(payload: unknown): string {
   const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   return `${body}.${cursorSignature(body)}`;
+}
+
+/** The payload of a cursor {@link sealCursor} made, or null for anything else (forged, edited, too long). */
+export function openCursor(value: string, maxLength = 8_192): unknown {
+  if (value.length > maxLength) return null;
+  const [body, checksum, extra] = value.split(".");
+  if (!body || !checksum || extra !== undefined || cursorSignature(body) !== checksum) return null;
+  try {
+    return JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function encodeCursor(payload: CursorPayload): string {
+  return sealCursor(payload);
 }
 
 function cursorSignature(body: string): string {
@@ -121,15 +143,12 @@ function cursorSignature(body: string): string {
 }
 
 function decodeCursor(value: string): CursorPayload {
-  if (value.length > 8_192) {
-    throw new KnowledgeQueryError("cursor_expired", "The query cursor is invalid");
-  }
-  const [body, checksum, extra] = value.split(".");
-  if (!body || !checksum || extra || cursorSignature(body) !== checksum) {
+  const opened = openCursor(value);
+  if (opened === null) {
     throw new KnowledgeQueryError("cursor_expired", "The query cursor is invalid");
   }
   try {
-    const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as Partial<CursorPayload>;
+    const payload = opened as Partial<CursorPayload>;
     if (
       !payload ||
       typeof payload.actorId !== "string" ||

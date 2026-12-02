@@ -139,20 +139,33 @@ async function seedEdges(db: Queryable, vaultId: string, seeds: GraphSeed[]): Pr
         `SELECT doc_id, left(content, $3) AS head FROM note_index WHERE vault_id = $1 AND doc_id = ANY($2::text[])`,
         [vaultId, liveIds, LINK_SCAN_CHARS],
       ),
+      // Per seed, the first MAX_EDGES_PER_SEED in index order and no more:
+      // the LIMIT inside the lateral stops the index scan there, so a hub's
+      // other relationships are never read.
       db.query<{ from_doc: string; target_document_id: string }>(
-        `SELECT from_doc, target_document_id FROM (
-           SELECT from_doc, target_document_id, relationship_id, value_order,
-                  row_number() OVER (PARTITION BY from_doc ORDER BY relationship_id, value_order) AS rn
-             FROM note_relationships WHERE vault_id = $1 AND from_doc = ANY($2::text[])
-         ) r WHERE rn <= $3 ORDER BY from_doc, relationship_id, value_order`,
+        `SELECT s.id AS from_doc, r.target_document_id
+           FROM unnest($2::text[]) WITH ORDINALITY AS s(id, ord)
+           CROSS JOIN LATERAL (
+             SELECT target_document_id, relationship_id, value_order FROM note_relationships
+              WHERE vault_id = $1 AND from_doc = s.id
+              ORDER BY relationship_id, value_order LIMIT $3
+           ) r
+          ORDER BY s.ord, r.relationship_id, r.value_order`,
         [vaultId, liveIds, MAX_EDGES_PER_SEED],
       ),
     ]);
     const firstLinks = new Map(heads.map((h) => [h.doc_id, parseWikilinks(h.head).slice(0, MAX_EDGES_PER_SEED)]));
-    const titles = [...new Set([...firstLinks.values()].flat())];
-    const { rows: indexed } = titles.length === 0 ? { rows: [] } : await db.query<{ from_doc: string; to_title: string }>(
-      `SELECT from_doc, to_title FROM note_links WHERE vault_id = $1 AND from_doc = ANY($2::text[]) AND to_title = ANY($3::text[])`,
-      [vaultId, liveIds, titles],
+    // Each seed's own (seed, title) pairs only: at most MAX_EDGES_PER_SEED rows per seed.
+    const pairs = [...firstLinks].flatMap(([docId, list]) => list.map((t) => [docId, t] as const));
+    const { rows: indexed } = pairs.length === 0 ? { rows: [] } : await db.query<{ from_doc: string; to_title: string }>(
+      // One primary-key probe per pair (a lateral, so it is a parameterized
+      // index lookup however small or large the table is).
+      `SELECT p.doc AS from_doc, l.to_title
+         FROM unnest($2::text[], $3::text[]) AS p(doc, title)
+         CROSS JOIN LATERAL (
+           SELECT to_title FROM note_links WHERE vault_id = $1 AND from_doc = p.doc AND to_title = p.title LIMIT 1
+         ) l`,
+      [vaultId, pairs.map((x) => x[0]), pairs.map((x) => x[1])],
     );
     const known = new Set(indexed.map((r) => `${r.from_doc}\u0000${r.to_title}`));
     for (const r of rels) out.get(r.from_doc)!.push({ kind: "relationship", key: r.target_document_id });
@@ -224,7 +237,9 @@ async function candidateFaces(
         WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
           AND ((ap.rel_path IS NOT NULL AND ${stemSql("ap.rel_path")} = ANY($3::text[]))
                OR (ap.rel_path IS NULL
-                   AND EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE strpos(lower(left(ap.content, 8000)), k) > 0)))`,
+                   -- "untitled": the name publishedFace gives text with no title or heading.
+                   AND ('untitled' = ANY($3::text[])
+                        OR EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE strpos(lower(left(ap.content, 8000)), k) > 0))))`,
       [vaultId, [...approved], bases],
     ),
   ]);
@@ -233,13 +248,20 @@ async function candidateFaces(
   return out;
 }
 
+/** How much of an approval is searched for its frontmatter (and so its `noam_document_id`). */
+export const APPROVED_FRONTMATTER_CHARS = 65_536;
+
 /**
  * Typed relationship targets: a document id names a page only when exactly
  * one searchable page carries it (`query.ts traversalCandidates`' rule),
  * counting each page by the text the caller may read of it: a live page by
- * its indexed identity, a published-only page by its CURRENT APPROVAL's
+ * its indexed identity (a note deleted since the readable set was taken does
+ * not count), a published-only page by its CURRENT APPROVAL's
  * `noam_document_id`, so a draft that adds, drops or copies one changes
- * nothing for that reader.
+ * nothing for that reader. An approval's id is read off its whole frontmatter
+ * (up to {@link APPROVED_FRONTMATTER_CHARS}); one whose frontmatter does not
+ * close inside that could hold any id it mentions, so every id it mentions
+ * is treated as shared and resolves to nothing.
  */
 async function resolveDocumentIds(
   db: Queryable,
@@ -251,28 +273,43 @@ async function resolveDocumentIds(
   if (documentIds.length === 0) return new Map();
   const [liveRows, approvedRows] = await Promise.all([
     live.size === 0 ? { rows: [] } : db.query<{ document_id: string; doc_id: string }>(
-      `SELECT document_id, doc_id FROM note_knowledge_identities
-        WHERE vault_id = $1 AND doc_id = ANY($2::text[]) AND document_id = ANY($3::text[])`,
+      `SELECT ki.document_id, ki.doc_id FROM note_knowledge_identities ki
+         JOIN notes n ON n.id = ki.doc_id AND n.vault_id = $1 AND n.deleted_at IS NULL
+        WHERE ki.vault_id = $1 AND ki.doc_id = ANY($2::text[]) AND ki.document_id = ANY($3::text[])`,
       [vaultId, [...live], documentIds],
     ),
-    approved.size === 0 ? { rows: [] } : db.query<{ doc_id: string; head: string }>(
-      `SELECT n.id AS doc_id, left(ap.content, 8000) AS head
-         FROM notes n
-         JOIN LATERAL (SELECT a.content FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1) ap ON true
-        WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
-          AND EXISTS (SELECT 1 FROM unnest($3::text[]) d WHERE strpos(left(ap.content, 8000), d) > 0)`,
-      [vaultId, [...approved], documentIds],
+    approved.size === 0 ? { rows: [] } : db.query<{ doc_id: string; fm: string | null; mentions: string[] }>(
+      // fm = the frontmatter block (closing fence included) when it closes in
+      // the part read; NULL with a page that opens one = an unknown id. Only
+      // pages that mention a looked-up id at all come back.
+      `SELECT x.doc_id, x.fm, x.mentions FROM (
+         SELECT n.id AS doc_id, f.fm,
+                ARRAY(SELECT d FROM unnest($3::text[]) d
+                       WHERE strpos(COALESCE(f.fm, CASE WHEN ap.content ~ '^---\r?\n' THEN ap.content END, ''), d) > 0) AS mentions
+           FROM notes n
+           JOIN LATERAL (SELECT a.content FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1) ap ON true
+           CROSS JOIN LATERAL (
+             SELECT substring(left(ap.content, $4) from '^---.*?\n---[ \t]*(?:\r?\n|$)') AS fm
+           ) f
+          WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
+       ) x WHERE cardinality(x.mentions) > 0`,
+      [vaultId, [...approved], documentIds, APPROVED_FRONTMATTER_CHARS],
     ),
   ]);
   const holders = new Map<string, Set<string>>();
+  const unknown = new Set<string>();
   const hold = (documentId: string, docId: string) => holders.set(documentId, (holders.get(documentId) ?? new Set()).add(docId));
   for (const r of liveRows.rows) hold(r.document_id, r.doc_id);
   for (const r of approvedRows.rows) {
-    const documentId = parseKnowledgeMarkdown(r.head).documentId;
+    if (r.fm === null) {
+      for (const d of r.mentions) unknown.add(d);
+      continue;
+    }
+    const documentId = parseKnowledgeMarkdown(r.fm).documentId;
     if (documentId && documentIds.includes(documentId)) hold(documentId, r.doc_id);
   }
   const out = new Map<string, string>();
-  for (const [documentId, docs] of holders) if (docs.size === 1) out.set(documentId, [...docs][0]!);
+  for (const [documentId, docs] of holders) if (docs.size === 1 && !unknown.has(documentId)) out.set(documentId, [...docs][0]!);
   return out;
 }
 

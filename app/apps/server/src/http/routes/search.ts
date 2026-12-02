@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { pool } from "../../db/pool.js";
 import { HYBRID_MAX_PAGES, hybridSearch, publishedFace } from "../../index/hybrid-search.js";
+import { openCursor, sealCursor } from "../../knowledge/query.js";
 import { listPublishedReadableDocsInVault } from "../../permissions/vault-docs.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { EXCERPT_CONCURRENCY, excerptOf, mapLimit } from "../../portal/excerpt.js";
@@ -93,13 +94,16 @@ interface SearchCursor {
 const PG_BIGINT_MAX = 9223372036854775807n;
 const CURSOR_D_UNITS = 1024;
 const CURSOR_RAW_CHARS = Math.ceil((CURSOR_D_UNITS * 6 + 256) / 3) * 4;
+/** The "." and the base64url HMAC-SHA256 a sealed cursor ends with. */
+const CURSOR_MAC_CHARS = 1 + 43;
 
 export function queryFingerprint(q: string): string {
   return createHash("sha256").update(q, "utf8").digest("hex").slice(0, 16);
 }
 
+/** Signed (`sealCursor`, the `query_knowledge` scheme), so a client cannot pick its position or its judged-at time. */
 export function encodeSearchCursor(c: SearchCursor): string {
-  return Buffer.from(JSON.stringify(c), "utf8").toString("base64url");
+  return sealCursor(c);
 }
 
 function isBigint(v: unknown): v is string {
@@ -108,9 +112,9 @@ function isBigint(v: unknown): v is string {
 
 /** Validated like `/notes-list`'s cursor: a bad one (or one from another query) is a 400, never a 500. */
 export function decodeSearchCursor(raw: string, q: string): SearchCursor {
-  if (raw.length <= CURSOR_RAW_CHARS) {
+  if (raw.length <= CURSOR_RAW_CHARS + CURSOR_MAC_CHARS) {
     try {
-      const c = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as Partial<SearchCursor> | null;
+      const c = openCursor(raw, CURSOR_RAW_CHARS + CURSOR_MAC_CHARS) as Partial<SearchCursor> | null;
       if (
         c &&
         typeof c === "object" &&
@@ -377,7 +381,7 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
                  CASE WHEN n.id = ANY($2::text[])
                       THEN (SELECT a.approved_at FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1)
                       ELSE COALESCE(n.last_edited_at, n.updated_at) END) * 1000000))::bigint::text AS at_us
-         FROM notes n WHERE n.id = ANY($1::text[])`,
+         FROM notes n WHERE n.id = ANY($1::text[]) AND n.deleted_at IS NULL`,
       [ranked.map((p) => p.docId), publishedIds],
     );
     const atOf = new Map(times.map((t) => [t.id, t.at_us]));
@@ -413,7 +417,7 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
          LEFT JOIN LATERAL (
            SELECT a.revision, a.content, a.rel_path FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
          ) ap ON true
-        WHERE n.id = ANY($1::text[])`,
+        WHERE n.id = ANY($1::text[]) AND n.deleted_at IS NULL`,
       [pageIds],
     );
     const detail = new Map(details.map((r) => [r.id, r]));

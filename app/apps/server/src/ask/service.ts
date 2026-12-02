@@ -754,7 +754,7 @@ export async function runAsk(
     );
 
     // 2. Retrieval, as the caller, through search_notes' gates.
-    let hits: Array<{ docId: string; access?: "live" | "published" }>;
+    let hits: Array<{ docId: string; access?: "live" | "published"; linkedFrom?: string }>;
     try {
       // The open note goes along as the question's context: a selection chip
       // puts its text and name in the question, so it must not reach an
@@ -767,6 +767,7 @@ export async function runAsk(
       })) as Array<{
         docId: string;
         access?: "live" | "published";
+        linkedFrom?: string;
       }>;
     } catch (err) {
       if (err instanceof McpToolError) throw toAskError(err, "vault");
@@ -775,8 +776,11 @@ export async function runAsk(
 
     // 3. Each hit's text, approved-first, through read_note / read_approved_note.
     // A refusal of either read drops the note entirely: the draft never stands
-    // in for an approved text the caller may not send.
-    for (const hit of hits) {
+    // in for an approved text the caller may not send. Every direct hit is read
+    // (and charged to the budget) before any page that is here only through a
+    // link: a long linked page takes only what the direct ones leave.
+    const ordered = [...hits.filter((h) => !h.linkedFrom), ...hits.filter((h) => h.linkedFrom)];
+    for (const hit of ordered) {
       if (budget <= 0) break;
       if (sources.some((s) => s.docId === hit.docId)) continue;
       if (hit.access === "published") {
