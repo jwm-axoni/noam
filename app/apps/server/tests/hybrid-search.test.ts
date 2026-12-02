@@ -43,9 +43,12 @@ const MODEL = "claude-test";
 class FakeProvider implements AskProvider {
   readonly model = MODEL;
   requests: AskModelRequest[] = [];
+  /** Cite every passage sent instead of every source (a citation with sections). */
+  citePassages = false;
   async complete(req: AskModelRequest) {
     this.requests.push(req);
-    const keys = [...req.messages.at(-1)!.content.matchAll(/<source-[0-9a-f]+ id="(S\d+)"/g)].map((m) => m[1]);
+    const re = this.citePassages ? /<passage-[0-9a-f]+ id="(S\d+\.\d+)"/g : /<source-[0-9a-f]+ id="(S\d+)"/g;
+    const keys = [...req.messages.at(-1)!.content.matchAll(re)].map((m) => m[1]);
     return { text: JSON.stringify({ answer: "From the notes.", cited: keys, suggestions: [] }), usage: { inputTokens: 1, outputTokens: 1 } };
   }
 }
@@ -110,6 +113,7 @@ beforeEach(async () => {
   pgv = await pgvectorAvailable();
   setQueryEmbedderFactory(standIn);
   provider.requests.length = 0;
+  provider.citePassages = false;
 });
 afterEach(() => setQueryEmbedderFactory(undefined));
 afterAll(async () => {
@@ -380,6 +384,17 @@ describe("published-only knowledge base readers", () => {
     expect(sent).toMatch(/heading=\\"Partner pricing\\"/);
     const leaks = ["Secret rename", "Marmalade", "15%", "Draft-walrus", "status:", "draft-only-block"];
     for (const leak of leaks) expect(sent + JSON.stringify(res.body)).not.toContain(leak);
+    // A cited passage's excerpt (#204 UI) is the approved passage too, never the draft's.
+    provider.citePassages = true;
+    const cited = await http(f.member, "POST", `/orgs/${f.org}/ask`, { question: "What margin do Silver partners get on a renewal?", vaultId: f.vault });
+    expect(cited.status, JSON.stringify(cited.body)).toBe(200);
+    expect(cited.body.citations.find((c: any) => c.docId === f.page)).toMatchObject({
+      title: "Partner pricing",
+      headingPath: "Partner pricing",
+      passages: [{ headingPath: "Partner pricing", blockId: null, excerpt: "Silver partners get a 12% margin on every renewal." }],
+    });
+    for (const leak of leaks) expect(JSON.stringify(cited.body)).not.toContain(leak);
+    provider.citePassages = false;
     // Cited by its source id, so no section (review round 2); its name is the approved one.
     expect(res.body.citations.find((c: any) => c.docId === f.page)).toMatchObject({ title: "Partner pricing", headingPath: null, blockId: null, passages: [] });
 

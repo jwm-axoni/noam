@@ -14,6 +14,7 @@ import { splitWikilinks } from "../lib/ask/prompt";
 import { noteLabel } from "../lib/notePath";
 import { boldParts, statusMessage, type AskCitation, type AskStatus, type AskTurn } from "./askModel";
 import { resolveWikilink } from "./links";
+import { citedSections, type CitedSection } from "./askCitationsModel";
 
 /** A note the box can resolve a link or a source against (the open vault's tree). */
 export interface HomeAskNote {
@@ -83,6 +84,8 @@ export interface SourceCard {
   /** The folders it sits in ("HR · Policies"), or null at the root or when unknown. */
   place: string | null;
   badge: { label: string; tone: "approved" | "approved-text" | "live" };
+  /** The sections the answer used (#204): shown beside the card on hover, under it on a tap. Empty for a page cited whole. */
+  sections: CitedSection[];
 }
 
 /** A cited note's approval as `GET /api/notes/:id/approval` gave it (only `status` is read). */
@@ -148,6 +151,7 @@ export function sourceCards(
         : live[c.docId] === "draft"
           ? { label: "Approved text used", tone: "approved-text" }
           : { label: "Approved", tone: "approved" },
+      sections: citedSections(c),
     });
   }
   return out;
