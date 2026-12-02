@@ -3,6 +3,9 @@ import { resolve } from "node:path";
 import { pool } from "../../../src/db/pool.js";
 import { indexDoc } from "../../../src/index/indexer.js";
 import { localEmbedder, setEmbedder, type Embedder } from "../../../src/index/embedder.js";
+import { createHashedEmbedder } from "../../../src/index/embedders/hashed.js";
+import { DEFAULT_LOCAL_MODEL } from "../../../src/index/embedders/local.js";
+import { defaultEmbedderFactory, type EmbedderFactory, type EmbeddingSettingsPatch } from "../../../src/index/embedding-settings.js";
 
 /**
  * Opt-in: run the eval against a real embedding model instead of the local
@@ -94,4 +97,56 @@ export async function indexWith(real: BatchEmbedder, vaultId: string, queries: s
 
 export function restoreLocalEmbedder(): void {
   setEmbedder(localEmbedder);
+}
+
+// ── the passage index's vectors (#201) ───────────────────────────────────────
+
+/**
+ * Which embedder fills the passage index's vectors for the `vectors` entry
+ * point. CI runs the hashed bag-of-words stand-in (offline, deterministic,
+ * under the built-in model's name and size), which measures the plumbing, not
+ * meaning. Opt-in, for the paraphrase proof:
+ *
+ *   RETRIEVAL_EVAL_CHUNK_EMBEDDER=local   the real built-in model (weights in
+ *     NOAM_EMBED_CACHE_DIR, downloaded once unless NOAM_EMBED_OFFLINE=on)
+ *   RETRIEVAL_EVAL_CHUNK_EMBEDDER=openai  an OpenAI-compatible endpoint:
+ *     RETRIEVAL_EVAL_EMBEDDING_BASE_URL (https://api.openai.com/v1),
+ *     OPENAI_API_KEY, RETRIEVAL_EVAL_EMBEDDING_MODEL (text-embedding-3-small)
+ */
+export interface ChunkEmbedderChoice {
+  name: string;
+  /** True for a model of meaning (the paraphrase check applies). */
+  semantic: boolean;
+  patch: EmbeddingSettingsPatch;
+  factory: EmbedderFactory;
+}
+
+export function chunkEmbedderChoice(): ChunkEmbedderChoice {
+  const choice = process.env.RETRIEVAL_EVAL_CHUNK_EMBEDDER ?? "hashed";
+  if (choice === "local") {
+    return { name: `built-in ${DEFAULT_LOCAL_MODEL}`, semantic: true, patch: { adapter: "local" }, factory: defaultEmbedderFactory };
+  }
+  if (choice === "openai") {
+    const key = process.env.OPENAI_API_KEY;
+    if (!key) throw new Error("RETRIEVAL_EVAL_CHUNK_EMBEDDER=openai needs OPENAI_API_KEY");
+    const model = process.env.RETRIEVAL_EVAL_EMBEDDING_MODEL || "text-embedding-3-small";
+    return {
+      name: `openai ${model}`,
+      semantic: true,
+      patch: {
+        adapter: "openai",
+        model,
+        baseUrl: process.env.RETRIEVAL_EVAL_EMBEDDING_BASE_URL || "https://api.openai.com/v1",
+        apiKey: key,
+      },
+      factory: defaultEmbedderFactory,
+    };
+  }
+  if (choice !== "hashed") throw new Error(`RETRIEVAL_EVAL_CHUNK_EMBEDDER is hashed, local or openai (got "${choice}")`);
+  return {
+    name: "hashed bag-of-words stand-in",
+    semantic: false,
+    patch: { adapter: "local" },
+    factory: (spec) => createHashedEmbedder({ dim: spec.dim, adapter: spec.adapter, model: spec.model }),
+  };
 }

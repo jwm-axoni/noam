@@ -125,8 +125,19 @@ describe("participant registry", () => {
       // principals) references `participants` too and comes off before both
       // (scripts/rollback/041_agent_principals.down.sql). 044 (comments) names
       // the participant who wrote or resolved a comment, so its two tables
-      // come off first of all and the upgrade puts them back.
+      // come off first of all and the upgrade puts them back. 064 (embeddings)
+      // widens egress_audit's checks, so it comes off before 033 recreates that
+      // table (scripts/rollback/064_embeddings.down.sql).
       await pool.query(`
+        DROP TABLE IF EXISTS embedding_jobs;
+        DROP TABLE IF EXISTS embedding_settings;
+        ALTER TABLE note_chunks
+          DROP COLUMN IF EXISTS embedding_state,
+          DROP COLUMN IF EXISTS embedding_attempts,
+          DROP COLUMN IF EXISTS embedding_next_retry_at,
+          DROP COLUMN IF EXISTS embedding_error,
+          DROP COLUMN IF EXISTS embedding_policy_key;
+        DELETE FROM _migrations WHERE name = '064_embeddings.sql';
         DROP TABLE IF EXISTS comments;
         DROP TABLE IF EXISTS comment_threads;
         DELETE FROM _migrations WHERE name = '044_comments.sql';
@@ -202,6 +213,7 @@ describe("participant registry", () => {
         "033_managed_spaces_egress.sql",
         "041_agent_principals.sql",
         "044_comments.sql",
+        "064_embeddings.sql",
       ]);
 
       // Exactly one live human row per member row, checked by count query.

@@ -27,7 +27,9 @@ import type { McpAuth } from "../mcp/tokens.js";
  *    to the space's owning department, else owner/admin only (audited).
  *  - `model:<n>` / `tool:<n>` — n must be on the org allowlist AND on every
  *    applicable space's own list when it has one (a space can only narrow).
- *    Applied to service-identity tokens, which declare their model at mint.
+ *    Applied to service-identity tokens, which declare their model at mint,
+ *    to the Ask, and to the embedding worker's EXTERNAL embedder (action
+ *    `embed`; the built-in model runs on the server and is not an egress).
  *
  * Moves (`managedMoveCheck`): a non-admin cannot move a note or folder out of
  * a managed space, nor move a folder that is or contains one (its contents
@@ -43,7 +45,13 @@ type Queryable = Pick<pg.Pool, "query">;
 
 export type EgressPrincipal =
   | { kind: "user"; userId: string; organizationId: string }
-  | { kind: "mcp"; auth: McpAuth };
+  | { kind: "mcp"; auth: McpAuth }
+  /**
+   * The server acting on its own for a workspace, with no person or token
+   * behind the call: the embedding worker (`index/embedding-worker.ts`) sending
+   * page text to the embedding model its admin chose. Audited as `system`.
+   */
+  | { kind: "system"; organizationId: string; actor: "embedding_worker" };
 
 export type EgressDestination =
   | { type: "public_link" }
@@ -52,7 +60,7 @@ export type EgressDestination =
   | { type: "model"; name: string }
   | { type: "tool"; name: string };
 
-export type EgressAction = "public_link" | "export" | "share" | "read" | "write" | "move";
+export type EgressAction = "public_link" | "export" | "share" | "read" | "write" | "move" | "embed";
 
 export type EgressDecision =
   | { allowed: true; managedDocIds: string[]; managedFolderIds: string[] }
@@ -299,7 +307,7 @@ async function approved(
 const AUDIT_ID_CAP = 200;
 
 function principalOrg(p: EgressPrincipal): string {
-  return p.kind === "user" ? p.organizationId : p.auth.organizationId;
+  return p.kind === "mcp" ? p.auth.organizationId : p.organizationId;
 }
 
 function actorColumns(p: EgressPrincipal): {
@@ -310,6 +318,9 @@ function actorColumns(p: EgressPrincipal): {
 } {
   if (p.kind === "user") {
     return { actorKind: "user", actorId: p.userId, tokenId: null, participantId: null };
+  }
+  if (p.kind === "system") {
+    return { actorKind: "system", actorId: p.actor, tokenId: null, participantId: null };
   }
   const a = p.auth;
   // The web Ask is a signed-in SESSION reading through the MCP layer, not an

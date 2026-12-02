@@ -328,6 +328,38 @@ export const config = {
    * takes a Postgres advisory lock and every run a per-source one.
    */
   sourcesPollSeconds: int("SOURCES_POLL_SECONDS", 300),
+  /**
+   * Embeddings for the passage index (src/index/embedding-worker.ts, issue
+   * #201). Nothing is embedded until a workspace admin turns meaning search on
+   * and picks an embedder. `EMBEDDINGS_WORKER=off` stops this instance from
+   * embedding (keep it on for at least one); several instances share the work
+   * through a per-workspace lease.
+   */
+  embeddingsWorker: onOff("EMBEDDINGS_WORKER", true),
+  /** How often an idle worker looks for chunks to embed (ms). */
+  embeddingsPollMs: int("EMBEDDINGS_POLL_MS", 5_000),
+  /** Chunks per embed call. */
+  embeddingsBatchSize: int("EMBEDDINGS_BATCH_SIZE", 32),
+  /** Pause between two batches of one workspace (ms): the worker's rate limit. */
+  embeddingsBatchPauseMs: int("EMBEDDINGS_BATCH_PAUSE_MS", 250),
+  /** Seconds a worker holds a workspace before another instance may take it over. */
+  embeddingsLeaseSeconds: int("EMBEDDINGS_LEASE_SECONDS", 120),
+  /** Attempts per chunk before a failure waits for a settings change. */
+  embeddingsMaxAttempts: int("EMBEDDINGS_MAX_ATTEMPTS", 5),
+  /** Hours the vectors are kept after meaning search is turned off. */
+  embeddingsPurgeGraceHours: int("EMBEDDINGS_PURGE_GRACE_HOURS", 168),
+  /**
+   * `on`: an OpenAI-compatible embedding endpoint may be on a private network
+   * (and, in production, on loopback): a company's own inference server.
+   * Link-local and cloud metadata addresses are refused regardless.
+   */
+  embeddingsAllowPrivateNetworks: onOff("EMBEDDINGS_ALLOW_PRIVATE_NETWORKS", false),
+  /** `off`: never use pgvector even when installed (vector search stays off). */
+  embeddingsPgvector: onOff("EMBEDDINGS_PGVECTOR", true),
+  /** Where the built-in embedding model's weights are kept. */
+  embedCacheDir: optional("NOAM_EMBED_CACHE_DIR"),
+  /** `on`: never download the built-in model's weights (air-gapped servers copy them into the cache). */
+  embedOffline: onOff("NOAM_EMBED_OFFLINE", false),
   /** Let a source reach private/loopback addresses (a wiki on the LAN). Default off. */
   sourcesAllowPrivateNetworks: onOff("SOURCES_ALLOW_PRIVATE_NETWORKS", false),
   /** Cap on an uploaded export (MB). */

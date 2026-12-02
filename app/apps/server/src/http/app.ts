@@ -64,6 +64,7 @@ import type { AskLimits } from "../ask/service.js";
 import { createFeatureRoutes } from "./routes/features.js";
 import type { LiveConnection } from "../sync/hocuspocus.js";
 import { createSystemRoutes } from "./routes/system.js";
+import { createEmbeddingRoutes } from "./routes/embeddings.js";
 import { metricsAuthorized, renderMetrics, requestMetricsMiddleware } from "../system/metrics.js";
 import { pendingIndexCount } from "../index/indexer.js";
 
@@ -421,6 +422,8 @@ export function createApp(deps: AppDeps): Hono {
   );
   // Settings > System: server health, problems, the admin audit log, monitoring (migration 055).
   app.route("/api", createSystemRoutes({ liveConnections: deps.liveConnections }));
+  // Meaning search: the workspace's embedder choice and the vectors' progress (issue #201).
+  app.route("/api", createEmbeddingRoutes());
   // Feature presets (visibility only), sidebar prefs, personal spaces (migration 037).
   app.route("/api", createFeatureRoutes({
       onRegistryChanged: deps.onRegistryChanged,

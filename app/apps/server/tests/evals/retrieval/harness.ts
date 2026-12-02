@@ -4,6 +4,8 @@ import { defaultAskLimits, runAsk } from "../../../src/ask/service.js";
 import type { DocWriter } from "../../../src/mcp/doc-writer.js";
 import { searchNotes } from "../../../src/mcp/service.js";
 import { chunkReadingsFor, docsByBestChunk, searchChunks } from "../../../src/index/chunk-search.js";
+import { searchChunkVectors } from "../../../src/index/chunk-vector-search.js";
+import type { EmbedderFactory } from "../../../src/index/embedding-settings.js";
 import { hiddenNotesAmong } from "../../../src/registry/note-kinds.js";
 import type { EntryPoint, GoldKind, GoldQuestion } from "./gold.js";
 
@@ -19,6 +21,9 @@ import type { EntryPoint, GoldKind, GoldQuestion } from "./gold.js";
  *           the asker's readable set and published-only set, hidden kinds
  *           dropped as the web search drops them, approved-first, ranked by
  *           each page's best chunk
+ *   vectors meaning search over the same chunks (#201, no route yet): the
+ *           same readable sets and rules, nearest by the workspace's
+ *           embedder (`embedder.ts` in this folder picks which)
  *
  * The Ask's model is an {@link AskProvider}. In CI it is the deterministic
  * {@link extractiveReader}; the provider only ever sees what the server sent
@@ -75,6 +80,31 @@ export async function chunkSearch(user: { userId: string; vaultId: string }, q: 
     });
   });
   return { ranked: docsByBestChunk(value).slice(0, DEPTH), ms, body: value };
+}
+
+/** Meaning search over the passage index, as `chunkSearch` but nearest by vector. */
+export async function vectorSearch(
+  user: { userId: string; orgId: string; vaultId: string },
+  q: string,
+  factory?: EmbedderFactory,
+): Promise<Run> {
+  const { value, ms } = await timed(async () => {
+    const { live, approved } = await chunkReadingsFor(user.userId, user.vaultId);
+    const hidden = await hiddenNotesAmong([...live, ...approved], user.vaultId);
+    const keep = (ids: Set<string>) => [...ids].filter((id) => !hidden.has(id));
+    return searchChunkVectors({
+      orgId: user.orgId,
+      vaultId: user.vaultId,
+      query: q.slice(0, 200),
+      k: DEPTH * 5,
+      live: keep(live),
+      approved: keep(approved),
+      approvedFirst: true,
+      factory,
+    });
+  });
+  if (value.off) throw new Error(`vector search is off: ${value.off}`);
+  return { ranked: docsByBestChunk(value.hits).slice(0, DEPTH), ms, body: value.hits };
 }
 
 let rpcId = 0;
@@ -398,6 +428,7 @@ const ENTRY_LABEL: Record<EntryPoint, string> = {
   mcp: "MCP `search_notes`",
   ask: "Ask retrieval",
   chunks: "Chunks, keyword only (#200)",
+  vectors: "Chunks, vectors only (#201)",
 };
 const f2 = (x: number | undefined) => (x === undefined ? "–" : x.toFixed(2));
 const ms = (x: number) => `${Math.round(x)}`;
@@ -437,11 +468,11 @@ export function report(input: {
   }
   out.push("");
   out.push("Permission regression cases (the page must never be retrieved or cited):", "");
-  out.push("| Case | Web | MCP | Ask | Chunks |");
-  out.push("| --- | --- | --- | --- | --- |");
+  out.push("| Case | Web | MCP | Ask | Chunks | Vectors |");
+  out.push("| --- | --- | --- | --- | --- | --- |");
   for (const p of input.permissions) {
     const c = (e: EntryPoint) => p.cells[e] ?? "n/a";
-    out.push(`| ${p.id} ${p.label} | ${c("web")} | ${c("mcp")} | ${c("ask")} | ${c("chunks")} |`);
+    out.push(`| ${p.id} ${p.label} | ${c("web")} | ${c("mcp")} | ${c("ask")} | ${c("chunks")} | ${c("vectors")} |`);
   }
   out.push("");
   out.push(
