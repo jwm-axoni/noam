@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
+import { GLASS_KEY, glassVars } from "./glass";
 
 const html = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), "..", "..", "index.html"),
@@ -33,6 +34,7 @@ describe("pre-render theme boot", () => {
     ]) {
       document.documentElement.removeAttribute(name);
     }
+    document.documentElement.removeAttribute("style");
   });
 
   it("paints migrated palette, mode and independent accent before React mounts", () => {
@@ -89,5 +91,47 @@ describe("pre-render theme boot", () => {
     localStorage.setItem("noam-theme-preset", preset);
     boot();
     expect(document.documentElement.dataset.themePreset).toBe(preset);
+  });
+
+  describe("glass", () => {
+    const written = () => {
+      const style = document.documentElement.style;
+      return {
+        "--glass-filter": style.getPropertyValue("--glass-filter"),
+        "--glass-alpha-fixed": style.getPropertyValue("--glass-alpha-fixed"),
+        "--glass-alpha-share": style.getPropertyValue("--glass-alpha-share"),
+      };
+    };
+
+    it("writes a stored level's properties before React mounts", () => {
+      localStorage.setItem("cbk-theme", "light");
+      localStorage.setItem(GLASS_KEY, "30");
+      boot();
+      expect(written()).toEqual(glassVars(30));
+      expect(written()["--glass-filter"]).toBe("blur(8px) saturate(140%)");
+    });
+
+    // The script repeats the stops and the rounding of src/lib/glass.ts.
+    it("agrees with the setting at every level", () => {
+      localStorage.setItem("cbk-theme", "dark");
+      for (let level = 0; level <= 100; level++) {
+        document.documentElement.removeAttribute("style");
+        localStorage.setItem(GLASS_KEY, String(level));
+        boot();
+        expect(written(), `level ${level}`).toEqual(glassVars(level));
+      }
+    });
+
+    it("writes nothing for no stored level or a garbage one, leaving Medium", () => {
+      localStorage.setItem("cbk-theme", "light");
+      for (const bad of [null, "", "abc", "101", "-1", "50.5", " 50", "1e2"]) {
+        document.documentElement.removeAttribute("style");
+        if (bad === null) localStorage.removeItem(GLASS_KEY);
+        else localStorage.setItem(GLASS_KEY, bad);
+        boot();
+        expect(written(), String(bad)).toEqual({ "--glass-filter": "", "--glass-alpha-fixed": "", "--glass-alpha-share": "" });
+        expect(document.documentElement.dataset.themePreset, String(bad)).toBe("serenity");
+      }
+    });
   });
 });

@@ -283,7 +283,11 @@
    wikilinks and quiet highlights; Verified stays sapphire blue. The glass
    tokens are read only by serenity-chrome.css, which frosts the peripheral
    chrome and leaves the writing canvas opaque. Every world token is set here,
-   so nothing falls through to the Paper & Ink defaults in tokens.css. */
+   so nothing falls through to the Paper & Ink defaults in tokens.css.
+   The frost at Medium, the Glass setting's default, is --glass-tint at
+   --glass-alpha, blurred by --glass-blur and saturated by --glass-saturate;
+   serenity-chrome.css mixes the setting in (src/lib/glass.ts). The
+   --glass-preview-* tokens paint that setting's small preview. */
 :root[data-theme-preset="serenity"] {
   --bg-app: #f5f2ec;
   --bg-surface: #fcfbf8;
@@ -291,9 +295,24 @@
   --bg-subtle: #f4f1eb;
   --bg-hover: rgba(25, 23, 28, 0.045);
   --bg-active: #ffffff;
-  --glass-surface: rgba(248, 245, 240, 0.72);
+  --glass-tint: #f8f5f0;
+  --glass-alpha: 0.72;
   --glass-border: rgba(255, 255, 255, 0.86);
   --glass-blur: 24px;
+  --glass-saturate: 185%;
+  --glass-preview-wall:
+    radial-gradient(circle at 13% 51%, rgba(255, 95, 160, 0.75) 60px, transparent 61px),
+    radial-gradient(circle at 32% 97%, rgba(31, 199, 184, 0.8) 55px, transparent 56px),
+    radial-gradient(60% 70% at 0% 0%, #ff9b6a 0%, transparent 60%),
+    radial-gradient(55% 70% at 10% 100%, #2fb8a8 0%, transparent 60%),
+    radial-gradient(60% 70% at 100% 0%, #8b6ae0 0%, transparent 62%),
+    linear-gradient(160deg, #e9cfa6, #bfd9d4);
+  --glass-preview-sky:
+    radial-gradient(circle at 70% 69%, #fff1c9 0 18%, transparent 19%),
+    radial-gradient(circle at 15% 20%, rgba(255, 122, 168, 0.55) 0 30%, transparent 31%),
+    linear-gradient(180deg, #3b6fd8, #b98be0 50%, #ffc58a);
+  --glass-preview-hill: #7a5fc4;
+  --glass-preview-hill-near: #3e4fa8;
   --text-primary: #19171c;
   --text-secondary: #4e4954;
   --text-tertiary: #827b88;
@@ -353,9 +372,18 @@
   --bg-subtle: #2a2830;
   --bg-hover: rgba(255, 255, 255, 0.055);
   --bg-active: rgba(255, 255, 255, 0.10);
-  --glass-surface: rgba(20, 19, 24, 0.76);
+  --glass-tint: #141318;
+  --glass-alpha: 0.76;
   --glass-border: rgba(255, 255, 255, 0.12);
   --glass-blur: 24px;
+  --glass-saturate: 185%;
+  --glass-preview-wall:
+    radial-gradient(circle at 13% 51%, rgba(255, 95, 160, 0.75) 60px, transparent 61px),
+    radial-gradient(circle at 32% 97%, rgba(31, 199, 184, 0.8) 55px, transparent 56px),
+    radial-gradient(60% 70% at 0% 0%, #a4472a 0%, transparent 60%),
+    radial-gradient(55% 70% at 10% 100%, #136b63 0%, transparent 60%),
+    radial-gradient(60% 70% at 100% 0%, #4b2f96 0%, transparent 62%),
+    linear-gradient(160deg, #4a311a, #173d3b);
   --text-primary: #f3f0ea;
   --text-secondary: #c0bac7;
   --text-tertiary: #8a8394;

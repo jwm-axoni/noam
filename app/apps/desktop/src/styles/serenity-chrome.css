@@ -26,6 +26,23 @@
 :root[data-theme-preset="serenity"] {
   --radius-lg: 16px;
   --radius-xl: 20px;
+  --glass-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+
+/* ---- The Glass setting (Your settings › Appearance, src/lib/glass.ts) ----
+   The pre-paint script and the setting write --glass-filter ("none" at Solid),
+   --glass-alpha-fixed and --glass-alpha-share on <html>. The frost's opacity
+   is fixed + share × the palette's --glass-alpha, so with nothing written
+   (fixed 0, share 1) every surface below is exactly the palette's Medium.
+   [data-glass-scope] (the setting's preview) works it out again from the
+   properties set on it, for a level that is not the page's own. */
+:root[data-theme-preset="serenity"],
+:root[data-theme-preset="serenity"] [data-glass-scope] {
+  --glass-surface: color-mix(
+    in srgb,
+    var(--glass-tint) calc((var(--glass-alpha-fixed, 0) + var(--glass-alpha-share, 1) * var(--glass-alpha)) * 100%),
+    transparent
+  );
 }
 
 /* ---- The canvas: warm app background, opaque paper sheet ---- */
@@ -115,7 +132,10 @@
 }
 
 /* ---- Glass, where the WebView can draw it ---- */
-@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+/* color-mix() mixes the setting into --glass-surface above; a WebView with a
+   backdrop filter but no color-mix (Safari before 16.2) keeps the opaque
+   fallback instead of an unset background. */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and (color: color-mix(in srgb, currentColor, transparent)) {
   /* Sidebars and the classic header: the glass tint without a filter (see
      the header comment). */
   :root[data-theme-preset="serenity"] .web-sidebar.sidebar,
@@ -142,8 +162,8 @@
     z-index: -1;
     pointer-events: none;
     background: var(--glass-surface);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(185%);
-    backdrop-filter: blur(var(--glass-blur)) saturate(185%);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
   }
   /* The bar stops at the rail's column (web.css), which is empty on pages
      with no rail (Home, settings); the glass runs on under it so the bar
@@ -174,8 +194,8 @@
   :root[data-theme-preset="serenity"] .panel-move-popover,
   :root[data-theme-preset="serenity"] .modal {
     background: var(--glass-surface);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(185%);
-    backdrop-filter: blur(var(--glass-blur)) saturate(185%);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
   }
   :root[data-theme-preset="serenity"] .web-quick-backdrop {
     -webkit-backdrop-filter: blur(6px);

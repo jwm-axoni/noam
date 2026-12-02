@@ -33,9 +33,12 @@ const SERENITY = {
     "--bg-subtle": "#f4f1eb",
     "--bg-hover": "rgba(25, 23, 28, 0.045)",
     "--bg-active": "#ffffff",
-    "--glass-surface": "rgba(248, 245, 240, 0.72)",
+    // The handoff's glass is rgba(248, 245, 240, 0.72): this tint at this alpha.
+    "--glass-tint": "#f8f5f0",
+    "--glass-alpha": "0.72",
     "--glass-border": "rgba(255, 255, 255, 0.86)",
     "--glass-blur": "24px",
+    "--glass-saturate": "185%",
     "--text-primary": "#19171c",
     "--text-secondary": "#4e4954",
     "--text-tertiary": "#827b88",
@@ -56,9 +59,12 @@ const SERENITY = {
     "--bg-subtle": "#2a2830",
     "--bg-hover": "rgba(255, 255, 255, 0.055)",
     "--bg-active": "rgba(255, 255, 255, 0.10)",
-    "--glass-surface": "rgba(20, 19, 24, 0.76)",
+    // rgba(20, 19, 24, 0.76).
+    "--glass-tint": "#141318",
+    "--glass-alpha": "0.76",
     "--glass-border": "rgba(255, 255, 255, 0.12)",
     "--glass-blur": "24px",
+    "--glass-saturate": "185%",
     "--text-primary": "#f3f0ea",
     "--text-secondary": "#c0bac7",
     "--text-tertiary": "#8a8394",
@@ -190,6 +196,15 @@ describe("Serenity palette", () => {
       // jsdom drops the spaces inside a custom property's value.
       expect(resolvedToken(token).replace(/\s+/g, ""), `${mode} ${token}`).toBe(value.replace(/\s+/g, ""));
     }
+  });
+
+  // Its header promises this: every colour comes from tokens.css or theme-presets.css.
+  it("paints its chrome only with tokens", () => {
+    const css = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "..", "serenity-chrome.css"),
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css.match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|lab)\(/gi) ?? []).toEqual([]);
   });
 
   it("declares every world token itself in both modes", () => {
