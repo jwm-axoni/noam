@@ -72,6 +72,8 @@ export interface EmbeddingSettingsView {
   localModels: Array<{ model: string; dim: number; label: string }>;
   /** False when this server's platform cannot run the built-in model (e.g. a musl/Alpine image). */
   localModelSupported: boolean;
+  /** Hours the vectors are kept after meaning search is turned off (`EMBEDDINGS_PURGE_GRACE_HOURS`), for the setup screen's confirm. */
+  purgeGraceHours: number;
 }
 
 export class EmbeddingSettingsError extends Error {
@@ -142,6 +144,7 @@ export async function readEmbeddingSettings(orgId: string, db: Queryable = defau
     updatedAt: r ? r.updated_at.toISOString() : null,
     localModels: LOCAL_MODEL_LIST,
     localModelSupported: localRuntimeProblem() === null,
+    purgeGraceHours: config.embeddingsPurgeGraceHours,
   };
 }
 

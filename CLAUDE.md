@@ -965,6 +965,15 @@ storage and crash email alerts, the agent tools). An admin whose server view is 
 Audit log alone and the reason in plain words; a member never reaches the page. Every decision is in the pure
 `systemModel.ts`. Browser proof: `scripts/web-e2e-system.mjs` (demo seed, whose showcase adds 29 days of samples,
 five problems and ten admin changes, `server/scripts/demo/systemShowcase.ts`).
+**Settings › System › Search index** (issue #201, picked option B "a fifth System tab" + option A's Index
+progress bar, parity list in `docs/design/meaning-search/`, `SearchIndexTab.tsx`, `?tab=search`): the
+workspace's meaning-search provider (Off / Built-in local / External endpoint, model and key) through
+`GET/PUT …/embeddings/settings`, which owners/admins always get, and the server-wide counts (progress bar,
+four stats, per-collection backfill table, Re-index) from `…/embeddings/status` + `…/system/passage-index`,
+which only a server admin gets (a 403 `system_admin_required` shows a plain note in their place). Switching the
+embedder and turning it off ask first; a paused one shows its grace days and Resume. Every decision is in the
+pure `searchIndexModel.ts`. Browser proof: `scripts/web-e2e-search-index.mjs` (demo seed, a stand-in
+`/embeddings` endpoint; installs pgvector halfway through `WEB_E2E_PG_SUPERUSER_URL` when it is missing).
 **Page and usage analytics** (picked option B for the page + option A for the admin view, mockups + parity
 list in `docs/design/analytics/`): the note top bar gains two thumbs (`PageActivity.tsx HelpfulThumbs`, the
 `NoteTopBar` `feedback` slot; the same thumb again takes the vote back, a "no" opens an optional "What was

@@ -16107,8 +16107,12 @@ form.web-kbhome-card.is-add {
   padding: 18px 20px;
 }
 @media (max-width: 700px) {
+  /* Five short names fit across 390 px with no tab cut off at the edge. */
   .web-system-tabs {
-    gap: 18px;
+    gap: 10px;
+  }
+  .web-system-tabs button {
+    padding: 0 2px 10px;
   }
   /* The short name on a phone; the full one stays for screen readers. */
   .web-system-tab-long {
@@ -16189,6 +16193,196 @@ form.web-kbhome-card.is-add {
   .web-system-audit .web-system-area {
     grid-column: 1 / -1;
     margin-top: 4px;
+  }
+}
+
+/* ---- Settings › System › Search index (picked option B + option A's progress bar, docs/design/meaning-search/) ---- */
+.web-search-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.web-search-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.web-search-lede {
+  margin-bottom: 16px;
+}
+.web-search-badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--bg-hover, #f1f1ee);
+  color: var(--text-secondary);
+}
+.web-search-badge.is-ok {
+  background: color-mix(in srgb, #1f7a4a 14%, var(--bg-surface));
+  color: color-mix(in srgb, #1f7a4a 85%, var(--text-primary));
+}
+.web-search-badge.is-warn {
+  background: color-mix(in srgb, #e0a100 18%, var(--bg-surface));
+  color: color-mix(in srgb, #8a5a0c 85%, var(--text-primary));
+}
+.web-search-badge.is-bad {
+  background: color-mix(in srgb, #dc2626 12%, var(--bg-surface));
+  color: color-mix(in srgb, #a3241a 85%, var(--text-primary));
+}
+.web-search-card,
+.web-search-progress {
+  margin-bottom: 14px;
+}
+.web-search-note,
+.web-search-hidden {
+  margin: 0 0 14px;
+}
+.web-search-grace .web-btn {
+  flex: none;
+  height: 30px;
+}
+.web-search-seg {
+  margin-bottom: 14px;
+}
+.web-search-explain.is-warn {
+  color: color-mix(in srgb, #8a5a0c 85%, var(--text-primary));
+}
+.web-search-fields {
+  display: grid;
+  gap: 14px;
+  max-width: 560px;
+  margin-bottom: 16px;
+}
+.web-search-fields .web-system-p {
+  margin: 0;
+}
+.web-search-field select,
+.web-search-field input:disabled {
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+}
+.web-search-field select {
+  padding-right: 30px;
+}
+.web-search-field input:disabled {
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+}
+.web-search-hint {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.web-search-hint.is-warn {
+  color: color-mix(in srgb, #8a5a0c 85%, var(--text-primary));
+}
+.web-search-actions {
+  margin: 0;
+}
+.web-search-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.web-search-progress-head h2 {
+  margin: 0;
+}
+.web-search-count {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.web-search-reindex {
+  margin-left: auto;
+  height: 32px;
+}
+.web-search-meter {
+  height: 10px;
+  margin: 14px 0 10px;
+  border-radius: 5px;
+}
+.web-search-meter i {
+  border-radius: 5px;
+  background: var(--accent);
+}
+.web-search-progress-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 16px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+.web-search-mcp code {
+  font-size: 12px;
+}
+.web-search-queued {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+.web-search-stats .web-usage-tile b {
+  font-size: 24px;
+}
+.web-search-stat.is-ok {
+  color: color-mix(in srgb, #1f7a4a 85%, var(--text-primary));
+}
+.web-search-stat.is-bad {
+  color: var(--danger, #a3412a);
+}
+.web-search-vaults {
+  padding: 12px 16px;
+}
+.web-search-vaults-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.web-search-vaults-head h2 {
+  margin: 0;
+}
+.web-search-vaults-head .web-btn {
+  height: 32px;
+}
+.web-search-vault {
+  font-weight: 600;
+}
+.web-search-err {
+  color: var(--text-secondary);
+}
+@media (max-width: 700px) {
+  .web-search-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .web-search-field input,
+  .web-search-field select {
+    font-size: 16px;
+  }
+  .web-search-reindex {
+    margin-left: 0;
+  }
+  .web-search-table td[data-label]::before {
+    content: attr(data-label) " · ";
+    color: var(--text-tertiary);
+  }
+  .web-search-table td {
+    color: var(--text-secondary);
+    font-size: 12.5px;
+  }
+  .web-search-table td.web-search-vault {
+    color: var(--text-primary);
+    font-size: 13.5px;
   }
 }
 

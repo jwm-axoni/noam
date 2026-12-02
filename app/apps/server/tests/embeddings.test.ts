@@ -249,6 +249,7 @@ describe("meaning search", () => {
         updateEmbeddingSettings(f.org, { adapter: "local" }, "t", { localRuntimeProblem: () => "local_model_unsupported" }),
       ).rejects.toMatchObject({ code: "local_model_unsupported" });
       expect(got.body.localModelSupported).toBe(true);
+      expect(got.body.purgeGraceHours).toBe(168);
     });
 
     it("stores the key encrypted, never returns it, keeps it when other fields change, and audits each change", async () => {
