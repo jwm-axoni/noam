@@ -204,6 +204,12 @@ describe("frontmatterEntriesStrict", () => {
       "notes: |",
       "list:\n  - a: b",
       "list:\n  - - nested",
+      "reviewers: [primary: Ada, backup: Ben]",
+      "reviewers: [{ who: Ada }]",
+      "reviewers: [Ada, [Ben]]",
+      "reviewers: [&a Ada]",
+      "reviewers: [*a]",
+      "reviewers: [!t Ada]",
     ];
     for (const fm of cases) {
       const md = `---\nstatus: Blocked\n${fm}\n---\nBody\n`;

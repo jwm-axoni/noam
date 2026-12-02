@@ -725,7 +725,8 @@ async function readPage(ctx: McpContext, reads: AskReads, docId: string, publish
     if (err instanceof McpToolError) return null; // gone, unreadable or withheld since the search
     throw err;
   }
-  // Text served as its approved snapshot (`approved_text_flag`) goes by the approved name.
+  // Text that IS the approved text (unchanged since approval, or an `approved_text_flag`
+  // snapshot) goes by the approved name `read_note` hands back.
   const page: ReadPage = {
     docId: read.docId,
     title: ("approvedTitle" in read ? read.approvedTitle : undefined) ?? read.title,

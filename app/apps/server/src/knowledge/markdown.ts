@@ -323,7 +323,8 @@ function scanEntries(markdown: string): { entries: Entry[]; modelled: boolean } 
     const tail = stripComment(match[2]!.trim());
     const flow = splitFlowList(tail);
     if (flow) {
-      if (!flow.every((v) => representable(v))) modelled = false;
+      // A flow item must be one plain or quoted scalar: `[a: b]` is a mapping, `[[x]]` a nested list.
+      if (!flow.every((v) => representable(v) && !YAML_MAPPING_ITEM.test(v.trim()) && !/^[[{]/.test(v.trim()))) modelled = false;
       out.push({ key, values: flow, list: true });
       continue;
     }

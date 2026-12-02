@@ -1819,7 +1819,8 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   budget as `read_note`) returns that text, or `status: "none"` with no content, never the live text; it
   reads `note_approvals` and the doc writer, never `note_index`, and adds `approvedTitle` / `approvedRelPath`, the
   name that goes with the approved text (`publishedFace`; the same as `title`/`relPath` for a published-only
-  reader); `read_note` serving an `approved_text_flag` snapshot adds them too. `read_note` adds
+  reader); `read_note` adds them too when the text it serves is approved text under another name (an
+  `approved_text_flag` snapshot, or a page renamed since approval whose body still matches it). `read_note` adds
   `approval: { status: approved | draft | none, approvedRevision }` for the live text it returns, from
   the revision-only `currentApprovalRevision`. Desktop: the **Approval card** at the top of the
   Properties dock panel (`components/properties/ApprovalCard.tsx`; chip/meta/button decisions in the pure
@@ -2202,11 +2203,14 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   prefix and block id), and they go first, then the page's other sections by the words they share with
   the question while they fit `ASK_PAGE_CHARS` (4000) a page (its title, heading paths, block ids and
   properties counted in), inside `ASK_MAX_CONTEXT_CHARS`; two sections that open with the same text are
-  told apart by the heading path search named. The open note is still sent whole, its title cut to what
-  the budget allows. A page served from its approval (the approved text of a draft, or an
-  `approved_text_flag` snapshot) goes by its APPROVED name in the prompt, its heading paths and its
-  citation (`read_approved_note` / `read_note` `approvedTitle` + `approvedRelPath`, `publishedFace`), never
-  by a rename since; on `main` before #204 the Ask sent the live title with approved text. A citation adds
+  told apart by the heading path search named (known gap: for a legacy approval with no stored name and
+  no H1 the two can name the page differently, and the first such section is sent). The open note is still sent whole, its title cut to what
+  the budget allows. A page served with its approved text (the approved text of a draft, an
+  `approved_text_flag` snapshot, or live text that still IS the approved text after a rename) goes by its
+  APPROVED name in the prompt, its heading paths and its citation (`read_approved_note` / `read_note`
+  `approvedTitle` + `approvedRelPath`, `publishedFace`; `read_note` reads the approval's stored path in the
+  same one-row probe as its revision, `currentApprovalHead`), never by a rename since; a legacy approval
+  with no stored name keeps the live name; on `main` before #204 the Ask sent the live title with approved text. A citation adds
   `headingPath`, `blockId` and `passages` for the passage ids the model cited; a page cited by its source id
   (a fact from its properties, or a page sent whole) carries `headingPath: null`, `blockId: null`,
   `passages: []`. One citation per page, as before.
@@ -2219,9 +2223,10 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   `<properties-<suffix>>` element of its own (also for a page with no passage), from the same read:
   passages hold the body only. Keys and values are read by `knowledge/markdown.ts
   frontmatterEntriesStrict` (quoted keys unquoted, so `"noam_cover"` is dropped like `noam_cover`),
-  `noam_*` keys left out, ≤ `ASK_PROPERTIES_CHARS` 600. All or nothing: a frontmatter holding anything
-  that parser cannot represent exactly (a nested or inline mapping, a nested list, a mapping list item, an
-  anchor, alias, tag or block scalar, an unclosed quote, a line that is no key) sends no properties at all. The open note
+  `noam_*` keys left out, ≤ `ASK_PROPERTIES_CHARS` 600. All or nothing for what it checks: a frontmatter holding
+  an inline or nested mapping, a nested list, a mapping list item, a flow-list item that is not one plain or
+  quoted scalar (`[a: b]`, `[[x]]`), an anchor, alias, tag or block scalar, an unclosed quote or a line that
+  is no key sends no properties at all; any other value is read as plain text, not as full YAML. The open note
   is approved-first as well: a `draft` one answers from its approved text (`readApprovedNote`, whose
   refusal also refuses the ask) and its live text goes along ONLY as a separate `editing_draft`
   element the prompt says is not an answer source, the baseline suggestions are planned against.

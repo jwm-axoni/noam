@@ -54,7 +54,7 @@ import {
   passage as knowledgePassages,
   type KnowledgeQuery,
 } from "../knowledge/query.js";
-import { currentApproval, currentApprovalRevision } from "../approvals/store.js";
+import { currentApproval, currentApprovalHead, currentApprovalRevision } from "../approvals/store.js";
 import { listKnowledgeBases, publishedRelPath } from "../knowledge/base.js";
 import { reviewAction } from "../knowledge/review.js";
 import { aiGovernance, hiddenStaleDocs } from "../governance/ai.js";
@@ -943,8 +943,16 @@ export async function readNote(ctx: McpContext, docId: string) {
   // The revision of the text RETURNED: a write against served approved text
   // fails as stale unless the live note still is that text.
   const revision = revisionOf(content);
-  // Revision only: the approved text itself is `read_approved_note`'s to fetch.
-  const approvedRevision = await currentApprovalRevision(docId);
+  // Revision and stored name only: the approved text itself is `read_approved_note`'s to fetch.
+  const head = await currentApprovalHead(docId);
+  const approvedRevision = head?.revision ?? null;
+  // Live text that IS the approved text goes by the approval's name: a rename
+  // since approval (same body) is a draft name. A legacy approval with no stored
+  // name keeps the live name.
+  if (!servedName && head?.relPath && head.revision === revision) {
+    const face = publishedFace(note.rel_path, head.relPath, null);
+    if (face.relPath !== note.rel_path) servedName = face;
+  }
   const lock = await readVerifiedLock(docId);
   return {
     docId,
