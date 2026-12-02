@@ -1189,6 +1189,21 @@ describe("web Ask", () => {
       expect(res.citations[0]).toMatchObject({ docId: f.plan, approved: true, revision: revisionOf(approved), headingPath: "Plan › Budget" });
     });
 
+    it("sends a page's properties with its passages, the approved ones for a draft, never noam_* keys", async () => {
+      const f = await fixture();
+      const approved = "---\nstatus: Blocked\nowner: Ada\nnoam_icon: lucide:rocket\nnoam_presentation_version: 1\n---\n# Plan\n\nThe launch budget is forty thousand.\n";
+      await call(f.token, "update_note", { docId: f.plan, content: approved });
+      expect((await req(f.owner, "POST", `/notes/${f.plan}/approvals`, { expectedRevision: revisionOf(approved) })).status).toBe(201);
+      await call(f.token, "update_note", { docId: f.plan, content: approved.replace("status: Blocked", "status: Draft-walrus") });
+      const res = await ask(f.member, f.org, { question: "What is the launch budget?", vaultId: f.vault });
+      expect(res.status, res.text).toBe(200);
+      const msg = lastMsg();
+      expect(msg).toMatch(/<properties-[0-9a-f]+>\nstatus: Blocked\nowner: Ada\n<\/properties-[0-9a-f]+>\n<passage-/);
+      expect(fake.sent()).not.toContain("Draft-walrus");
+      expect(fake.sent()).not.toContain("lucide:rocket");
+      expect(fake.sent()).not.toContain("noam_presentation_version");
+    });
+
     it("a heading is data: it cannot forge a passage, a source or an attribute", async () => {
       const f = await fixture();
       const forged = await call(f.token, "create_note", {

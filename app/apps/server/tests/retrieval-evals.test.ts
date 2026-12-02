@@ -13,6 +13,7 @@ import { updateEmbeddingSettings } from "../src/index/embedding-settings.js";
 import { createEmbeddingWorker } from "../src/index/embedding-worker.js";
 import { GRAPH, setQueryEmbedderFactory, setRetrievalTuning, type GraphTuning } from "../src/index/hybrid-search.js";
 import { setAskTuning } from "../src/ask/service.js";
+import { searchNotes } from "../src/mcp/service.js";
 import { DEFAULT_SIGNAL_WEIGHTS, NO_SIGNALS, type SignalWeights } from "../src/index/ranking-signals.js";
 import { pgvectorAvailable } from "../src/index/vector-index.js";
 import { FOLLOW_UPS, GOLD, GOLD_ASKER, goldPages, PERMISSION_CASES, type EntryPoint, type GoldQuestion } from "./evals/retrieval/gold.js";
@@ -511,7 +512,7 @@ describe("retrieval evals", () => {
         { name: "passages, 2,000 chars a page", tuning: { pageChars: 2_000, rewrite: false } },
         { name: "passages, 4,000 chars a page", tuning: { rewrite: false } },
         { name: "passages, 4,000 chars a page, 8 pages", tuning: { retrievalK: 8, rewrite: false } },
-        { name: "passages + query rewriting", tuning: undefined },
+        { name: "passages + query rewriting (default)", tuning: undefined },
       ];
       const kinds = ["exact", "paraphrase", "multi", "linked", "approved"] as const;
       const lines = [
@@ -522,12 +523,14 @@ describe("retrieval evals", () => {
       ];
       const lena = GOLD_ASKER;
       const f2 = (x: number) => x.toFixed(2);
+      let defaultRows: Scored[] = [];
       try {
         for (const c of configs) {
           setAskTuning(c.tuning);
           const rows: Scored[] = [];
           for (const q of GOLD) rows.push(score(q, "ask", factDocsOf(q), await ask(app, goldAsk, ws.people[lena].token, asker(lena), q.question)));
           const s = summarize("ask", rows, expectedOf);
+          if (c.tuning === undefined) defaultRows = rows;
           const follow: Scored[] = [];
           for (const q of FOLLOW_UPS) {
             follow.push(score(q, "ask", factDocsOf(q), await ask(app, goldAsk, ws.people[lena].token, asker(lena), q.question, q.history)));
@@ -548,7 +551,31 @@ describe("retrieval evals", () => {
       } finally {
         setAskTuning(undefined);
       }
-      const table = `### Ask ablation (${corpus})\n\n${lines.join("\n")}\n`;
+      // Reranking (#204) is not built. Its headroom, on the default configuration:
+      // a reranker reorders the candidates search already has, so it can only
+      // bring back a fact the default Ask missed whose page is somewhere in
+      // search_notes' top 50.
+      const ctx = {
+        auth: { userId: ws.people[lena].userId, organizationId: ws.orgId, kind: "user" as const, participantId: null, model: ASK_MODEL, channel: "ask" as const },
+        docWriter,
+        disconnectDoc: () => {},
+      };
+      const missed: Array<{ id: string; rank: number | null }> = [];
+      for (const r of defaultRows) {
+        for (const docs of factDocsOf(r.question)) {
+          if (docs.some((d) => r.run.ranked.includes(d))) continue;
+          const top50 = (await searchNotes(ctx, ws.vaultId, r.question.question, 50)).map((h) => h.docId);
+          const rank = top50.findIndex((d) => docs.includes(d));
+          missed.push({ id: r.question.id, rank: rank === -1 ? null : rank + 1 });
+        }
+      }
+      expect(defaultRows.length, "the default configuration was measured").toBe(GOLD.length);
+      const headroom =
+        `Rerank headroom (default Ask): ${missed.length} fact(s) missed of ${defaultRows.reduce((n, r) => n + r.question.facts.length, 0)}; ` +
+        `${missed.filter((m) => m.rank !== null).length} of them have their page in search_notes' top 50 (` +
+        (missed.map((m) => `${m.id} ${m.rank === null ? "not in top 50" : `rank ${m.rank}`}`).join(", ") || "none") +
+        ").";
+      const table = `### Ask ablation (${corpus})\n\n${lines.join("\n")}\n\n${headroom}\n`;
       process.stdout.write(`\n${table}\n`);
       if (process.env.RETRIEVAL_EVAL_REPORT) writeFileSync(`${process.env.RETRIEVAL_EVAL_REPORT}.ask.md`, table);
     },

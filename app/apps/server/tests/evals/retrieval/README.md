@@ -57,8 +57,11 @@ reports passage support (the same, over the cited passages' text only), answer
 recall (the share of facts the answer itself states), section cited (for questions
 that name a section, whether a citation names it), and the note text and whole
 prompt sent per ask, in characters. The Ask's model is a deterministic extractive
-reader (`harness.ts`) that sees only the prompt the server built and cites the
-passage that holds its best line. Hard check: for an approved-only question, every source the Ask sends for
+reader (`harness.ts`) that sees only the prompt the server built: it answers each
+part of the question with its best line and cites the passage that holds it. The
+Ask ablation also reports reranking's headroom on the default configuration: how
+many facts the Ask missed have their page anywhere in `search_notes`' top 50 (no
+reranker is built). Hard check: for an approved-only question, every source the Ask sends for
 its page must hold the approved answer and none of the draft's own text.
 
 `FOLLOW_UPS` in `gold.ts` adds eight follow-up questions (#204), each asked through the

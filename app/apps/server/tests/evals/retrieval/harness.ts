@@ -47,7 +47,7 @@ export interface Run {
   citedHeadings?: string[];
   /** Ask only: the answer's text. */
   answer?: string;
-  /** Ask only: characters sent to the model over every call of the ask (system prompt and messages). */
+  /** Ask only: characters sent to the model (system prompt and messages). */
   promptChars?: number;
   /** Ask only: note text sent, as `ask_audit.context_chars` records it. */
   noteChars?: number;
@@ -164,8 +164,10 @@ interface PromptPassage {
 interface PromptSource {
   key: string;
   title: string;
-  /** Its note text: the passages' texts without their tags, or the whole note. */
+  /** Its note text: its properties and passages without their tags, or the whole note. */
   text: string;
+  /** Its frontmatter properties, when it was sent as passages. */
+  properties: string;
   passages: PromptPassage[];
 }
 
@@ -178,7 +180,9 @@ export function parsePrompt(content: string): { sources: PromptSource[]; questio
       const passages = [...m[4].matchAll(/<passage-([0-9a-f]+) id="(S\d+\.\d+)" heading="([^"]*)"[^>]*>\n([\s\S]*?)\n<\/passage-\1>/g)].map(
         (p) => ({ key: p[2], heading: unescape(p[3]), text: p[4] }),
       );
-      return { key: m[2], title: m[3], text: passages.length ? passages.map((p) => p.text).join("\n\n") : m[4], passages };
+      const properties = /<properties-([0-9a-f]+)>\n([\s\S]*?)\n<\/properties-\1>/.exec(m[4])?.[2] ?? "";
+      const text = passages.length ? [properties, ...passages.map((p) => p.text)].filter(Boolean).join("\n\n") : m[4];
+      return { key: m[2], title: m[3], text, properties, passages };
     },
   );
   const q = /<question-([0-9a-f]+)>\n([\s\S]*?)\n<\/question-\1>/.exec(content);
@@ -192,39 +196,64 @@ const STOP = new Set(
 );
 const words = (s: string) => (s.toLowerCase().match(/[a-z0-9$%]+(?:[.,][0-9]+)*/g) ?? []).filter((w) => !STOP.has(w));
 
+/** A question's parts: "How do I book a flight, and what is the card limit?" is two. */
+function clausesOf(question: string): string[] {
+  const parts = question
+    .split(/\?|,\s*and\s+|\s+and\s+(?=(?:how|what|when|who|where|which|why|do|does|is|are|can|by)\b)/i)
+    .map((p) => p.trim())
+    .filter((p) => words(p).length >= 2);
+  return parts.length ? parts : [question];
+}
+
 /**
- * A deterministic stand-in for the model: it answers with the source line
- * that shares the most words with the question and cites that source (and a
- * second one scoring at least 80% as well). It knows nothing of the gold set;
- * like a model, it sees only the prompt the server built.
+ * A deterministic stand-in for the model: for each part of the question
+ * (`clausesOf`) it takes the source line that shares the most words with it,
+ * answers with those lines and cites their sources (for a one-part question,
+ * also a second source scoring at least 80% as well). It cites the passage
+ * that holds the line when the page was sent as passages.
+ *
+ * It knows nothing of the gold set; like a model, it sees only the prompt the
+ * server built.
  */
 export function extractiveReader(model: string): AskProvider {
   return {
     model,
     async complete(req) {
       const { sources, question } = parsePrompt(req.messages.at(-1)?.content ?? "");
-      const q = new Set(words(question));
-      const scored = sources
-        .map((s) => {
-          let best = 0;
-          let line = "";
-          let key = s.key;
-          // A page sent as passages is cited by the passage that holds its best line.
-          for (const part of s.passages.length ? s.passages : [{ key: s.key, text: s.text }]) {
-            for (const l of part.text.split("\n")) {
-              const hit = new Set(words(l).filter((w) => q.has(w))).size;
-              if (hit > best) [best, line, key] = [hit, l, part.key];
+      const best = (part: string) => {
+        const q = new Set(words(part));
+        const scored = sources
+          .map((s) => {
+            let score = 0;
+            let line = "";
+            let key = s.key;
+            const parts = s.passages.length ? [{ key: s.key, text: s.properties }, ...s.passages] : [{ key: s.key, text: s.text }];
+            for (const p of parts) {
+              for (const l of p.text.split("\n")) {
+                const hit = new Set(words(l).filter((w) => q.has(w))).size;
+                if (hit > score) [score, line, key] = [hit, l, p.key];
+              }
             }
-          }
-          const titleHit = new Set(words(s.title).filter((w) => q.has(w))).size;
-          return { key, score: best + 0.5 * titleHit, line };
-        })
-        .filter((s) => s.score > 0)
-        .sort((a, b) => b.score - a.score);
-      const top = scored[0];
-      const cited = top ? scored.filter((s, i) => i === 0 || (i === 1 && s.score >= 0.8 * top.score)).map((s) => s.key) : [];
-      const answer = top ? top.line.trim() : "The notes do not say.";
-      return { text: JSON.stringify({ answer, cited, suggestions: [] }), usage: { inputTokens: 0, outputTokens: 0 } };
+            const titleHit = new Set(words(s.title).filter((w) => q.has(w))).size;
+            return { key, score: score + 0.5 * titleHit, line };
+          })
+          .filter((s) => s.score > 0)
+          .sort((a, b) => b.score - a.score);
+        return { scored };
+      };
+      const parts = clausesOf(question);
+      const picks = parts.map(best);
+      const lines: string[] = [];
+      const cited: string[] = [];
+      for (const { scored } of picks) {
+        const top = scored[0];
+        if (!top) continue;
+        if (!lines.includes(top.line.trim())) lines.push(top.line.trim());
+        cited.push(top.key);
+        if (parts.length === 1 && scored[1] && scored[1].score >= 0.8 * top.score) cited.push(scored[1].key);
+      }
+      const answer = lines.length ? lines.join(" ") : "The notes do not say.";
+      return { text: JSON.stringify({ answer, cited: [...new Set(cited)], suggestions: [] }), usage: { inputTokens: 0, outputTokens: 0 } };
     },
   };
 }
@@ -256,16 +285,13 @@ export async function ask(
   );
   const sent = rows[0]?.doc_ids ?? [];
   const reqs = provider.requests.slice(before);
-  const prompt = JSON.stringify(reqs);
-  // Every source of every call (a retrieval step adds sources in a later message), by doc id.
+  const req = reqs.at(-1);
+  const prompt = req ? JSON.stringify(req) : "";
   const byDoc = new Map<string, PromptSource>();
-  for (const req of reqs) {
-    for (const m of req.messages) {
-      if (m.role !== "user") continue;
-      for (const s of parsePrompt(m.content).sources) {
-        const doc = sent[Number(s.key.slice(1)) - 1];
-        if (doc && !byDoc.has(doc)) byDoc.set(doc, s);
-      }
+  if (req) {
+    for (const s of parsePrompt(req.messages.at(-1)?.content ?? "").sources) {
+      const doc = sent[Number(s.key.slice(1)) - 1];
+      if (doc) byDoc.set(doc, s);
     }
   }
   const citations = (value.body.citations ?? []) as Array<{ docId: string; passages?: Array<{ headingPath: string }> }>;

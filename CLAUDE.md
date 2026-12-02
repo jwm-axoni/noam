@@ -2205,7 +2205,9 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   pronoun or has three words or fewer is SEARCHED with the words of the person's own previous `history`
   question added (never an answer turn); no model is asked, the model still gets the question as asked,
   and the vector side embeds the question alone (`searchNotes`/`hybridSearch` `embedText`), so no text
-  goes anywhere it did not before. The open note
+  goes anywhere it did not before. A retrieved page also sends its frontmatter as a
+  `<properties-<suffix>>` element (`noam_*` keys left out, ≤ `ASK_PROPERTIES_CHARS` 600), from the same
+  read: passages hold the body only. The open note
   is approved-first as well: a `draft` one answers from its approved text (`readApprovedNote`, whose
   refusal also refuses the ask) and its live text goes along ONLY as a separate `editing_draft`
   element the prompt says is not an answer source, the baseline suggestions are planned against.
@@ -2246,7 +2248,8 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   refused; `resetDb` disables the TRUNCATE trigger like `egress_audit`'s): who, org, vault, open doc,
   the doc ids SENT, model, outcome `ok|refused|rate_limited|error` + reason, sizes and tokens — never the
   question, selection, history or answer. Known gaps: `history` is client-supplied and ungated (it is
-  the caller's own earlier answers); no streaming (JSON only); a 403 vs 404 on the open note tells a
+  the caller's own earlier answers); no streaming (JSON only); no reranking (not built, #204) and no
+  retrieval loop (#246); a 403 vs 404 on the open note tells a
   member whether an id exists in the vault (parity with MCP `read_note`); the per-user slot is a
   per-process promise chain (cross-instance it relies on the `ask_audit` count); retrieval does not
   avoid managed spaces off the open note's chain, so suggestions are often withheld in vaults with
