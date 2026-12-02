@@ -1,14 +1,16 @@
-// Browser run for the Home page (picked option B, "Portal"; Featured and News
-// picked homepage option A, edited in the panel's Featured and News tabs).
+// Browser run for the Home page (the Serenity refresh's layout, PR 2: option A
+// on the desktop, option B below 700 px; edited in the Edit home panel, picked
+// option B, whose Featured and News tabs came with homepage option A).
 //
 //   pnpm --filter desktop build:web && node scripts/web-e2e-home.mjs
 //
 // 1. Seeds a scratch database (WIPES it) with server
 //    `scripts/web-e2e-review-seed.ts` (one owner, notes in team folders).
 // 2. Starts the real server with WEB_APP_DIR = ./dist-web.
-// 3. Drives headless Chromium: sign-in lands on /v/<vault> with Home showing
-//    the default welcome, empty Featured and News sections for an admin, and
-//    no change list (only the quiet Recent changes link); the owner sets up
+// 3. Drives headless Chromium: sign-in lands on /v/<vault> with Home greeting
+//    the reader by the time of day, "Home · Company space" and Set up Home in
+//    the top bar, empty Featured and News sections for an admin, and no change
+//    list (only the quiet Recent changes link); the owner sets up
 //    banner, link tiles, two Featured pages (picked by name, reordered) and a
 //    News post in the Edit home panel (Cancel asks before discarding, the icon
 //    picker, an http:// link refused on its tab), one PUT saves them and Home
@@ -16,7 +18,9 @@
 //    agent posting news would) is refused in plain words; Recent changes,
 //    All news and See all are their own pages, titled as filename stems, with
 //    the Verified tab; a card, a tile and a change open their notes; a deleted
-//    featured page is marked; dark mode and 390 px render without horizontal scroll.
+//    featured page is marked; the Verified pill is only on the verified card;
+//    two columns at 1280, one at 768; dark mode; at 390 px the plain greeting,
+//    Featured as a list and News by date, without horizontal scroll.
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-home).
 // Fails on any uncaught page error or console error.
 //
@@ -136,6 +140,16 @@ try {
   await page.locator(".web-home").waitFor({ timeout: 15000 });
   check("sign-in lands on the vault's Home", true, new URL(page.url()).pathname);
   check("top bar names the page", (await page.locator(".web-crumb-page").innerText()).includes("Home"));
+  const crumbText = (await page.locator(".web-crumb-page").innerText()).replace(/\s+/g, " ");
+  check("…as 'Home · Company space'", crumbText === "Home · Company space", crumbText);
+  const greeting = await page.locator(".web-home-greet").innerText();
+  check("the welcome card greets the reader by the time of day and first name", /^Good (morning|afternoon|evening), Sample\.$/.test(greeting), greeting);
+  check(
+    "an admin's Home nobody set up says Set up Home in the top bar, not in the card",
+    (await page.locator(".web-topbar .web-home-edit-btn", { hasText: "Set up Home" }).count()) === 1 &&
+      (await page.locator(".web-home-welcome .web-home-edit-btn").count()) === 0,
+  );
+  check("…and tells the admin what to put there", (await page.locator(".web-home-lede").innerText()).startsWith("Greet everyone"));
   check("the sidebar's Home row is current", (await page.locator(".web-side-nav-row.is-active", { hasText: "Home" }).count()) === 1);
   check("no note rail on Home", (await page.locator(".web-rail").count()) === 0);
   await page.locator(".web-home-featured").waitFor({ timeout: 15000 });
@@ -239,8 +253,13 @@ try {
   const put = await putDone;
   check("Save sends one PUT /home, with ifUpdatedAt, and it is accepted", put.status() === 200 && "ifUpdatedAt" in JSON.parse(put.request().postData() ?? "{}"), String(put.status()));
   await panel.waitFor({ state: "detached", timeout: 10000 });
-  await page.locator(".web-home-banner h1").waitFor({ timeout: 15000 });
-  check("the panel closes and Home shows the new banner without a reload", (await page.locator(".web-home-banner h1").innerText()).includes("Welcome to Sample Org"));
+  await page.locator(".web-home-lede", { hasText: "Start with the links below" }).waitFor({ timeout: 15000 });
+  check("the panel closes and Home shows the banner's message without a reload", (await page.locator(".web-home-lede").innerText()).includes("Everything you need to do your job"));
+  check(
+    "…under the greeting; the banner's title is not drawn on Home (it stays in the panel)",
+    (await page.locator(".web-home-welcome").innerText()).includes("Welcome to Sample Org") === false && /^Good /.test(await page.locator(".web-home-greet").innerText()),
+  );
+  check("…and the top bar's button now reads Edit home", (await page.locator(".web-topbar .web-home-edit-btn", { hasText: "Edit home" }).count()) === 1);
   const stored = (await db.query("SELECT link_groups, featured, news FROM org_home WHERE org_id = $1", [seed.orgId])).rows[0];
   const targets = stored.link_groups[0].links.map((l) => l.target);
   check(
@@ -256,7 +275,11 @@ try {
   const cardTitles = await page.locator(".web-home-card-title").allInnerTexts();
   check("Featured cards in the order set, by filename stem", JSON.stringify(cardTitles) === JSON.stringify(["Welcome", "VPN setup on a new laptop"]), JSON.stringify(cardTitles));
   const newsRowText = await page.locator(".web-home-news .web-home-item").first().innerText();
-  check("the News post shows under News, as 'News · <date>'", newsRowText.includes("Office closed Friday") && /News · [A-Z][a-z]{2} \d+/.test(newsRowText), newsRowText);
+  const newsMeta = await page.locator(".web-home-news-meta").first().innerText();
+  check("the News post shows under News, its meta the date (no team, no 'News' word)", newsRowText.includes("Office closed Friday") && /^[A-Z][a-z]{2} \d+$/.test(newsMeta), newsMeta);
+  check("…as a row of one grouped card, with a chevron since it opens a page", (await page.locator(".web-home-news.is-grouped .web-home-item").count()) === 1 &&
+    (await page.locator(".web-home-news-chevron").count()) === 1);
+  check("no 'Featured' chip on the covers and no owner avatar on the cards", (await page.locator(".web-home-card-pill, .web-home-card-avatar").count()) === 0);
   check("Find your way has no separate edit button once links exist", (await page.getByRole("button", { name: "Edit links" }).count()) === 0);
   const tiles = await page.locator(".web-home-tile-label").allInnerTexts();
   check("the link tiles render under their group", JSON.stringify(tiles) === JSON.stringify(["Start here", "VPN setup", "Help center"]), JSON.stringify(tiles));
@@ -281,7 +304,7 @@ try {
   check("…and the post with its date and who posted it", (await panel.locator(".web-home-edit-posts li").first().innerText()).includes("Sample Owner"));
   await db.query("UPDATE org_home SET updated_at = now() + interval '1 second' WHERE org_id = $1", [seed.orgId]);
   await panel.getByRole("tab", { name: "Banner" }).click();
-  await panel.getByLabel("Title").fill("Welcome to Sample Org, again");
+  await panel.getByLabel("Message").fill("Everything you need, again.");
   expectedRefusals = 1;
   await panel.getByRole("button", { name: "Save" }).click();
   await panel.locator(".web-home-edit-foot .web-home-edit-error").waitFor({ timeout: 10000 });
@@ -293,11 +316,11 @@ try {
   // As the message says: closing reads Home again, so the next save goes through.
   await page.getByRole("button", { name: "Edit home" }).click();
   await panel.waitFor();
-  await panel.getByLabel("Title").fill("Welcome to Sample Org, again");
+  await panel.getByLabel("Message").fill("Everything you need, again.");
   await panel.getByRole("button", { name: "Save" }).click();
   await panel.waitFor({ state: "detached", timeout: 10000 });
-  await page.locator(".web-home-banner h1", { hasText: "Welcome to Sample Org, again" }).waitFor({ timeout: 10000 });
-  check("…and after closing, reopening and saving again it goes through", (await page.locator(".web-home-banner h1").innerText()).includes("again"));
+  await page.locator(".web-home-lede", { hasText: "Everything you need, again." }).waitFor({ timeout: 10000 });
+  check("…and after closing, reopening and saving again it goes through", (await page.locator(".web-home-lede").innerText()).includes("again"));
 
   // See all, All news and Recent changes are Home's own pages.
   await page.locator(".web-home-more", { hasText: "See all" }).click();
@@ -390,7 +413,7 @@ try {
   check("a deleted featured page's card is not drawn", JSON.stringify(await page.locator(".web-home-card-title").allInnerTexts()) === JSON.stringify(["VPN setup on a new laptop"]));
   await page.getByRole("button", { name: "Edit home" }).click();
   await panel.waitFor();
-  await panel.getByLabel("Title").fill("Welcome to Sample Org!");
+  await panel.getByLabel("Message").fill("Everything you need, in one place!");
   expectedRefusals = 1;
   await panel.getByRole("button", { name: "Save" }).click();
   await panel.locator(".web-home-edit-foot .web-home-edit-error").waitFor({ timeout: 10000 });
@@ -409,10 +432,45 @@ try {
   await panel.locator(".web-home-edit-feat.is-dead").getByRole("button", { name: /Take .* off Home/ }).click();
   await panel.getByRole("button", { name: "Save" }).click();
   await panel.waitFor({ state: "detached", timeout: 10000 });
-  await page.waitForFunction(() => document.querySelector(".web-home-banner h1")?.textContent?.includes("Sample Org!"), null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector(".web-home-lede")?.textContent?.includes("in one place!"), null, { timeout: 10000 });
   const tilesAfter = await page.locator(".web-home-tile-label").allInnerTexts();
   check("…removing them lets the save through", JSON.stringify(tilesAfter) === JSON.stringify(["VPN setup", "Help center"]), JSON.stringify(tilesAfter));
   check("…and focus goes back to the button that opened the panel", await page.waitForFunction(() => document.activeElement?.getAttribute("data-home-edit") === "banner", null, { timeout: 4000 }).then(() => true, () => false));
+
+  // The Verified pill is only on a verified card: verify the VPN page (its live text, over HTTP).
+  const verify = await page.evaluate(async (docId) => {
+    const a = await fetch(`/api/notes/${docId}/approval`, { credentials: "include" }).then((r) => r.json());
+    const r = await fetch(`/api/notes/${docId}/approvals`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ expectedRevision: a.liveRevision }),
+    });
+    return r.status;
+  }, vpn.docId);
+  check("the VPN page is verified over HTTP", verify === 200 || verify === 201, String(verify));
+  await page.reload({ waitUntil: "load" });
+  await page.locator(".web-home-card .web-home-verified").first().waitFor({ timeout: 15000 });
+  const pillCards = await page.locator(".web-home-card").evaluateAll((els) =>
+    els.map((e) => [e.querySelector(".web-home-card-title")?.textContent, !!e.querySelector(".web-home-verified")]),
+  );
+  check("the Verified pill is on the verified card only", JSON.stringify(pillCards) === JSON.stringify([["VPN setup on a new laptop", true]]), JSON.stringify(pillCards));
+
+  // Two columns at 1280; at 768 Find your way drops under Featured and News.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.waitForTimeout(250);
+  let mainBox = await page.locator(".web-home-main").boundingBox();
+  let linksBox = await page.locator(".web-home-links").boundingBox();
+  check("at 1280: Find your way is a column on the right", linksBox.x > mainBox.x + mainBox.width && Math.abs(linksBox.y - mainBox.y) < 2, JSON.stringify({ mainBox, linksBox }));
+  await page.screenshot({ path: join(SHOTS, "home-desktop-1280.png") });
+  await page.setViewportSize({ width: 768, height: 900 });
+  await page.waitForTimeout(250);
+  mainBox = await page.locator(".web-home-main").boundingBox();
+  linksBox = await page.locator(".web-home-links").boundingBox();
+  check("at 768: it drops under Featured and News", linksBox.y >= mainBox.y + mainBox.height - 1 && Math.abs(linksBox.x - mainBox.x) < 2, JSON.stringify({ mainBox, linksBox }));
+  check("…without horizontal scroll", await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await page.screenshot({ path: join(SHOTS, "home-768.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   // Dark mode.
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
@@ -435,6 +493,13 @@ try {
   await p2.screenshot({ path: join(SHOTS, "home-phone-390.png"), fullPage: true });
   const overflow = await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   check("phone: no horizontal scroll", !overflow);
+  check("phone: a plain greeting, then the workspace and the day", /^Sample Org · [A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2}$/.test(await p2.locator(".web-home-date").innerText()));
+  const pc = await p2.locator(".web-home-card").first().locator(".web-home-card-cover").boundingBox();
+  const pb = await p2.locator(".web-home-card").first().locator(".web-home-card-body").boundingBox();
+  check("phone: Featured is a list with a small thumbnail beside the title", pc.width <= 72 && pb.x > pc.x + pc.width, JSON.stringify({ pc, pb }));
+  check("…its row reads 'team · owner'", (await p2.locator(".web-home-card-meta").first().innerText()).includes("Sample Owner"));
+  check("phone: News by date, in a short date column", /^[A-Z][a-z]{2} \d{1,2}$/.test(await p2.locator(".web-home-news-date").first().innerText()) &&
+    !(await p2.locator(".web-home-news.is-grouped .web-home-item-icon").first().isVisible()));
   await p2.getByRole("button", { name: "Edit home" }).click();
   await p2.locator(".web-home-edit").waitFor();
   const panelBox = await p2.locator(".web-home-edit").boundingBox();
