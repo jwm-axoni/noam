@@ -11,7 +11,15 @@ import {
   type AskModelRequest,
   type AskProvider,
 } from "../src/ask/provider.js";
-import { ASK_PAGE_CHARS, AskError, defaultAskLimits, runAsk, type AskLimits, type AskReads } from "../src/ask/service.js";
+import {
+  ASK_PAGE_CHARS,
+  AskError,
+  defaultAskLimits,
+  retrievalQuery,
+  runAsk,
+  type AskLimits,
+  type AskReads,
+} from "../src/ask/service.js";
 import { McpToolError, readApprovedNote, searchNotes } from "../src/mcp/service.js";
 import { testAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
@@ -1199,6 +1207,56 @@ describe("web Ask", () => {
       expect(msg).not.toContain('<passage id="S9.1"');
       expect(msg.split(`<passage-${n} `).length).toBe(msg.split(`</passage-${n}>`).length);
       expect(res.body.citations).toEqual([]);
+    });
+  });
+
+  describe("query rewriting from history (#204)", () => {
+    it("rewrites only a follow-up, from the person's own earlier question", () => {
+      const history = [
+        { role: "user" as const, content: "What is the referral bonus?" },
+        { role: "assistant" as const, content: "The referral bonus is $2,000 (answer-marker)." },
+      ];
+      expect(retrievalQuery("How much is it for hard-to-fill roles?", history)).toBe("How much is it for hard-to-fill roles? referral bonus");
+      expect(retrievalQuery("And contractors?", history)).toBe("And contractors? referral bonus");
+      // A question that stands on its own, or one with no earlier question, is searched as asked.
+      expect(retrievalQuery("What is the home-office stipend for remote staff?", history)).toBe("What is the home-office stipend for remote staff?");
+      expect(retrievalQuery("How much is it?", [])).toBe("How much is it?");
+      expect(retrievalQuery("How much is it?", [{ role: "assistant", content: "referral" }])).toBe("How much is it?");
+      expect(retrievalQuery("How much is it?", history)).not.toContain("answer-marker");
+    });
+
+    it("searches a follow-up with the earlier question, embeds only this one, and asks the model nothing more", async () => {
+      const f = await fixture();
+      const seen: Array<{ query: string; embedText: unknown }> = [];
+      const history = [
+        { role: "user" as const, content: "What is the launch budget?" },
+        { role: "assistant" as const, content: "It is in the plan (answer-marker-okapi)." },
+      ];
+      const res = await runAsk(
+        {
+          provider: fake,
+          docWriter: writer,
+          limits: { ...defaultAskLimits(), perMinute: 1000 },
+          reads: {
+            searchNotes: async (...args: Parameters<typeof searchNotes>) => {
+              seen.push({ query: args[2], embedText: args[4]?.embedText });
+              return searchNotes(...args);
+            },
+          },
+        },
+        { userId: f.member.userId, orgId: f.org },
+        { question: "How much is it?", vaultId: f.vault, history },
+      );
+      expect(seen).toEqual([{ query: "How much is it? launch budget", embedText: "How much is it?" }]);
+      // The earlier question found the page the follow-up is about.
+      expect(res.citations.map((c) => c.docId)).toContain(f.plan);
+      // One model call, sent the conversation as it was and the question as asked.
+      expect(fake.requests).toHaveLength(1);
+      const msg = fake.requests[0].messages.at(-1)!.content;
+      expect(msg).toMatch(/<question-[0-9a-f]+>\nHow much is it\?\n<\/question-/);
+      expect(fake.requests[0].messages.slice(0, -1)).toEqual(history);
+      // One audited ask, so one rate-limit slot.
+      expect(await auditRows(f.org)).toHaveLength(1);
     });
   });
 

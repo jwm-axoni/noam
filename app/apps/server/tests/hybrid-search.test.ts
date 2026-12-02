@@ -211,6 +211,34 @@ describe("an index scan that comes up short", () => {
   });
 });
 
+describe("the text the vector side embeds (#204)", () => {
+  it("embeds embedText instead of the query, and nothing with null", async (ctx) => {
+    if (!pgv) ctx.skip("needs pgvector (without it no query is ever embedded)");
+    const f = await fixture();
+    await f.note("Heron.md", "# Heron\n\nThe heron stipend is paid monthly.\n");
+    await embedAll(f.org);
+    const sent: string[] = [];
+    const recording: EmbedderFactory = (spec) => {
+      const inner = standIn(spec);
+      return { ...inner, embed: async (texts: string[], o?: EmbedOptions) => (sent.push(...texts), inner.embed(texts, o)) };
+    };
+    const { live } = await chunkReadingsFor(f.member.userId, f.vault);
+    const run = (embedText?: string | null) =>
+      hybridSearch({ orgId: f.org, vaultId: f.vault, query: "heron stipend earlier question words", k: 5, live, factory: recording, embedText });
+    expect((await run()).vector).toBe("on");
+    expect(sent).toEqual(["heron stipend earlier question words"]);
+    sent.length = 0;
+    const own = await run("heron stipend");
+    expect(own.vector).toBe("on");
+    expect(sent).toEqual(["heron stipend"]);
+    sent.length = 0;
+    const none = await run(null);
+    expect(sent).toEqual([]);
+    // Keywords still rank it.
+    expect(none.pages.map((p) => p.docId)).toHaveLength(1);
+  });
+});
+
 describe("published-only knowledge base readers", () => {
   const PUBLISHED = "# Partner pricing\n\nSilver partners get a 12% margin on every renewal.\n";
   const DRAFT = "# Partner pricing\n\nSilver partners get a 15% margin on every renewal. Marmalade clause pending.\n";

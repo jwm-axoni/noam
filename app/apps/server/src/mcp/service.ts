@@ -2460,6 +2460,8 @@ export async function searchNotes(
     contextDocIds?: string[];
     /** Linked pages that may come on top of `k` (the Ask: its few sources stay direct hits). */
     linkedBeyondK?: number;
+    /** What the vector side embeds instead of `query` (the Ask's question, under a rewritten query); null = keywords only. */
+    embedText?: string | null;
   } = {},
 ) {
   await requireVaultInScope(ctx.auth, vaultId);
@@ -2474,6 +2476,7 @@ export async function searchNotes(
     approved,
     approvedFirst: true,
     mayEmbedQuery: mayEmbedQueryFor(ctx.auth, opts.contextDocIds ?? []),
+    embedText: opts.embedText,
     // Pages whose passages are not written yet still match on the note index.
     pageLists: [await noteTextRanks({ vaultId, query, docIds: live, k: 50 })],
     // One hop along links and relationships, then the capped ranking signals (#203).

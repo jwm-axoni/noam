@@ -2200,7 +2200,12 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   prefix and block id), and they go first, then the page's other sections by the words they share with
   the question while they fit `ASK_PAGE_CHARS` (4000) a page, inside `ASK_MAX_CONTEXT_CHARS`. The open
   note is still sent whole. A citation adds the cited passage's `headingPath` and `blockId` (null for a
-  page sent whole) and `passages` (every cited passage of that page); one citation per page, as before. The open note
+  page sent whole) and `passages` (every cited passage of that page); one citation per page, as before.
+  **Follow-ups** (`retrievalQuery`): a question that opens like a continuation, points back with a
+  pronoun or has three words or fewer is SEARCHED with the words of the person's own previous `history`
+  question added (never an answer turn); no model is asked, the model still gets the question as asked,
+  and the vector side embeds the question alone (`searchNotes`/`hybridSearch` `embedText`), so no text
+  goes anywhere it did not before. The open note
   is approved-first as well: a `draft` one answers from its approved text (`readApprovedNote`, whose
   refusal also refuses the ask) and its live text goes along ONLY as a separate `editing_draft`
   element the prompt says is not an answer source, the baseline suggestions are planned against.

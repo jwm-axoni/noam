@@ -17,7 +17,7 @@
  * question, measured separately below and in `tests/hybrid-search.test.ts`.
  */
 
-export type GoldKind = "exact" | "paraphrase" | "multi" | "linked" | "approved";
+export type GoldKind = "exact" | "paraphrase" | "multi" | "linked" | "approved" | "followup";
 
 /**
  * One thing the answer must say, and the pages that say it (any one of them
@@ -52,6 +52,8 @@ export interface GoldQuestion {
   section?: string;
   /** For `linked`: the page the question starts from, which links to the answer. */
   via?: string;
+  /** For `followup`: the conversation so far, which the question leans on. */
+  history?: Array<{ role: "user" | "assistant"; content: string }>;
 }
 
 /** Every page a question names, across its facts. */
@@ -124,6 +126,31 @@ export const GOLD: GoldQuestion[] = [
   { id: "A04", kind: "approved", question: "Who reviews deals over $250k under the published pricing approval rules?", facts: [{ pages: [`${SKB}/Pricing/Pricing approval rules.md`], answer: ["Finance reviews anything over $250k"] }], answerIn: "approved", draftOnly: ["| 10% to 20% | Regional sales lead | 1 working day |", "partner manager's OK"], section: "Discounts over 20%" },
   { id: "A05", kind: "approved", question: "What does the published password policy say about two-step sign-in?", facts: [{ pages: [`${KB}/IT & Security/Passwords and sign-in.md`], answer: ["Turn on two-step sign-in everywhere it's offered"] }], answerIn: "approved", draftOnly: ["Use a security key or the authenticator app"], section: "What we ask" },
   { id: "A06", kind: "approved", question: "Under the published approval rules, how long does a regional sales lead have to answer a 10% to 20% discount?", facts: [{ pages: [`${SKB}/Pricing/Pricing approval rules.md`], answer: ["| 10% to 20% | Regional sales lead | 2 working days |"] }], answerIn: "approved", draftOnly: ["| 10% to 20% | Regional sales lead | 1 working day |"], section: "Who approves what" },
+];
+
+// ── follow-ups (#204): the question only makes sense after the one before it ──
+
+/** The answer turn each follow-up's history carries: it names no page and states no fact. */
+const SAID = "Here is what the notes say.";
+const after = (earlier: string) => [
+  { role: "user" as const, content: earlier },
+  { role: "assistant" as const, content: SAID },
+];
+
+/**
+ * Asked through the Ask only, with their history: a search box has no
+ * conversation, so they are kept out of {@link GOLD} (whose aggregates the
+ * other entry points are held to).
+ */
+export const FOLLOW_UPS: GoldQuestion[] = [
+  { id: "F01", kind: "followup", history: after("What is the referral bonus?"), question: "How much is it for hard-to-fill roles?", facts: [{ pages: [`${KB}/HR/Referral bonus.md`], answer: ["$4,000"] }], answerIn: "live", section: "How much" },
+  { id: "F02", kind: "followup", history: after("What are the rules for company cards?"), question: "What is the monthly limit on the standard one?", facts: [{ pages: [`${KB}/Finance/Company cards.md`], answer: ["$3,000"] }], answerIn: "live" },
+  { id: "F03", kind: "followup", history: after("Tell me about the mobile app beta."), question: "What is its crash rate?", facts: [{ pages: ["Engineering/Projects/Mobile app beta.md"], answer: ["0.5%"] }], answerIn: "live" },
+  { id: "F04", kind: "followup", history: after("How do public holidays work here?"), question: "How many does the Riverside office get?", facts: [{ pages: [`${KB}/HR/Public holidays.md`], answer: ["Riverside | 11"] }], answerIn: "live" },
+  { id: "F05", kind: "followup", history: after("What is our sick day policy?"), question: "What should I do first?", facts: [{ pages: [`${KB}/HR/Sick days.md`], answer: ["Tell your manager before your first meeting"] }], answerIn: "live", section: "What to do" },
+  { id: "F06", kind: "followup", history: after("What happens if a work laptop gets lost or stolen?"), question: "How quickly do I need to tell them?", facts: [{ pages: [`${KB}/IT & Security/Lost or stolen devices.md`], answer: ["tell IT within the hour"] }], answerIn: "live" },
+  { id: "F07", kind: "followup", history: after("How does booking travel work?"), question: "What is the most per night for a hotel there?", facts: [{ pages: [`${KB}/Finance/Booking travel.md`], answer: ["$220 a night"] }], answerIn: "live", section: "What to book" },
+  { id: "F08", kind: "followup", history: after("Explain the data warehouse migration project."), question: "When does the next wave start?", facts: [{ pages: ["Engineering/Projects/Data warehouse migration.md"], answer: ["wave two starts next sprint"] }], answerIn: "live" },
 ];
 
 // ── permission regression cases ──────────────────────────────────────────────

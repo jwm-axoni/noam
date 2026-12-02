@@ -61,6 +61,10 @@ reader (`harness.ts`) that sees only the prompt the server built and cites the
 passage that holds its best line. Hard check: for an approved-only question, every source the Ask sends for
 its page must hold the approved answer and none of the draft's own text.
 
+`FOLLOW_UPS` in `gold.ts` adds eight follow-up questions (#204), each asked through the
+Ask only with the question before it as `history` ("How much is it for hard-to-fill
+roles?" after "What is the referral bonus?"); they have their own floor.
+
 ## Permission cases
 
 Questions whose only answer is in a page the asker cannot reach: another person's

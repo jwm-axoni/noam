@@ -258,6 +258,12 @@ export async function hybridSearch(opts: {
   annMaxFetch?: number;
   /** Passed to the vector side: may this query's text go to an external embedder? (`searchChunkVectors`) */
   mayEmbedQuery?: (embedder: AsyncEmbedder) => Promise<QueryEmbedGrant | null>;
+  /**
+   * The text the vector side embeds, when it is not the query (the Ask's
+   * rewritten follow-up ranks by keywords that include an earlier question,
+   * but only the question asked now is embedded); null = no vector side.
+   */
+  embedText?: string | null;
   db?: MaybePool;
 }): Promise<HybridResult> {
   const db = opts.db ?? defaultPool;
@@ -308,8 +314,9 @@ export async function hybridSearch(opts: {
   const none = { hits: [] as ChunkSearchHit[], off: "disabled" as const, strategy: undefined };
   const [keyword, vectors] = await Promise.all([
     words.length === 0 ? { hits: [], matchedDocs: [] } : searchChunksRanked(sets),
-    words.length === 0 ? none : searchChunkVectors({
+    words.length === 0 || opts.embedText === null ? none : searchChunkVectors({
       ...sets,
+      query: opts.embedText ?? text,
       k: vectorPages * perPage,
       // Distinct pages capped in SQL: each keeps up to `perPage` passages.
       maxPages: vectorPages,

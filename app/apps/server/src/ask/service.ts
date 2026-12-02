@@ -295,7 +295,8 @@ export const ASK_PAGE_CHARS = 4_000;
 /**
  * Evals only (`tests/retrieval-evals.test.ts`): measure the Ask before and
  * after a change on ONE seeded workspace. `passages: false` sends each page
- * whole, as before #204; `retrievalK` and `pageChars` override the limit's and {@link ASK_PAGE_CHARS}. `undefined`
+ * whole, as before #204; `retrievalK` and `pageChars` override the limit's and {@link ASK_PAGE_CHARS};
+ * `rewrite: false` searches with the question alone. `undefined`
  * restores the defaults.
  */
 interface AskTuning {
@@ -303,8 +304,10 @@ interface AskTuning {
   retrievalK?: number;
   /** Overrides {@link ASK_PAGE_CHARS}. */
   pageChars?: number;
+  /** Rank a follow-up with the question before it ({@link retrievalQuery}). */
+  rewrite: boolean;
 }
-const DEFAULT_ASK_TUNING: AskTuning = { passages: true };
+const DEFAULT_ASK_TUNING: AskTuning = { passages: true, rewrite: true };
 let askTuning: AskTuning = DEFAULT_ASK_TUNING;
 export function setAskTuning(t: Partial<AskTuning> | undefined): void {
   askTuning = { ...DEFAULT_ASK_TUNING, ...(t ?? {}) };
@@ -317,6 +320,31 @@ const STOPWORDS = new Set(
 /** The words a passage is matched on: lowercased letters and digits, short and common words dropped. */
 export function queryTerms(text: string): Set<string> {
   return new Set((text.toLowerCase().match(/[\p{L}\p{N}$%]+/gu) ?? []).filter((w) => w.length > 1 && !STOPWORDS.has(w)));
+}
+
+/** A question that leans on the one before it: it opens like a continuation, or points back with a pronoun. */
+const FOLLOW_UP = /^\s*(and|also|then|what about|how about)\b|\b(it|its|that|this|those|these|they|them|their|there|he|she|his|her|one|ones|same)\b/i;
+/** A question this short is read as a follow-up too ("And for contractors?"). */
+const SHORT_QUESTION_TERMS = 3;
+
+/**
+ * The query the Ask searches with: the question, and when it is a follow-up
+ * ({@link FOLLOW_UP}, or {@link SHORT_QUESTION_TERMS} words or fewer), the
+ * words of the person's own previous question that it does not already have,
+ * so "How much is it for contractors?" after "What is the referral bonus?"
+ * still finds the referral bonus. Only the person's own turns are used, never
+ * an answer (which can carry note text), and nothing is asked of a model: the
+ * extra words rank on the server's keyword side only, and the vector side
+ * embeds the question alone (`searchNotes` `embedText`), so this sends no text
+ * anywhere the ask did not already send it.
+ */
+export function retrievalQuery(question: string, history: AskHistoryTurn[] = []): string {
+  const prev = [...history].reverse().find((t) => t.role === "user");
+  if (!prev) return question;
+  const own = queryTerms(question);
+  if (own.size > SHORT_QUESTION_TERMS && !FOLLOW_UP.test(question)) return question;
+  const extra = [...queryTerms(prev.content)].filter((w) => !own.has(w));
+  return extra.length === 0 ? question : `${question} ${extra.join(" ")}`;
 }
 
 /**
@@ -954,17 +982,20 @@ export async function runAsk(
       take,
     );
 
-    // 2. Retrieval, as the caller, through search_notes' gates.
+    // 2. Retrieval, as the caller, through search_notes' gates, with a
+    // follow-up ranked by the question before it too (`retrievalQuery`).
+    const query = askTuning.rewrite ? retrievalQuery(input.question, input.history) : input.question;
     let hits: SearchHit[];
     try {
       // The open note goes along as the question's context: a selection chip
       // puts its text and name in the question, so it must not reach an
       // external embedder its space does not allow.
-      hits = (await reads.searchNotes(ctx, input.vaultId, input.question, askTuning.retrievalK ?? limits.retrievalK, {
+      hits = (await reads.searchNotes(ctx, input.vaultId, query, askTuning.retrievalK ?? limits.retrievalK, {
         contextDocIds: input.docId ? [input.docId] : [],
         // A page a top hit links to comes on top of the six, never in place of
         // one (#203: in the eval it took a multi-page answer's second page).
         linkedBeyondK: ASK_LINKED_BEYOND_K,
+        embedText: input.question,
       })) as SearchHit[];
     } catch (err) {
       if (err instanceof McpToolError) throw toAskError(err, "vault");
@@ -978,7 +1009,7 @@ export async function runAsk(
     // (`primaryRank`), then the rest in rank order with linked-only pages
     // last, so a long lifted or linked page takes only what the primary ones
     // leave.
-    const terms = queryTerms(input.question);
+    const terms = queryTerms(query);
     const addPage = (page: ReadPage, hit: SearchHit["passages"]): void => {
       const key = `S${sources.length + 1}`;
       const passages: Passage[] = [];

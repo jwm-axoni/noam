@@ -15,7 +15,7 @@ import { GRAPH, setQueryEmbedderFactory, setRetrievalTuning, type GraphTuning } 
 import { setAskTuning } from "../src/ask/service.js";
 import { DEFAULT_SIGNAL_WEIGHTS, NO_SIGNALS, type SignalWeights } from "../src/index/ranking-signals.js";
 import { pgvectorAvailable } from "../src/index/vector-index.js";
-import { GOLD, GOLD_ASKER, goldPages, PERMISSION_CASES, type EntryPoint, type GoldQuestion } from "./evals/retrieval/gold.js";
+import { FOLLOW_UPS, GOLD, GOLD_ASKER, goldPages, PERMISSION_CASES, type EntryPoint, type GoldQuestion } from "./evals/retrieval/gold.js";
 import { enqueueChunkBackfill, runChunkBackfill } from "../src/index/chunk-backfill.js";
 import type { ChunkSearchHit } from "../src/index/chunk-search.js";
 import {
@@ -123,6 +123,14 @@ const LINKED_FLOORS: Partial<Record<EntryPoint, { recall10: number; mrr: number 
   mcp: { recall10: 0.87, mrr: 0.46 },
   ask: { recall10: 0.87, mrr: 0.46 },
 };
+
+/**
+ * The Ask's follow-up questions (#204), each asked with the question before
+ * it: recall@10 0.88 / MRR 0.54 with query rewriting, 0.75 / 0.46 without, on
+ * the same workspace. One question of the eight is 0.125, so the floor fails
+ * if rewriting stops finding one of them.
+ */
+const FOLLOW_UP_FLOORS = { recall10: 0.8, mrr: 0.49 };
 
 function serverWithNoLiveDocs(): Server<SyncContext> {
   return { hocuspocus: { documents: new Map() } } as unknown as Server<SyncContext>;
@@ -233,6 +241,16 @@ describe("retrieval evals", () => {
       expect(rowCount, `"${v}" in a user, workspace or path`).toBe(0);
     }
 
+    expect(FOLLOW_UPS.length).toBeGreaterThanOrEqual(5);
+    for (const q of FOLLOW_UPS) {
+      expect(q.history?.some((t) => t.role === "user"), `${q.id}: has an earlier question`).toBe(true);
+      for (const f of q.facts) {
+        const ids = docsOf(f.pages);
+        expect(ids.length, `${q.id}: every page exists`).toBe(f.pages.length);
+        const texts = await Promise.all(ids.map((id) => live(id)));
+        expect(texts.some((t) => has(t, f.answer)), `${q.id}: the answer is in a page's live text`).toBe(true);
+      }
+    }
     for (const q of GOLD) {
       expect(q.facts.length, `${q.id}: has facts`).toBeGreaterThan(0);
       for (const [fi, f] of q.facts.entries()) {
@@ -419,7 +437,16 @@ describe("retrieval evals", () => {
           expectedOf,
         ),
       );
-      const text = report({ summaries, rows, permissions, corpus });
+      // Follow-ups (#204), through the Ask only, each with its conversation.
+      const follow: Scored[] = [];
+      for (const q of FOLLOW_UPS) {
+        follow.push(score(q, "ask", factDocsOf(q), await ask(app, goldAsk, ws.people[lena].token, asker(lena), q.question, q.history)));
+      }
+      const followUps = summarize("ask", follow, expectedOf);
+      const text =
+        report({ summaries, rows, permissions, corpus }) +
+        `\n\nAsk follow-ups (${follow.length}, each with the question before it): recall@10 ${followUps.recall10.toFixed(2)}, ` +
+        `MRR@10 ${followUps.mrr.toFixed(2)}, cite support ${(followUps.citeSupport ?? 0).toFixed(2)}, answer recall ${(followUps.answerRecall ?? 0).toFixed(2)}.`;
       process.stdout.write(`\n${text}\n\n${misses(rows)}\n`);
       if (process.env.RETRIEVAL_EVAL_REPORT) writeFileSync(process.env.RETRIEVAL_EVAL_REPORT, `${text}\n\n${misses(rows)}\n`);
       // Per question and entry point: its reciprocal rank and top ten, to see what an ablation moved.
@@ -449,6 +476,10 @@ describe("retrieval evals", () => {
       if (vectorsOn && chunkEmbedder.semantic) {
         expect(paraphraseRecall("vectors"), "vectors beat keyword chunks on paraphrases").toBeGreaterThan(paraphraseRecall("chunks"));
       }
+      if (!OPTED_IN) {
+        expect(followUps.recall10, "Ask follow-up recall@10 fell below its floor").toBeGreaterThanOrEqual(FOLLOW_UP_FLOORS.recall10);
+        expect(followUps.mrr, "Ask follow-up MRR fell below its floor").toBeGreaterThanOrEqual(FOLLOW_UP_FLOORS.mrr);
+      }
       for (const s of summaries) {
         expect(s.n).toBe(GOLD.length);
         if (s.entry === "vectors" && chunkEmbedder.semantic) continue;
@@ -471,24 +502,23 @@ describe("retrieval evals", () => {
     SLOW,
   );
   it.runIf(ABLATION)(
-    "ablation: the Ask before and after #204 (whole notes, passages), on one workspace",
+    "ablation: the Ask before and after #204 (whole notes, passages, query rewriting), on one workspace",
     async () => {
       // The Ask as it was before #204 against each step of it, every config on THIS
       // seeded workspace and this deterministic reader, so the rows are comparable.
       const configs: Array<{ name: string; tuning: Parameters<typeof setAskTuning>[0] }> = [
-        { name: "#203 Ask: whole notes, 6 pages", tuning: { passages: false, retrievalK: 6 } },
-        { name: "passages, 2,000 chars a page, 6 pages", tuning: { passages: true, retrievalK: 6, pageChars: 2_000 } },
-        { name: "passages, 4,000 chars a page, 6 pages", tuning: { passages: true, retrievalK: 6 } },
-        { name: "passages, 4,000 chars a page, 8 pages", tuning: { passages: true, retrievalK: 8 } },
-        { name: "passages, 2,000 chars a page, 10 pages", tuning: { passages: true, retrievalK: 10, pageChars: 2_000 } },
-        { name: "default", tuning: undefined },
+        { name: "#203 Ask: whole notes, 6 pages", tuning: { passages: false, retrievalK: 6, rewrite: false } },
+        { name: "passages, 2,000 chars a page", tuning: { pageChars: 2_000, rewrite: false } },
+        { name: "passages, 4,000 chars a page", tuning: { rewrite: false } },
+        { name: "passages, 4,000 chars a page, 8 pages", tuning: { retrievalK: 8, rewrite: false } },
+        { name: "passages + query rewriting", tuning: undefined },
       ];
       const kinds = ["exact", "paraphrase", "multi", "linked", "approved"] as const;
       const lines = [
         "| Config | recall@10 | MRR@10 | Cite precision | Cite support | Passage support | Answer recall | Section cited | Note chars p50 | Prompt chars p50 | p50 ms | " +
           kinds.map((k) => `${k} R@10 / support / answer`).join(" | ") +
-          " |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | " + kinds.map(() => "---:").join(" | ") + " |",
+          " | follow-ups R@10 / MRR / answer |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | " + kinds.map(() => "---:").join(" | ") + " | ---: |",
       ];
       const lena = GOLD_ASKER;
       const f2 = (x: number) => x.toFixed(2);
@@ -498,6 +528,11 @@ describe("retrieval evals", () => {
           const rows: Scored[] = [];
           for (const q of GOLD) rows.push(score(q, "ask", factDocsOf(q), await ask(app, goldAsk, ws.people[lena].token, asker(lena), q.question)));
           const s = summarize("ask", rows, expectedOf);
+          const follow: Scored[] = [];
+          for (const q of FOLLOW_UPS) {
+            follow.push(score(q, "ask", factDocsOf(q), await ask(app, goldAsk, ws.people[lena].token, asker(lena), q.question, q.history)));
+          }
+          const fm = (f: (r: Scored) => number) => f2(follow.reduce((a, r) => a + f(r), 0) / follow.length);
           const by = (k: (typeof kinds)[number]) => {
             const rs = rows.filter((r) => r.question.kind === k);
             const m = (f: (r: Scored) => number) => f2(rs.reduce((a, r) => a + f(r), 0) / rs.length);
@@ -507,7 +542,7 @@ describe("retrieval evals", () => {
             `| ${c.name} | ${f2(s.recall10)} | ${f2(s.mrr)} | ${f2(s.citePrecision ?? 0)} | ${f2(s.citeSupport ?? 0)} | ${f2(s.passageSupport ?? 0)} | ${f2(s.answerRecall ?? 0)} | ` +
               `${f2(s.sectionCited ?? 0)} | ${Math.round(s.noteChars ?? 0)} | ${Math.round(s.promptChars ?? 0)} | ${Math.round(percentile(rows.map((r) => r.run.ms), 50))} | ` +
               kinds.map(by).join(" | ") +
-              " |",
+              ` | ${fm((r) => r.r10)} / ${fm((r) => r.rr)} / ${fm((r) => answerRecall(r.question, r.run.answer ?? ""))} |`,
           );
         }
       } finally {
