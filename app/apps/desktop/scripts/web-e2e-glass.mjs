@@ -427,6 +427,8 @@ try {
     });
     await page.goto(`${ORIGIN}/v/demo-vault`, { waitUntil: "load" });
     await page.locator(".web-sec-body .web-side-nav-row").first().waitFor({ timeout: 20000 });
+    // The groups arrive one read at a time: wait for Filters before counting lines.
+    await page.locator(".web-sidebar .web-sec-filters").waitFor({ timeout: 20000 });
     await page.evaluate(() => document.fonts.ready);
     let sb = await side();
     check(`${mode}: the sidebar is set in Inter, bundled with the app`, /^"?Inter Variable/.test(sb.font) && sb.loaded, JSON.stringify(sb));
