@@ -1211,6 +1211,68 @@ describe("meaning search", () => {
         expect((await chunksOf(f.vault)).every((c) => c.embedding_state === "embedded")).toBe(true);
       });
 
+      const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+      it("a heartbeat that waits on the job row past the lease's end does not bring the lease back", async () => {
+        const f = await fixture();
+        await turnOn(f.org);
+        const w = worker();
+        await pool.query(
+          "UPDATE embedding_jobs SET lease_owner = $2, lease_expires_at = clock_timestamp() + interval '300 milliseconds' WHERE org_id = $1",
+          [f.org, w.id],
+        );
+        // A chunk write's FOR SHARE on the job row, held until the lease has run out.
+        const hold = await pool.connect();
+        let renewing: Promise<boolean>;
+        try {
+          await hold.query("BEGIN");
+          await hold.query("SELECT 1 FROM embedding_jobs WHERE org_id = $1 FOR SHARE", [f.org]);
+          renewing = w.renew(f.org);
+          await blockedOn("embedding_jobs");
+          await pause(500);
+          await hold.query("COMMIT");
+        } finally {
+          hold.release();
+        }
+        expect(await renewing!).toBe(false);
+        const lease = await pool.query("SELECT lease_expires_at <= clock_timestamp() AS expired FROM embedding_jobs WHERE org_id = $1", [f.org]);
+        expect(lease.rows[0].expired).toBe(true);
+      });
+
+      it("a chunk the indexer holds until the lease has run out never gets the stale vector", async () => {
+        const f = await fixture();
+        await f.note("Salary bands.md", SALARY);
+        await turnOn(f.org);
+        const g = gate();
+        const slow: EmbedderFactory = (spec) => {
+          const inner = standIn(spec);
+          return {
+            ...inner,
+            embed: async (texts: string[]) => {
+              g.entered();
+              await g.opened;
+              return inner.embed(texts);
+            },
+          };
+        };
+        const running = worker({ factory: slow }).runOnce();
+        await g.inside;
+        await pool.query("UPDATE embedding_jobs SET lease_expires_at = clock_timestamp() + interval '300 milliseconds' WHERE org_id = $1", [f.org]);
+        // The indexer rewriting the same chunks (same text), holding them past the lease's end.
+        const hold = await pool.connect();
+        try {
+          await hold.query("BEGIN");
+          await hold.query("SELECT 1 FROM note_chunks WHERE vault_id = $1 FOR UPDATE", [f.vault]);
+          g.open();
+          await pause(600);
+          await hold.query("COMMIT");
+        } finally {
+          hold.release();
+        }
+        await running;
+        expect((await chunksOf(f.vault)).every((c) => c.embedding === null && c.embedding_state === "pending")).toBe(true);
+      });
+
       it("two settings changes at once each answer with their own settings", async () => {
         const f = await fixture();
         await turnOn(f.org);

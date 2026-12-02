@@ -2565,9 +2565,11 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   in `note_chunks.embedding_state` (pending | embedded | egress_blocked | failed, attempts, next retry,
   error code); each vector write AND each failure or egress mark is fenced, in the same statement, on an
   UNEXPIRED lease (judged by ONE `clock_timestamp()` reading per statement, never the transaction's `now()`, so a
-  write that waited on a lock cannot pass on its start time; a chunk write first holds the job row FOR SHARE with a
-  live lease, and the release locks the job row before it reads the clock; a claim takes a lease that ran out
-  while its insert waited), the settings' generation and fingerprint, and the chunk's `content_hash` (a failure also on
+  write that waited on a lock cannot pass on its start time, and a lease is judged only AFTER its job row is locked:
+  Postgres never re-runs a WHERE after waiting on a row that was only locked; a chunk write locks its chunks SKIP
+  LOCKED, then the job row FOR SHARE, then judges the lease; `renew` and `release` lock the job row first; a claim
+  takes a lease that ran out while its insert waited; every transaction locks `embedding_settings` →
+  `note_chunks` → `embedding_jobs` in that order, so none can wait on another in a cycle), the settings' generation and fingerprint, and the chunk's `content_hash` (a failure also on
   its attempt count), behind the settings row locked FOR SHARE (`fencedWrite`; a settings change holds it FOR
   UPDATE while it resets the chunks, so the two serialize, settings row first), and right before every embed
   call the worker re-reads all of it (`stillCurrent`), so switching off or to another embedder between batches

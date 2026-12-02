@@ -290,6 +290,8 @@ export async function updateEmbeddingSettings(
   const client = await db.connect();
   try {
     await client.query("BEGIN");
+    // The lock order every embedding transaction keeps (see embedding-worker.ts):
+    // the settings row, then the chunks, then the job row.
     await client.query(`INSERT INTO embedding_settings (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING`, [orgId]);
     const { rows } = await client.query<EmbeddingSettingsRow>(
       `SELECT ${COLUMNS} FROM embedding_settings WHERE org_id = $1 FOR UPDATE`,

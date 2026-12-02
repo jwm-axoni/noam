@@ -63,6 +63,17 @@ import { ensureVectorIndex } from "./vector-index.js";
  *
  * SWITCH-OFF. While a workspace is off nothing is embedded. Its vectors are
  * deleted once `vectors_purge_after` passes (each pass of `maintenance`).
+ *
+ * LOCK ORDER. Every transaction here and in `embedding-settings.ts` takes its
+ * row locks in ONE order, `embedding_settings` → `note_chunks` → `embedding_jobs`,
+ * skipping any it does not need, so no two of them can wait on each other in
+ * a cycle: a settings change (settings, chunks, job), `maintenance` and the
+ * size probe (settings, chunks), the foreign-vector cleanup (settings, chunks),
+ * a chunk write (settings, chunks SKIP LOCKED, job), `release` (settings, job),
+ * `claim` and `renew` (job). The indexer locks no settings or job row. A lease is
+ * judged only AFTER its job row is locked, by one `clock_timestamp()` reading:
+ * Postgres does not re-run a WHERE after a wait on a row that was only locked,
+ * so a predicate read before the wait would pass on a lease that ran out during it.
  */
 
 type Queryable = Pick<pg.Pool, "query">;
@@ -106,6 +117,8 @@ export interface EmbeddingWorker {
   stop(): Promise<void>;
   /** Wake an idle loop now (a settings change). */
   kick(): void;
+  /** Extend this worker's lease on `org` (what the heartbeat calls); false once it is lost or ran out. */
+  renew(org: string): Promise<boolean>;
 }
 
 /** Chunks of workspace `$1`'s vaults, alias `c`. */
@@ -346,16 +359,21 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
    * FOR UPDATE while it resets the chunks, so a write waits for it and then
    * finds the new generation (and writes nothing), or runs first and the reset
    * comes after: an old embedder's result never lands on a chunk a change
-   * started over. The job row is then held FOR SHARE while the lease is live
-   * (by the clock now, after the wait), so no other worker can take the
-   * workspace over until the write commits. Each statement also carries the
+   * started over. Then the target chunks are locked (SKIP LOCKED, in key
+   * order: a chunk the indexer is rewriting is left for the next batch, so the
+   * write never waits on it), then the job row FOR SHARE, and only then is the
+   * lease judged, by one clock reading: nothing the write does after that can
+   * wait, and no other worker can take the workspace over until it commits.
+   * `write` gets the chunks it may touch; each statement also carries the
    * lease fence.
    */
-  async function fencedWrite(
+  async function fencedWrite<T extends BatchRow>(
     org: string,
     row: EmbeddingSettingsRow,
-    write: (c: pg.PoolClient) => Promise<number>,
+    targets: T[],
+    write: (c: pg.PoolClient, locked: T[]) => Promise<number>,
   ): Promise<number> {
+    if (targets.length === 0) return 0;
     return tx(async (c) => {
       const { rows } = await c.query(
         `SELECT 1 FROM embedding_settings
@@ -363,21 +381,45 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
         [org, row.generation, row.fingerprint],
       );
       if (rows.length === 0) return 0;
-      const lease = await c.query(
-        `SELECT 1 FROM embedding_jobs WHERE org_id = $1 AND lease_owner = $2 AND lease_expires_at > clock_timestamp() FOR SHARE`,
+      const { rows: got } = await c.query<{ doc_id: string; reading: string; chunk_id: string }>(
+        `SELECT c.doc_id, c.reading, c.chunk_id
+           FROM note_chunks c
+           JOIN unnest($1::text[], $2::text[], $3::text[]) AS u(doc, reading, chunk)
+             ON c.doc_id = u.doc AND c.reading = u.reading AND c.chunk_id = u.chunk
+          ORDER BY c.doc_id, c.reading, c.chunk_id
+          FOR UPDATE OF c SKIP LOCKED`,
+        [targets.map((r) => r.doc_id), targets.map((r) => r.reading), targets.map((r) => r.chunk_id)],
+      );
+      const keyOf = (r: { doc_id: string; reading: string; chunk_id: string }) => JSON.stringify([r.doc_id, r.reading, r.chunk_id]);
+      const lockedKeys = new Set(got.map(keyOf));
+      const locked = targets.filter((r) => lockedKeys.has(keyOf(r)));
+      if (locked.length === 0) return 0;
+      await c.query(`SELECT 1 FROM embedding_jobs WHERE org_id = $1 FOR SHARE`, [org]);
+      const { rows: lease } = await c.query<{ live: boolean }>(
+        `SELECT lease_owner = $2 AND lease_expires_at > clock_timestamp() AS live FROM embedding_jobs WHERE org_id = $1`,
         [org, id],
       );
-      return lease.rows.length === 0 ? 0 : write(c);
+      return lease[0]?.live === true ? write(c, locked) : 0;
     });
   }
 
+  /**
+   * Extend this worker's lease while it is still live. The job row is locked
+   * first and the lease judged after, by one clock reading that also starts the
+   * new lease: judged before a wait (a chunk write holding the row FOR SHARE),
+   * a lease that ran out meanwhile would come back to life.
+   */
   async function renew(org: string): Promise<boolean> {
-    const { rowCount } = await db.query(
-      `UPDATE embedding_jobs SET lease_expires_at = clock_timestamp() + make_interval(secs => $3), updated_at = now()
-        WHERE org_id = $1 AND lease_owner = $2 AND lease_expires_at > clock_timestamp()`,
-      [org, id, leaseSeconds],
-    );
-    return (rowCount ?? 0) > 0;
+    return tx(async (c) => {
+      await c.query(`SELECT 1 FROM embedding_jobs WHERE org_id = $1 FOR UPDATE`, [org]);
+      const { rowCount } = await c.query(
+        `UPDATE embedding_jobs j SET lease_expires_at = clock.ts + make_interval(secs => $3), updated_at = now()
+           FROM (SELECT clock_timestamp() AS ts) clock
+          WHERE j.org_id = $1 AND j.lease_owner = $2 AND j.lease_expires_at > clock.ts`,
+        [org, id, leaseSeconds],
+      );
+      return (rowCount ?? 0) > 0;
+    });
   }
 
   async function recordSettingsError(org: string, generation: number, code: string): Promise<void> {
@@ -480,8 +522,8 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
    */
   async function markFailed(org: string, row: EmbeddingSettingsRow, rows: BatchRow[], code: string): Promise<void> {
     if (rows.length === 0) return;
-    const retryAt = rows.map((r) => (r.embedding_attempts + 1 >= maxAttempts ? null : chunkBackoffMs(r.embedding_attempts + 1)));
-    await fencedWrite(org, row, async (c) => {
+    await fencedWrite(org, row, rows, async (c, rows) => {
+      const retryAt = rows.map((r) => (r.embedding_attempts + 1 >= maxAttempts ? null : chunkBackoffMs(r.embedding_attempts + 1)));
       const { rowCount } = await c.query(
       `UPDATE note_chunks c
           SET embedding_state = 'failed', embedding_attempts = c.embedding_attempts + 1, embedding_error = $6,
@@ -554,7 +596,7 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
     const blocked = rows.filter((r) => refused.has(r.doc_id));
     // Fenced on the chunk's text too: an edit since this batch was read (one
     // that moved the page out of the managed space, say) is decided again.
-    await fencedWrite(org, row, async (c) => {
+    await fencedWrite(org, row, blocked, async (c, blocked) => {
       const { rowCount } = await c.query(
         `UPDATE note_chunks c
             SET embedding_state = 'egress_blocked', embedding = NULL, embedder_id = NULL, embedding_error = 'model_not_approved',
@@ -583,8 +625,9 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
     return { allowed: rows.filter((r) => !refused.has(r.doc_id)), policyKey };
   }
 
-  async function writeVectors(org: string, row: EmbeddingSettingsRow, rows: BatchRow[], vectors: number[][]): Promise<number> {
-    return fencedWrite(org, row, async (c) => {
+  async function writeVectors(org: string, row: EmbeddingSettingsRow, batch: BatchRow[], vectors: number[][]): Promise<number> {
+    const withVectors = batch.map((r, i) => ({ ...r, vector: vectors[i] }));
+    return fencedWrite(org, row, withVectors, async (c, rows) => {
       const { rowCount } = await c.query(
       `UPDATE note_chunks c
           SET embedding = u.vec::jsonb, embedder_id = $7, embedding_state = 'embedded', embedding_attempts = 0,
@@ -599,7 +642,7 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
         rows.map((r) => r.reading),
         rows.map((r) => r.chunk_id),
         rows.map((r) => r.content_hash),
-        vectors.map(vectorJson),
+        rows.map((r) => vectorJson(r.vector)),
         row.fingerprint,
         row.generation,
         id,
@@ -650,12 +693,15 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
         );
     checkedForeign.add(checkKey);
     if (foreign[0]?.any) {
+      // Settings row first (the lock order): a change since this read cleared them itself.
       await tx(async (c) => {
+        const { rows: same } = await c.query(
+          `SELECT 1 FROM embedding_settings WHERE org_id = $1 AND generation = $2 FOR UPDATE`,
+          [org, row.generation],
+        );
+        if (same.length === 0) return;
         await clearForeignVectors(org, row.fingerprint, c);
-        await c.query(`UPDATE embedding_settings SET reembed_required = true WHERE org_id = $1 AND generation = $2`, [
-          org,
-          row.generation,
-        ]);
+        await c.query(`UPDATE embedding_settings SET reembed_required = true WHERE org_id = $1`, [org]);
       });
     }
     // Egress rules changed since a chunk was blocked: look at it again.
@@ -830,6 +876,7 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
     kick() {
       wake?.();
     },
+    renew,
   };
   return worker;
 }
