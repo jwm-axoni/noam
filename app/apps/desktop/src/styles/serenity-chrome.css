@@ -71,7 +71,6 @@
 /* ---- Top bar, rail, drawer: opaque fallback first ---- */
 :root[data-theme-preset="serenity"] .web-topbar {
   background: var(--bg-surface);
-  border-bottom: 1px solid var(--border);
 }
 :root[data-theme-preset="serenity"] .main-header {
   background: var(--glass-surface);
@@ -138,8 +137,12 @@
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(185%);
     backdrop-filter: blur(var(--glass-blur)) saturate(185%);
   }
+  /* The bar stops at the rail's column (web.css), which is empty on pages
+     with no rail (Home, settings); the glass runs on under it so the bar
+     reaches the window edge. The rail and drawer sit above it either way. */
   :root[data-theme-preset="serenity"] .web-topbar::before {
-    box-shadow: inset 0 1px 0 var(--glass-border);
+    right: calc(-1 * var(--web-rail-width));
+    box-shadow: inset 0 1px 0 var(--glass-border), inset 0 -1px 0 var(--border);
   }
   :root[data-theme-preset="serenity"] .web-rail::before,
   :root[data-theme-preset="serenity"] .web-drawer::before {
@@ -184,6 +187,11 @@
   }
   :root[data-theme-preset="serenity"] .web-drawer::before {
     content: none;
+  }
+  /* No rail here, and web.css already draws the bar's bottom hairline. */
+  :root[data-theme-preset="serenity"] .web-topbar::before {
+    right: 0;
+    box-shadow: inset 0 1px 0 var(--glass-border);
   }
 }
 
