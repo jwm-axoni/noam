@@ -550,7 +550,7 @@ try {
     const saved = { preset: root.getAttribute("data-theme-preset"), theme: root.getAttribute("data-theme") };
     const live = document.querySelector(".web-page-ask-pill svg.ask-mascot");
     const art = live.cloneNode(true);
-    const names = ["graphite", "noam", "paper-ink", "sea", "terracotta", "moss", "minimal", "black"];
+    const names = ["serenity", "graphite", "noam", "paper-ink", "sea", "terracotta", "moss", "minimal", "black"];
     const keys = ["--mascot-front", "--mascot-back", "--mascot-gap", "--mascot-eye", "--mascot-pupil"];
     const probe = document.createElement("span");
     document.body.append(probe);

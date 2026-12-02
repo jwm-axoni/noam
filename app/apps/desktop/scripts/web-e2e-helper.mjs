@@ -69,7 +69,7 @@ const MOCKUPS = process.env.WEB_E2E_MOCKUPS || "";
 const WEB_APP_DIR = join(desktopDir, "dist-web");
 const OWNER = { email: "demo-owner@example.invalid", password: "demopass1234" };
 const MODEL = "claude-sonnet-5-5";
-const PRESETS = ["noam", "paper-ink", "sea", "terracotta", "moss", "minimal", "graphite", "black"];
+const PRESETS = ["serenity", "noam", "paper-ink", "sea", "terracotta", "moss", "minimal", "graphite", "black"];
 const COLORS = ["theme", "violet", "sea", "terracotta", "moss", "sunny", "graphite"];
 const ACCESSORIES = ["none", "beanie", "headphones", "glasses", "party", "sprout", "crown", "bow"];
 

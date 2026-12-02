@@ -277,6 +277,167 @@
   --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.55);
 }
 
+/* Serenity ("Serenity & Trustworthy Source", docs/design/serenity-refresh/):
+   the default palette. Light is "Morning Paper" (warm alabaster around an
+   opaque paper canvas), dark is "Obsidian Studio". Violet is kept for Ask,
+   wikilinks and quiet highlights; Verified stays sapphire blue. The glass
+   tokens are read only by serenity-chrome.css, which frosts the peripheral
+   chrome and leaves the writing canvas opaque. Every world token is set here,
+   so nothing falls through to the Paper & Ink defaults in tokens.css.
+   The frost at Medium, the Glass setting's default, is --glass-tint at
+   --glass-alpha, blurred by --glass-blur and saturated by --glass-saturate;
+   serenity-chrome.css mixes the setting in (src/lib/glass.ts). The
+   --glass-preview-* tokens paint that setting's small preview. */
+:root[data-theme-preset="serenity"] {
+  /* The picked mockup is set in Inter; the other palettes keep Radio Canada Big. */
+  --font-body: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Inter Variable", -apple-system, BlinkMacSystemFont, sans-serif;
+  --bg-app: #f5f2ec;
+  --bg-surface: #fcfbf8;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #f4f1eb;
+  --bg-hover: rgba(25, 23, 28, 0.045);
+  --bg-active: #ffffff;
+  --glass-tint: #f8f5f0;
+  --glass-alpha: 0.72;
+  --glass-alpha-floor: 0.56;
+  --glass-border: rgba(255, 255, 255, 0.86);
+  --glass-blur: 24px;
+  --glass-saturate: 185%;
+  --glass-preview-wall:
+    radial-gradient(circle at 13% 51%, rgba(255, 95, 160, 0.75) 60px, transparent 61px),
+    radial-gradient(circle at 32% 97%, rgba(31, 199, 184, 0.8) 55px, transparent 56px),
+    radial-gradient(60% 70% at 0% 0%, #ff9b6a 0%, transparent 60%),
+    radial-gradient(55% 70% at 10% 100%, #2fb8a8 0%, transparent 60%),
+    radial-gradient(60% 70% at 100% 0%, #8b6ae0 0%, transparent 62%),
+    linear-gradient(160deg, #e9cfa6, #bfd9d4);
+  --glass-preview-sky:
+    radial-gradient(circle at 70% 69%, #fff1c9 0 18%, transparent 19%),
+    radial-gradient(circle at 15% 20%, rgba(255, 122, 168, 0.55) 0 30%, transparent 31%),
+    linear-gradient(180deg, #3b6fd8, #b98be0 50%, #ffc58a);
+  --glass-preview-hill: #7a5fc4;
+  --glass-preview-hill-near: #3e4fa8;
+  --text-primary: #19171c;
+  --text-secondary: #4e4954;
+  /* Darker than the handoff's #827b88, which was 3.8:1 on the paper: small
+     labels need 4.5:1. */
+  --text-tertiary: #6a6470;
+  --text-faint: #b8b2be;
+  --text-on-accent: #ffffff;
+  --shadow-text-on-accent: 0 1px 1px rgba(0, 0, 0, 0.25);
+  --accent: #6542a2;
+  --accent-hover: #553690;
+  --accent-soft: rgba(101, 66, 162, 0.10);
+  --accent-soft-hover: rgba(101, 66, 162, 0.16);
+  --accent-gradient: linear-gradient(135deg, #7656b4 0%, #6542a2 100%);
+  --decor-gradient: linear-gradient(135deg, #6542a2 0%, #1f63d6 120%);
+  --link: #6542a2;
+  --verified-ink: #1f63d6;
+  --verified-soft: rgba(31, 99, 214, 0.10);
+  --border: rgba(25, 23, 28, 0.075);
+  --border-strong: rgba(25, 23, 28, 0.13);
+  --focus-ring: 0 0 0 3px rgba(101, 66, 162, 0.28);
+  --heading-1-color: #19171c;
+  --heading-2-color: #3e3846;
+  --heading-3-color: #4b3a7a;
+  --heading-4-color: #2f5f58;
+  --heading-5-color: #7a5418;
+  --heading-6-color: #74465f;
+  --shadow-sm: 0 1px 2px rgba(24, 20, 28, 0.05);
+  --shadow-md: 0 8px 24px rgba(24, 20, 28, 0.08);
+  --shadow-lg: 0 16px 40px rgba(24, 20, 28, 0.14);
+  --shadow-card: 0 8px 24px rgba(24, 20, 28, 0.045);
+  --shadow-pill: 0 2px 10px rgba(24, 20, 28, 0.06), inset 0 1px 0 #fff;
+  --graph-void-core: #fdfcf9;
+  --graph-void-mid: #f5f2ec;
+  --graph-void-rim: #e7e2d8;
+  --graph-vignette: rgba(40, 32, 48, 0.10);
+  --graph-state-text: rgba(243, 240, 234, 0.76);
+  --graph-state-heading: #f8f6f1;
+  --graph-state-surface: rgba(25, 23, 28, 0.58);
+  --graph-state-code: #d8cff0;
+  --graph-state-code-bg: rgba(167, 139, 250, 0.18);
+  --graph-state-code-border: rgba(167, 139, 250, 0.32);
+  --graph-node: #827b88;
+  --graph-node-strong: #19171c;
+  --graph-node-glow: rgba(101, 66, 162, 0.5);
+  --graph-node-dim: rgba(130, 123, 136, 0.48);
+  --graph-link-rest: rgb(130, 123, 136);
+  --graph-link-dim: rgba(130, 123, 136, 0.28);
+  --workspace-canvas: var(--bg-app);
+  --workspace-chrome-surface: var(--bg-app);
+  --workspace-panel-surface: var(--bg-surface);
+  --workspace-document-surface: var(--bg-surface);
+  --workspace-divider: var(--border);
+}
+
+:root[data-theme="dark"][data-theme-preset="serenity"] {
+  --bg-app: #141317;
+  --bg-surface: #1c1b20;
+  --bg-elevated: #242229;
+  --bg-subtle: #2a2830;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-active: rgba(255, 255, 255, 0.10);
+  --glass-tint: #141318;
+  --glass-alpha: 0.76;
+  --glass-alpha-floor: 0.7;
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-blur: 24px;
+  --glass-saturate: 185%;
+  --glass-preview-wall:
+    radial-gradient(circle at 13% 51%, rgba(255, 95, 160, 0.75) 60px, transparent 61px),
+    radial-gradient(circle at 32% 97%, rgba(31, 199, 184, 0.8) 55px, transparent 56px),
+    radial-gradient(60% 70% at 0% 0%, #a4472a 0%, transparent 60%),
+    radial-gradient(55% 70% at 10% 100%, #136b63 0%, transparent 60%),
+    radial-gradient(60% 70% at 100% 0%, #4b2f96 0%, transparent 62%),
+    linear-gradient(160deg, #4a311a, #173d3b);
+  --text-primary: #f3f0ea;
+  --text-secondary: #c0bac7;
+  --text-tertiary: #8a8394;
+  --text-faint: #55505e;
+  --text-on-accent: #15121f;
+  --shadow-text-on-accent: none;
+  --accent: #a78bfa;
+  --accent-hover: #bba5fc;
+  --accent-soft: rgba(167, 139, 250, 0.15);
+  --accent-soft-hover: rgba(167, 139, 250, 0.22);
+  --accent-gradient: linear-gradient(135deg, #bba5fc 0%, #a78bfa 100%);
+  --decor-gradient: linear-gradient(135deg, #a78bfa 0%, #7fa9f2 120%);
+  --link: #a78bfa;
+  --verified-ink: #7fa9f2;
+  --verified-soft: rgba(127, 169, 242, 0.14);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --focus-ring: 0 0 0 3px rgba(167, 139, 250, 0.4);
+  --heading-1-color: #f3f0ea;
+  --heading-2-color: #d6d0dc;
+  --heading-3-color: #c4b5fd;
+  --heading-4-color: #9fd0c4;
+  --heading-5-color: #e2be85;
+  --heading-6-color: #dcaac4;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.55);
+  --shadow-card: 0 14px 36px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-pill: 0 2px 10px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --graph-void-core: #222027;
+  --graph-void-mid: #141317;
+  --graph-void-rim: #0b0a0d;
+  --graph-vignette: rgba(0, 0, 0, 0.62);
+  --graph-state-text: rgba(243, 240, 234, 0.76);
+  --graph-state-heading: #f8f6f1;
+  --graph-state-surface: rgba(20, 19, 24, 0.74);
+  --graph-state-code: #d8cff0;
+  --graph-state-code-bg: rgba(167, 139, 250, 0.18);
+  --graph-state-code-border: rgba(167, 139, 250, 0.32);
+  --graph-node: #a78bfa;
+  --graph-node-strong: #f3f0ea;
+  --graph-node-glow: rgba(167, 139, 250, 0.6);
+  --graph-node-dim: rgba(167, 139, 250, 0.48);
+  --graph-link-rest: rgb(138, 131, 148);
+  --graph-link-dim: rgba(167, 139, 250, 0.3);
+}
+
 /* Plain headings are a separate device preference and must win over every
    palette, including the higher-specificity dark selectors above. */
 :root[data-theme-preset][data-heading-color="plain"] {

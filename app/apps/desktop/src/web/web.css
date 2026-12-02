@@ -51,6 +51,14 @@
   --web-panel-width: 336px;
   --web-bar-height: 44px;
 }
+/* Serenity's violet wash is softer than the shell's 17% (theme-presets.css).
+   Still mixed from --accent, so an independent accent choice keeps its own. */
+:root[data-shell="web"][data-theme-preset="serenity"] {
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+:root[data-shell="web"][data-theme-preset="serenity"][data-theme="dark"] {
+  --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
+}
 
 
 /* ---- Sign-in (mockup A: one centred card on the app canvas) ---- */
@@ -9083,6 +9091,15 @@ button.web-rel-open {
   min-width: 0;
   text-overflow: ellipsis;
 }
+/* In the note's top bar the button gives way before the buttons after it
+   are pushed under the rail: its words shorten, never to less than a letter
+   and "…". Not at phone width, where the button is its icon alone. */
+@media (min-width: 701px) {
+  .web-topbar .web-share-btn {
+    flex: 0 1 auto;
+    min-width: 72px;
+  }
+}
 .web-share-btn svg {
   flex: none;
   width: 14px;
@@ -10951,6 +10968,20 @@ button.web-view-th:hover {
     display: none;
   }
 }
+.web-me-icons-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  color: var(--text-tertiary);
+}
+.web-me-icons-preview svg {
+  width: 15px;
+  height: 15px;
+}
+:root .web-me-icons-preview .web-page-icon.is-plain {
+  color: inherit;
+}
 .web-me-widths {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -11027,6 +11058,394 @@ button.web-view-th:hover {
   }
   .web-me-width-preview {
     height: 44px;
+  }
+}
+
+/* ---- Your settings › Glass (picked option 2, a slider; mockup + parity list
+   in docs/design/serenity-refresh/). The track, ticks and labels are placed
+   along the thumb's travel: from half a thumb in at Solid to half a thumb in
+   from the right at Clear, which is where the native thumb's centre goes. */
+.web-me-glass-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 20px 0 8px;
+}
+.web-me-glass-head .web-me-sub {
+  margin: 0;
+}
+.web-me-glass-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: -2px -4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.web-me-glass-reset svg {
+  width: 14px;
+  height: 14px;
+}
+.web-me-glass-reset:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.web-me-glass-reset:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.web-me-glass-hint {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+}
+.web-me-glass-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+  border-radius: 9px;
+  background: var(--warning-soft);
+  color: color-mix(in srgb, var(--warning) 45%, var(--text-primary));
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.web-me-glass-note svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+}
+.web-me-glass-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  align-items: center;
+  gap: 20px;
+  margin-top: 14px;
+}
+.web-me-glass-slider {
+  --thumb: 22px;
+  --glass-thumb: var(--bg-elevated);
+  min-width: 0;
+}
+:root[data-theme="dark"] .web-me-glass-slider {
+  --glass-thumb: var(--text-primary);
+}
+.web-me-glass-slider.is-off {
+  opacity: 0.5;
+  filter: grayscale(1);
+}
+.web-me-glass-read {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin: 0 0 12px;
+}
+.web-me-glass-read b {
+  color: var(--text-primary);
+  font-size: 18px;
+  font-weight: 700;
+}
+.web-me-glass-read span {
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+}
+.web-me-glass-track {
+  position: relative;
+  height: var(--thumb);
+}
+.web-me-glass-track::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: calc(var(--thumb) / 2);
+  right: calc(var(--thumb) / 2);
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) calc(var(--glass-at) * 100%), var(--bg-subtle) 0);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.web-me-glass-tick {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--at));
+  width: 2px;
+  height: 14px;
+  margin: -7px 0 0 -1px;
+  border-radius: 1px;
+  background: var(--border-strong);
+  pointer-events: none;
+}
+.web-me-glass-tick.is-default {
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 2px;
+  background: var(--bg-surface);
+  box-shadow: 0 0 0 1.5px var(--accent);
+  transform: rotate(45deg);
+}
+.web-me-glass-range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.web-me-glass-range:disabled {
+  cursor: default;
+}
+.web-me-glass-range:focus-visible {
+  outline: none;
+}
+.web-me-glass-range::-webkit-slider-runnable-track {
+  height: var(--thumb);
+  background: transparent;
+}
+.web-me-glass-range::-moz-range-track {
+  height: var(--thumb);
+  background: transparent;
+}
+.web-me-glass-range::-webkit-slider-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 50%;
+  background: var(--glass-thumb);
+  box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-md);
+  -webkit-appearance: none;
+  appearance: none;
+}
+.web-me-glass-range::-moz-range-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 0;
+  border-radius: 50%;
+  background: var(--glass-thumb);
+  box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-md);
+}
+.web-me-glass-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 1px var(--border-strong), var(--focus-ring);
+}
+.web-me-glass-range:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 1px var(--border-strong), var(--focus-ring);
+}
+.web-me-glass-ends {
+  position: relative;
+  height: 16px;
+  margin-top: 10px;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+.web-me-glass-ends span {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+}
+.web-me-glass-ends span:first-child {
+  left: 0;
+}
+.web-me-glass-ends span:last-child {
+  right: 0;
+}
+.web-me-glass-ends .is-mark {
+  left: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--at));
+  transform: translateX(-50%);
+}
+.web-me-glass-ends .is-default {
+  color: var(--accent);
+  font-weight: 600;
+}
+.web-me-glass-foot {
+  margin: 12px 0 0;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+/* The preview: a wallpaper behind a little window whose sidebar and top bar
+   are frosted at the shown level (the frost comes from [data-glass-scope] in
+   serenity-chrome.css; under another colour theme it is that theme's paper). */
+.web-me-glass-preview {
+  min-width: 0;
+  margin: 0;
+}
+.web-me-glass-wall {
+  aspect-ratio: 300 / 178;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--glass-preview-wall, var(--bg-subtle));
+  box-shadow: 0 0 0 1px var(--border);
+  overflow: hidden;
+}
+.web-me-glass-win {
+  display: flex;
+  height: 100%;
+  border-radius: 7px;
+  box-shadow: var(--shadow-md), 0 0 0 0.5px var(--border-strong);
+  overflow: hidden;
+}
+.web-me-glass-side {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 30%;
+  padding: 7px 6px;
+  background: var(--glass-surface, var(--bg-app));
+  box-shadow: inset -1px 0 0 var(--border);
+  -webkit-backdrop-filter: var(--glass-filter, none);
+  backdrop-filter: var(--glass-filter, none);
+}
+.web-me-glass-dots {
+  display: flex;
+  gap: 3px;
+  margin-bottom: 3px;
+}
+.web-me-glass-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.web-me-glass-dots i:nth-child(2) {
+  background: var(--warning);
+}
+.web-me-glass-dots i:nth-child(3) {
+  background: var(--success);
+}
+.web-me-glass-side b {
+  height: 12px;
+  margin-bottom: 3px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  opacity: 0.9;
+}
+.web-me-glass-side > i,
+.web-me-glass-top i {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--text-faint);
+}
+.web-me-glass-side > i:nth-of-type(1) {
+  width: 70%;
+}
+.web-me-glass-side > i:nth-of-type(2) {
+  width: 55%;
+}
+.web-me-glass-side > i.is-on {
+  background: var(--accent);
+  opacity: 0.7;
+}
+.web-me-glass-side > i:nth-of-type(3) {
+  width: 62%;
+}
+.web-me-glass-side > i:nth-of-type(4) {
+  width: 48%;
+}
+.web-me-glass-side > i:nth-of-type(5) {
+  width: 66%;
+}
+.web-me-glass-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+.web-me-glass-cover {
+  position: relative;
+  height: 36%;
+  background: var(--glass-preview-sky, var(--bg-subtle));
+}
+.web-me-glass-cover i {
+  position: absolute;
+  inset: 0;
+}
+.web-me-glass-cover i:first-child {
+  background: var(--glass-preview-hill, var(--border));
+  clip-path: polygon(0 69%, 12.5% 42%, 22.5% 60%, 35% 31%, 47.5% 58%, 60% 40%, 72.5% 64%, 85% 38%, 100% 60%, 100% 100%, 0 100%);
+}
+.web-me-glass-cover i:last-child {
+  background: var(--glass-preview-hill-near, var(--border-strong));
+  clip-path: polygon(0 84%, 15% 60%, 30% 80%, 45% 56%, 60% 82%, 75% 62%, 90% 82%, 100% 67%, 100% 100%, 0 100%);
+}
+.web-me-glass-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  height: 17%;
+  padding: 0 8px;
+  background: var(--glass-surface, var(--bg-surface));
+  box-shadow: inset 0 -1px 0 var(--border);
+  -webkit-backdrop-filter: var(--glass-filter, none);
+  backdrop-filter: var(--glass-filter, none);
+}
+.web-me-glass-top i {
+  width: 30%;
+}
+.web-me-glass-page {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 14px;
+}
+.web-me-glass-page b {
+  width: 46%;
+  height: 9px;
+  margin-bottom: 2px;
+  border-radius: 3px;
+  background: var(--text-primary);
+  opacity: 0.8;
+}
+.web-me-glass-page i {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--text-faint);
+}
+.web-me-glass-page i:nth-of-type(1) {
+  width: 90%;
+}
+.web-me-glass-page i:nth-of-type(2) {
+  width: 80%;
+}
+.web-me-glass-page i:nth-of-type(3) {
+  width: 86%;
+}
+.web-me-glass-page i:nth-of-type(4) {
+  width: 60%;
+}
+.web-me-glass-preview figcaption {
+  margin-top: 7px;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  text-align: center;
+}
+/* Beside the settings list the card is too narrow for the 300px preview until
+   about 960px: below that the slider's four labels ran into each other. */
+@media (max-width: 960px) {
+  .web-me-glass-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
   }
 }
 
@@ -13436,6 +13855,15 @@ div.web-helper-loadnote > .web-btn {
 :root[data-theme="dark"] .web-page-icon,
 :root[data-theme="dark"] .web-icon-tint {
   color: var(--icon-dark, currentColor);
+}
+/* Sidebar icons: the row's own text colour, like Home and Inbox, unless the
+   person chose Colour in Your settings (web/sidebarIcons.ts). So an icon is
+   as readable as its row under every palette. The collapsed bar's menu is
+   portalled out of the sidebar and carries the class itself. The open row's
+   icon keeps its own rule. */
+:root .web-sidebar.is-icons-plain .web-sec-icon,
+:root .web-rail-flyout.is-icons-plain .web-sec-icon {
+  color: inherit;
 }
 .web-page-icon {
   display: inline-flex;

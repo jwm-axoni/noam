@@ -1,0 +1,386 @@
+/* ============================================================
+   Serenity chrome: frosted peripheral chrome around an opaque paper canvas
+   (docs/design/serenity-refresh/). Everything here is scoped to
+   [data-theme-preset="serenity"] and reads only tokens from tokens.css and
+   theme-presets.css; there is not one literal colour in this file.
+
+   The rules, in short:
+   - Glass is for chrome only: the sidebar, the top bar, the right rail and
+     drawer, menus, the search palette, popovers and dialogs. The note, the
+     editor, cards, tables and diffs stay 100% opaque and are never blurred.
+   - Outside @supports every glass surface is opaque (--bg-elevated / the
+     surface it replaces), so a WebView without backdrop-filter, or a person
+     who asked for less transparency, gets the same layout on solid paper.
+   - The top bar, rail and drawer carry their blur on a ::before layer, not
+     on the element. backdrop-filter on an element makes it the containing
+     block for position: fixed descendants and the backdrop root for nested
+     glass, so a menu opened from the top bar would be blurred against the
+     bar alone and show the note through it unblurred.
+   - In-flow sidebars have nothing behind them to blur, and the classic tree
+     opens a position: fixed context menu inside .sidebar, so the sidebars get
+     the glass tint and rim without a backdrop-filter.
+   - Active navigation is an elevated pill (--bg-active + --shadow-pill) in
+     ink, never a violet fill: violet is for Ask, links and focus.
+   ============================================================ */
+
+:root[data-theme-preset="serenity"] {
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --glass-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+
+/* ---- The Glass setting (Your settings › Appearance, src/lib/glass.ts) ----
+   The pre-paint script and the setting write --glass-filter ("none" at Solid),
+   --glass-alpha-fixed and --glass-alpha-share on <html>. The frost's opacity
+   is fixed + share × the palette's --glass-alpha, so with nothing written
+   (fixed 0, share 1) every surface below is exactly the palette's Medium.
+   --glass-alpha-floor (theme-presets.css) is the least opacity a palette's
+   text stays readable at: dark needs more than light over a bright cover.
+   [data-glass-scope] (the setting's preview) works it out again from the
+   properties set on it, for a level that is not the page's own. */
+:root[data-theme-preset="serenity"],
+:root[data-theme-preset="serenity"] [data-glass-scope] {
+  --glass-surface: color-mix(
+    in srgb,
+    var(--glass-tint)
+      calc(max(var(--glass-alpha-floor, 0), var(--glass-alpha-fixed, 0) + var(--glass-alpha-share, 1) * var(--glass-alpha)) * 100%),
+    transparent
+  );
+}
+
+/* ---- The canvas: warm app background, opaque paper sheet ---- */
+:root[data-theme-preset="serenity"] .web-workspace {
+  background: var(--bg-app);
+}
+:root[data-theme-preset="serenity"] .web-main {
+  background: var(--bg-surface);
+  border-left: 1px solid var(--border);
+}
+
+/* ---- Sidebars: opaque here, glass tint + rim inside @supports below ---- */
+:root[data-theme-preset="serenity"] .web-sidebar.sidebar,
+:root[data-theme-preset="serenity"] .sidebar {
+  background: var(--bg-app);
+}
+:root[data-theme-preset="serenity"] .web-sidebar.sidebar {
+  box-shadow: inset -1px 0 0 var(--glass-border);
+}
+
+/* The elevated active pill (mockup: Home in the sidebar). */
+:root[data-theme-preset="serenity"] .web-side-nav-row,
+:root[data-theme-preset="serenity"] .tree-row {
+  border-radius: var(--radius-md);
+}
+:root[data-theme-preset="serenity"] .web-side-nav-row.is-active,
+:root[data-theme-preset="serenity"] .web-sections .web-side-nav-row.is-active,
+:root[data-theme-preset="serenity"] .tree-row.selected {
+  background: var(--bg-active);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-pill);
+}
+:root[data-theme-preset="serenity"] .web-sections .web-side-nav-row.is-active svg {
+  color: var(--text-primary);
+}
+/* The calm sidebar (owner's pick, 2026-12-02, after the mockup): space
+   between the groups instead of a line above each, slightly smaller rows set
+   further in, and a group's fold arrow only while it is folded, hovered or
+   focused. Not on the 56 px bar, and not at phone width, where rows stay
+   finger sized. */
+@media (min-width: 701px) {
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sections,
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec {
+    border-top-color: transparent;
+  }
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec {
+    padding-top: 14px;
+  }
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-side-nav-row {
+    gap: 10px;
+    height: 27px;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-side-nav-row svg {
+    width: 14px;
+    height: 14px;
+  }
+  /* The heading lines up with the rows' icons; its arrow follows the word,
+     inside the button, so the focus ring never crosses it. */
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec-head {
+    flex-direction: row-reverse;
+    justify-content: flex-end;
+    padding: 0 10px;
+    font-size: 10px;
+    letter-spacing: 0.09em;
+  }
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-side-label {
+    padding-left: 10px;
+  }
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec-caret.is-open {
+    opacity: 0;
+  }
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec-head:hover .web-sec-caret,
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec-head:focus-visible .web-sec-caret {
+    opacity: 1;
+  }
+}
+:root[data-theme-preset="serenity"] .web-side-search {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+/* Everything on the frosted top bar is the primary text colour: a page's cover
+   scrolls behind it, and over a bright cover in dark (or a dark one in light)
+   the dimmer colours fell to about 2:1 for words and icons alike. The open
+   page keeps its weight; a control that is on keeps its own colour. */
+:root[data-theme-preset="serenity"] .web-topbar .web-crumb li,
+:root[data-theme-preset="serenity"] .web-topbar .web-share-more,
+:root[data-theme-preset="serenity"] .web-topbar .icon-btn:not(.is-on) {
+  color: var(--text-primary);
+}
+/* The open Edit button's soft blue sits on solid paper, not on the glass. */
+:root[data-theme-preset="serenity"] .web-topbar .web-verify-edit.is-open {
+  background: linear-gradient(var(--verified-soft), var(--verified-soft)), var(--bg-elevated);
+}
+
+/* ---- Top bar, rail, drawer: opaque fallback first ---- */
+:root[data-theme-preset="serenity"] .web-topbar {
+  background: var(--bg-surface);
+}
+:root[data-theme-preset="serenity"] .main-header {
+  background: var(--bg-app);
+  border-bottom-color: var(--border);
+}
+:root[data-theme-preset="serenity"] .web-rail,
+:root[data-theme-preset="serenity"] .web-drawer {
+  background: var(--bg-surface);
+  border-left-color: var(--border);
+}
+:root[data-theme-preset="serenity"] .web-rail-btn {
+  border-radius: var(--radius-md);
+}
+:root[data-theme-preset="serenity"] .web-rail-btn.active {
+  background: var(--bg-active);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-pill);
+}
+
+/* ---- Floating surfaces: menus, search palette, popovers, dialogs ---- */
+:root[data-theme-preset="serenity"] .web-menu,
+:root[data-theme-preset="serenity"] .web-rowmenu,
+:root[data-theme-preset="serenity"] .web-list-viewmenu,
+:root[data-theme-preset="serenity"] .web-view-menu,
+:root[data-theme-preset="serenity"] .web-admin-menu,
+:root[data-theme-preset="serenity"] .web-quick,
+:root[data-theme-preset="serenity"] .web-share,
+:root[data-theme-preset="serenity"] .web-verify,
+:root[data-theme-preset="serenity"] .context-menu,
+:root[data-theme-preset="serenity"] .tab-list-menu,
+:root[data-theme-preset="serenity"] .tiling-menu,
+:root[data-theme-preset="serenity"] .tab-context-menu,
+:root[data-theme-preset="serenity"] .panel-move-popover,
+:root[data-theme-preset="serenity"] .modal {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg), inset 0 1px 0 var(--glass-border);
+}
+:root[data-theme-preset="serenity"] .web-quick-backdrop {
+  background: color-mix(in srgb, var(--bg-app) 40%, transparent);
+}
+
+/* ---- Glass, where the WebView can draw it ---- */
+/* color-mix() mixes the setting into --glass-surface above; a WebView with a
+   backdrop filter but no color-mix (Safari before 16.2) keeps the opaque
+   fallback instead of an unset background. */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) and (color: color-mix(in srgb, currentColor, transparent)) {
+  /* Sidebars and the classic header: the glass tint without a filter (see
+     the header comment). */
+  :root[data-theme-preset="serenity"] .web-sidebar.sidebar,
+  :root[data-theme-preset="serenity"] .sidebar,
+  :root[data-theme-preset="serenity"] .main-header {
+    background: var(--glass-surface);
+  }
+
+  /* The bars float over the note column as it scrolls under them. The blur
+     layer sits behind the bar's content (z-index -1 inside the bar's own
+     stacking context: both bars are positioned with a z-index). */
+  :root[data-theme-preset="serenity"] .web-topbar,
+  :root[data-theme-preset="serenity"] .web-rail,
+  :root[data-theme-preset="serenity"] .web-drawer {
+    background: transparent;
+    isolation: isolate;
+  }
+  :root[data-theme-preset="serenity"] .web-topbar::before,
+  :root[data-theme-preset="serenity"] .web-rail::before,
+  :root[data-theme-preset="serenity"] .web-drawer::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--glass-surface);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+  }
+  /* The bar stops at the rail's column (web.css), which is empty on pages
+     with no rail (Home, settings); the glass runs on under it so the bar
+     reaches the window edge. The rail and drawer sit above it either way. */
+  :root[data-theme-preset="serenity"] .web-topbar::before {
+    right: calc(-1 * var(--web-rail-width));
+    box-shadow: inset 0 1px 0 var(--glass-border), inset 0 -1px 0 var(--border);
+  }
+  :root[data-theme-preset="serenity"] .web-rail::before,
+  :root[data-theme-preset="serenity"] .web-drawer::before {
+    box-shadow: inset 1px 0 0 var(--glass-border);
+  }
+
+  /* Leaf floating surfaces hold no position: fixed children, so they carry
+     the filter themselves. */
+  :root[data-theme-preset="serenity"] .web-menu,
+  :root[data-theme-preset="serenity"] .web-rowmenu,
+  :root[data-theme-preset="serenity"] .web-list-viewmenu,
+  :root[data-theme-preset="serenity"] .web-view-menu,
+  :root[data-theme-preset="serenity"] .web-admin-menu,
+  :root[data-theme-preset="serenity"] .web-quick,
+  :root[data-theme-preset="serenity"] .web-share,
+  :root[data-theme-preset="serenity"] .web-verify,
+  :root[data-theme-preset="serenity"] .context-menu,
+  :root[data-theme-preset="serenity"] .tab-list-menu,
+  :root[data-theme-preset="serenity"] .tiling-menu,
+  :root[data-theme-preset="serenity"] .tab-context-menu,
+  :root[data-theme-preset="serenity"] .panel-move-popover,
+  :root[data-theme-preset="serenity"] .modal {
+    background: var(--glass-surface);
+    -webkit-backdrop-filter: var(--glass-filter);
+    backdrop-filter: var(--glass-filter);
+  }
+  /* Windows people read (Share, Verification, dialogs) hold paragraphs and
+     small grey labels, which a see-through sheet took under 4.5:1 over a dark
+     page: they are never less than 97% solid, at any level (at 90% Share's
+     count and foot note still measured 3.9 to 4.4:1 over a black or white
+     cover). Menus, whose items are the primary colour, keep the whole range. */
+  :root[data-theme-preset="serenity"] .web-share,
+  :root[data-theme-preset="serenity"] .web-verify,
+  :root[data-theme-preset="serenity"] .modal {
+    background: color-mix(
+      in srgb,
+      var(--glass-tint) calc(max(0.97, var(--glass-alpha-fixed, 0) + var(--glass-alpha-share, 1) * var(--glass-alpha)) * 100%),
+      transparent
+    );
+  }
+  :root[data-theme-preset="serenity"] .web-quick-backdrop {
+    -webkit-backdrop-filter: var(--glass-backdrop, blur(6px));
+    backdrop-filter: var(--glass-backdrop, blur(6px));
+  }
+}
+
+/* ---- Phone width: full-screen sheets stay solid paper ----
+   The sidebar sheet and the drawer cover the whole screen below 700px, so
+   there is nothing to see through them and translucency would only cost
+   legibility. Same breakpoint as web.css. */
+@media (max-width: 700px) {
+  :root[data-theme-preset="serenity"] .web-sidebar.sidebar.is-sheet-open,
+  :root[data-theme-preset="serenity"] .web-drawer {
+    background: var(--bg-surface);
+  }
+  /* The Comments panel is a bottom sheet here (web.css): it keeps its own
+     shadow, which dims the page behind it, and its ::before grab handle. */
+  :root[data-theme-preset="serenity"] .web-sidebar.sidebar.is-sheet-open,
+  :root[data-theme-preset="serenity"] .web-drawer:not([data-tab="comments"]) {
+    box-shadow: none;
+  }
+  :root[data-theme-preset="serenity"] .web-drawer:not([data-tab="comments"])::before {
+    content: none;
+  }
+  /* One column: no sidebar beside the canvas to draw a seam against. */
+  :root[data-theme-preset="serenity"] .web-main {
+    border-left: 0;
+  }
+  /* No rail here, and web.css already draws the bar's bottom hairline. */
+  :root[data-theme-preset="serenity"] .web-topbar::before {
+    right: 0;
+    box-shadow: inset 0 1px 0 var(--glass-border);
+  }
+}
+
+/* ---- Less transparency: every glass surface goes solid ---- */
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme-preset="serenity"] .web-sidebar.sidebar,
+  :root[data-theme-preset="serenity"] .sidebar,
+  :root[data-theme-preset="serenity"] .main-header {
+    background: var(--bg-app);
+  }
+  :root[data-theme-preset="serenity"] .web-topbar,
+  :root[data-theme-preset="serenity"] .web-rail,
+  :root[data-theme-preset="serenity"] .web-drawer {
+    background: var(--bg-surface);
+  }
+  :root[data-theme-preset="serenity"] .web-topbar::before,
+  :root[data-theme-preset="serenity"] .web-rail::before,
+  :root[data-theme-preset="serenity"] .web-drawer::before {
+    content: none;
+  }
+  :root[data-theme-preset="serenity"] .web-menu,
+  :root[data-theme-preset="serenity"] .web-rowmenu,
+  :root[data-theme-preset="serenity"] .web-list-viewmenu,
+  :root[data-theme-preset="serenity"] .web-view-menu,
+  :root[data-theme-preset="serenity"] .web-admin-menu,
+  :root[data-theme-preset="serenity"] .web-quick,
+  :root[data-theme-preset="serenity"] .web-share,
+  :root[data-theme-preset="serenity"] .web-verify,
+  :root[data-theme-preset="serenity"] .context-menu,
+  :root[data-theme-preset="serenity"] .tab-list-menu,
+  :root[data-theme-preset="serenity"] .tiling-menu,
+  :root[data-theme-preset="serenity"] .tab-context-menu,
+  :root[data-theme-preset="serenity"] .panel-move-popover,
+  :root[data-theme-preset="serenity"] .modal,
+  :root[data-theme-preset="serenity"] .web-quick-backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  :root[data-theme-preset="serenity"] .web-menu,
+  :root[data-theme-preset="serenity"] .web-rowmenu,
+  :root[data-theme-preset="serenity"] .web-list-viewmenu,
+  :root[data-theme-preset="serenity"] .web-view-menu,
+  :root[data-theme-preset="serenity"] .web-admin-menu,
+  :root[data-theme-preset="serenity"] .web-quick,
+  :root[data-theme-preset="serenity"] .web-share,
+  :root[data-theme-preset="serenity"] .web-verify,
+  :root[data-theme-preset="serenity"] .context-menu,
+  :root[data-theme-preset="serenity"] .tab-list-menu,
+  :root[data-theme-preset="serenity"] .tiling-menu,
+  :root[data-theme-preset="serenity"] .tab-context-menu,
+  :root[data-theme-preset="serenity"] .panel-move-popover,
+  :root[data-theme-preset="serenity"] .modal {
+    background: var(--bg-elevated);
+  }
+}
+
+/* ---- Less motion: the pill and bars do not animate their lift ---- */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme-preset="serenity"] .web-side-nav-row,
+  :root[data-theme-preset="serenity"] .tree-row,
+  :root[data-theme-preset="serenity"] .web-rail-btn {
+    transition: none;
+  }
+}
+
+/* ---- Phone width: the Comments sheet's grab handle ----
+   Last, so it wins over the glass layer (@supports) and over less
+   transparency, which both reuse .web-drawer::before. The size and margin
+   come from web.css's handle rule. */
+@media (max-width: 700px) {
+  :root[data-theme-preset="serenity"] .web-drawer[data-tab="comments"]::before {
+    content: "";
+    position: static;
+    inset: auto;
+    z-index: auto;
+    background: var(--border-strong);
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

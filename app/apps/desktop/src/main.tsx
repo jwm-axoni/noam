@@ -5,6 +5,7 @@ import ReactDOM from "react-dom/client";
 // + tokens. Radio Canada Big is the whole UI and the note body; JetBrains Mono
 // is code. Every weight and italic the typography roles use ships as a real
 // face, so the browser never synthesizes bold or slanted chrome or prose.
+// The Serenity palette sets its text in Inter (one variable face per slant).
 import "@fontsource/radio-canada-big/400.css";
 import "@fontsource/radio-canada-big/400-italic.css";
 import "@fontsource/radio-canada-big/500.css";
@@ -13,11 +14,14 @@ import "@fontsource/radio-canada-big/600.css";
 import "@fontsource/radio-canada-big/600-italic.css";
 import "@fontsource/radio-canada-big/700.css";
 import "@fontsource/radio-canada-big/700-italic.css";
+import "@fontsource-variable/inter/wght.css";
+import "@fontsource-variable/inter/wght-italic.css";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/600.css";
 import "./styles/tokens.css";
 import "./styles/theme-presets.css";
 import "./styles/graphite-chrome.css";
+import "./styles/serenity-chrome.css";
 
 import { lazy, Suspense } from "react";
 import App from "./App";
@@ -26,6 +30,7 @@ import { resolveDesktopShell } from "./lib/desktopShell";
 import { initPlatform } from "./lib/platform";
 import { initHeadingColor } from "./lib/prefs";
 import { initTheme } from "./lib/theme";
+import { initGlass } from "./lib/glass";
 import { mirrorConsoleToTerminal } from "./lib/devConsole";
 import { installNativeMenu } from "./menu/nativeMenu";
 import * as perf from "./lib/perf";
@@ -34,6 +39,7 @@ import * as perf from "./lib/perf";
 perf.mark("script");
 // Paint the persisted (or system) theme before the first render.
 initTheme();
+initGlass();
 // Heading ink is another first-paint preference: a saved Plain choice should
 // not flash the themed palette while React mounts.
 initHeadingColor();

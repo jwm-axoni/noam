@@ -22,10 +22,10 @@
           // person has not chosen a palette yet, preserve the old full-world
           // preference without copying it into the new storage key.
           var p = localStorage.getItem("noam-theme-preset");
-          if (!/^(noam|paper-ink|sea|terracotta|moss|minimal|graphite|black)$/.test(p || "")) {
+          if (!/^(serenity|noam|paper-ink|sea|terracotta|moss|minimal|graphite|black)$/.test(p || "")) {
             var legacy = localStorage.getItem("context.accentTheme");
             p = legacy === "violet" ? "noam" : legacy === "ink" ? "paper-ink" :
-              /^(sea|terracotta|moss)$/.test(legacy || "") ? legacy : "graphite";
+              /^(sea|terracotta|moss)$/.test(legacy || "") ? legacy : "serenity";
           }
           document.documentElement.setAttribute("data-theme-preset", p);
           document.documentElement.setAttribute(
@@ -35,6 +35,23 @@
           var a = localStorage.getItem("noam-theme-accent");
           if (/^(violet|blue|green|rose|amber)$/.test(a || "")) {
             document.documentElement.setAttribute("data-theme-accent", a);
+          }
+          // Glass (src/lib/glass.ts, read by serenity-chrome.css): a stored
+          // level becomes four properties, interpolated between the same
+          // stops [level, blur, saturate, alphaFixed, alphaShare] and rounded
+          // the same way. Nothing stored, or garbage, writes nothing: Medium.
+          var g = localStorage.getItem("noam.glass");
+          if (/^(100|[1-9]?[0-9])$/.test(g || "")) {
+            var gv = +g, gs = [[0, 0, 100, 1, 0], [30, 8, 140, 0.93, 0], [65, 24, 185, 0, 1], [100, 40, 210, 0.52, 0]], gi = 1;
+            while (gv > gs[gi][0]) gi++;
+            var ga = gs[gi - 1], gb = gs[gi], gt = (gv - ga[0]) / (gb[0] - ga[0]);
+            var gx = function (k) { return ga[k] + (gb[k] - ga[k]) * gt; };
+            var st = document.documentElement.style;
+            st.setProperty("--glass-filter", gv === 0 ? "none" :
+              "blur(" + Math.round(gx(1) * 10) / 10 + "px) saturate(" + Math.round(gx(2)) + "%)");
+            st.setProperty("--glass-backdrop", gv === 0 ? "none" : "blur(6px)");
+            st.setProperty("--glass-alpha-fixed", String(Math.round(gx(3) * 1000) / 1000));
+            st.setProperty("--glass-alpha-share", String(Math.round(gx(4) * 1000) / 1000));
           }
           // A stale attribute can survive Vite hot reloads in development.
           document.documentElement.removeAttribute("data-accent");

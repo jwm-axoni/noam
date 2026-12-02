@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { DEFAULT_THEME_PRESET } from "../../lib/theme";
+import { DEFAULT_THEME_PRESET, THEME_PRESETS } from "../../lib/theme";
 import { installThemeCss, resetThemeAttributes, resolvedToken } from "./themeCssHarness";
 
 // The redesign's Graphite contract: one flat surface, plain headings, no card
@@ -15,8 +15,9 @@ describe("Graphite palette", () => {
   afterEach(resetThemeAttributes);
   afterAll(() => style.remove());
 
-  it("is the default palette", () => {
-    expect(DEFAULT_THEME_PRESET).toBe("graphite");
+  it("is still offered now that Serenity is the default", () => {
+    expect(DEFAULT_THEME_PRESET).toBe("serenity");
+    expect(THEME_PRESETS.some((preset) => preset.id === "graphite")).toBe(true);
   });
 
   it.each([

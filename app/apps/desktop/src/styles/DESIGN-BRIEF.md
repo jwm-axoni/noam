@@ -20,8 +20,13 @@ Source of truth for the redesign. Inspiration: Atomize PLUS 3.3 design system
 - **Typography:** Radio Canada Big for everything people read (UI chrome, note body
   and headings: `--font-body` and `--font-display`, weights 400–700 with italics, via
   `@fontsource/radio-canada-big`), JetBrains Mono for code (via
-  `@fontsource/jetbrains-mono`). All bundled offline, no runtime CDN.
-- **Graphite is the flat exception.** The default Graphite palette uses one surface
+  `@fontsource/jetbrains-mono`). All bundled offline, no runtime CDN. The Serenity
+  palette alone sets both text roles in Inter (`@fontsource-variable/inter`), after its mockup.
+- **Serenity is the default.** Warm paper canvas, frosted glass on the peripheral chrome
+  only (sidebar, top bar, rail, drawer, menus, dialogs), opaque writing surfaces, violet for
+  Ask and links, sapphire for Verified. Its chrome lives in `styles/serenity-chrome.css`;
+  see `docs/design/serenity-refresh/`.
+- **Graphite is the flat exception.** The Graphite palette uses one surface
   for sidebar, editor and docks, split by 1px hairlines, no card shadows (only things
   that float get one), grayscale chrome, and blue reserved for send/focus/links. Its
   chrome overrides live in `styles/graphite-chrome.css`; the other palettes keep the

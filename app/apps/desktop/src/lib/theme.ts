@@ -5,6 +5,7 @@
 
 export type ThemeMode = "light" | "dark" | "system";
 export type ThemePreset =
+  | "serenity"
   | "noam"
   | "paper-ink"
   | "sea"
@@ -23,6 +24,12 @@ export interface ThemePresetOption {
 }
 
 export const THEME_PRESETS: readonly ThemePresetOption[] = [
+  {
+    id: "serenity",
+    label: "Serenity",
+    description: "Warm paper, frosted chrome, and a sapphire verified mark.",
+    swatches: ["#1f63d6", "#fcfbf8", "#f5f2ec"],
+  },
   {
     id: "noam",
     label: "Noam",
@@ -112,7 +119,7 @@ const PRESET_STORAGE_KEY = "noam-theme-preset";
 const ACCENT_STORAGE_KEY = "noam-theme-accent";
 /** The palette for anyone who has not picked one (and no legacy world to map).
  *  Keep in step with the pre-paint script in index.html. */
-export const DEFAULT_THEME_PRESET: ThemePreset = "graphite";
+export const DEFAULT_THEME_PRESET: ThemePreset = "serenity";
 const MODES: ThemeMode[] = ["light", "dark", "system"];
 const LEGACY_PRESETS: Readonly<Record<string, ThemePreset>> = {
   ink: "paper-ink",
