@@ -214,6 +214,19 @@
     -webkit-backdrop-filter: var(--glass-filter);
     backdrop-filter: var(--glass-filter);
   }
+  /* Windows people read (Share, Verification, dialogs) hold paragraphs and
+     small grey labels, which a see-through sheet took under 4.5:1 over a dark
+     page: they are never less than 90% solid, at any level. Menus, whose
+     items are the primary colour, keep the whole range. */
+  :root[data-theme-preset="serenity"] .web-share,
+  :root[data-theme-preset="serenity"] .web-verify,
+  :root[data-theme-preset="serenity"] .modal {
+    background: color-mix(
+      in srgb,
+      var(--glass-tint) calc(max(0.9, var(--glass-alpha-fixed, 0) + var(--glass-alpha-share, 1) * var(--glass-alpha)) * 100%),
+      transparent
+    );
+  }
   :root[data-theme-preset="serenity"] .web-quick-backdrop {
     -webkit-backdrop-filter: var(--glass-backdrop, blur(6px));
     backdrop-filter: var(--glass-backdrop, blur(6px));
