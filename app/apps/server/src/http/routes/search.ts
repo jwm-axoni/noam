@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { pool } from "../../db/pool.js";
-import { HYBRID_MAX_PAGES, hybridSearch } from "../../index/hybrid-search.js";
-import { publishedRelPath } from "../../knowledge/base.js";
+import { HYBRID_MAX_PAGES, hybridSearch, publishedFace } from "../../index/hybrid-search.js";
 import { listPublishedReadableDocsInVault } from "../../permissions/vault-docs.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { EXCERPT_CONCURRENCY, excerptOf, mapLimit } from "../../portal/excerpt.js";
@@ -346,10 +345,17 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
     if (ranked.length === 0) return c.json({ items: [], nextCursor: null, total });
 
     // 3. Keyset over the fused order: (score bucket, last edit, id), all desc.
+    //    A published-only page's "last edit" is its current approval's time:
+    //    its live edit time would tell that reader an unpublished draft moved.
+    const publishedIds = ranked.filter((p) => p.access === "published").map((p) => p.docId);
     const { rows: times } = await pool.query<{ id: string; at_us: string }>(
-      `SELECT id, (floor(extract(epoch FROM COALESCE(last_edited_at, updated_at)) * 1000000))::bigint::text AS at_us
-         FROM notes WHERE id = ANY($1::text[])`,
-      [ranked.map((p) => p.docId)],
+      `SELECT n.id,
+              (floor(extract(epoch FROM
+                 CASE WHEN n.id = ANY($2::text[])
+                      THEN (SELECT a.approved_at FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1)
+                      ELSE COALESCE(n.last_edited_at, n.updated_at) END) * 1000000))::bigint::text AS at_us
+         FROM notes n WHERE n.id = ANY($1::text[])`,
+      [ranked.map((p) => p.docId), publishedIds],
     );
     const atOf = new Map(times.map((t) => [t.id, t.at_us]));
     const keyed = ranked
@@ -406,7 +412,7 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
         return [
           {
             docId: d,
-            relPath: r.approved_rel_path ? publishedRelPath(r.rel_path, r.approved_rel_path) : r.rel_path,
+            relPath: publishedFace(r.rel_path, r.approved_rel_path, r.approved_content).relPath,
             snippet: buildSnippet(plainTextOf((r.approved_content ?? "").slice(0, BODY_WINDOW)), q),
             approval: "approved" as const,
             // Freshness describes the draft, which this reader cannot see.

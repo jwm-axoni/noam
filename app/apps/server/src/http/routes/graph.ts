@@ -3,7 +3,9 @@ import { pool } from "../../db/pool.js";
 import { orgRole, vaultOrg } from "../../permissions/lookup.js";
 import { listReadableDocsInVault } from "../../permissions/vault-docs.js";
 import { getSession } from "../session.js";
+import { chunkReadingsFor } from "../../index/chunk-search.js";
 import { hybridSearch, noteTextRanks, pageFaces } from "../../index/hybrid-search.js";
+import { hiddenNotesAmong } from "../../registry/note-kinds.js";
 
 /**
  * Read-only views over the note index (spec: links + vectors).
@@ -121,15 +123,23 @@ graphRoutes.get("/vaults/:vaultId/search", async (c) => {
   const k = Number.isNaN(kRaw) || kRaw <= 0 ? 10 : Math.min(kRaw, 100);
 
   // Only readable notes are ever scored: scoring unreadable ones would be a
-  // content oracle.
-  const readable = await listReadableDocsInVault(session.userId, vaultId);
+  // content oracle. The same sets as the web search: what the caller reads
+  // live, the pages it may read only as published (matched and named by their
+  // approved text alone), and no hidden kinds (index pages, folder companions).
+  const { live, approved } = await chunkReadingsFor(session.userId, vaultId);
+  const hidden = await hiddenNotesAmong([...live, ...approved], vaultId);
+  for (const id of hidden) {
+    live.delete(id);
+    approved.delete(id);
+  }
   const { pages } = await hybridSearch({
     orgId: (await vaultOrg(vaultId)) ?? "",
     vaultId,
     query: q,
     k,
-    live: readable,
-    pageLists: [await noteTextRanks({ vaultId, query: q, docIds: readable, k: 50 })],
+    live,
+    approved,
+    pageLists: [await noteTextRanks({ vaultId, query: q, docIds: live, k: 50 })],
   });
   const faces = await pageFaces(pages);
   const results = pages.flatMap((p) => {

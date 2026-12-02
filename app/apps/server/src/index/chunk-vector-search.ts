@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import type { ChunkSearchHit } from "./chunk-search.js";
+import type { AsyncEmbedder } from "./embedders/types.js";
 import { defaultEmbedderFactory, readSettingsRow, specOf, type EmbedderFactory } from "./embedding-settings.js";
 import { semanticBlocker, type SemanticReason } from "./embedding-status.js";
 import { iterativeScanSupported, literal, vectorExpr, vectorIndexReady, vectorLiteral } from "./vector-index.js";
@@ -37,13 +38,16 @@ import { iterativeScanSupported, literal, vectorExpr, vectorIndexReady, vectorLi
 type Queryable = Pick<pg.Pool, "query">;
 type MaybePool = Queryable & Partial<Pick<pg.Pool, "connect">>;
 
-export const VECTOR_SEARCH_MAX_K = 200;
+export const VECTOR_SEARCH_MAX_K = 1000;
 /** Above this many candidate pages, an index scan (when there is one) replaces the exact scan. */
 export const EXACT_SCAN_MAX_DOCS = 1000;
 /** The most chunks one ANN scan returns before the candidate filter. */
 export const ANN_MAX_FETCH = 4000;
 
 export type VectorStrategy = "exact" | "ann";
+
+/** Why the vector side did not run: the workspace's state, or this query's egress. */
+export type VectorOff = SemanticReason | "query_egress_blocked";
 
 interface Row {
   doc_id: string;
@@ -108,8 +112,17 @@ export async function searchChunkVectors(opts: {
   strategy?: "auto" | VectorStrategy;
   /** Tests: the `auto` threshold. */
   exactScanMaxDocs?: number;
+  /** Most chunks per page, applied before `k` (see `searchChunks`). */
+  perPage?: number;
+  /**
+   * Asked before the query text is sent to an EXTERNAL embedder (never for
+   * the built-in one, which runs in this process). False = the text may carry
+   * content that may not go to that model: nothing is embedded and the answer
+   * is `off: "query_egress_blocked"`, so keyword search carries on alone.
+   */
+  mayEmbedQuery?: (embedder: AsyncEmbedder) => Promise<boolean>;
   db?: MaybePool;
-}): Promise<{ hits: ChunkSearchHit[]; off: SemanticReason | null; strategy?: VectorStrategy }> {
+}): Promise<{ hits: ChunkSearchHit[]; off: VectorOff | null; strategy?: VectorStrategy }> {
   const db = opts.db ?? defaultPool;
   const row = await readSettingsRow(opts.orgId, db);
   const off = await semanticBlocker(row, db);
@@ -124,6 +137,10 @@ export async function searchChunkVectors(opts: {
   if (!spec) return { hits: [], off: "disabled" };
   const embedder = (opts.factory ?? defaultEmbedderFactory)({ ...spec, dim: row.dim! });
   if (embedder.id !== row.fingerprint) return { hits: [], off: "no_embedder" };
+  if (embedder.isExternal && opts.mayEmbedQuery && !(await opts.mayEmbedQuery(embedder))) {
+    return { hits: [], off: "query_egress_blocked" };
+  }
+  const perPage = opts.perPage && opts.perPage > 0 ? Math.floor(opts.perPage) : 2_147_483_647;
   const [q] = await embedder.embed([opts.query.slice(0, 2_000)]);
   const dim = row.dim!;
   const fingerprint = row.fingerprint!;
@@ -145,6 +162,7 @@ export async function searchChunkVectors(opts: {
       dim,
       fingerprint,
       k,
+      perPage,
       candidates,
     });
     if (ann) return { off: null, strategy: "ann", hits: keep(ann) };
@@ -165,10 +183,11 @@ export async function searchChunkVectors(opts: {
           AND (c.reading = 'live' OR c.revision = cand.approved_rev)
      )
      SELECT doc_id, reading, chunk_id, ordinal, heading_path, block_id, text, revision, (1 - dist)::float8 AS score
-       FROM scored
+       FROM (SELECT *, row_number() OVER (PARTITION BY doc_id ORDER BY dist, ordinal) AS rn FROM scored) s
+      WHERE rn <= $8
       ORDER BY dist, doc_id, ordinal
       LIMIT $7`,
-    [opts.vaultId, live, approvedOnly, opts.approvedFirst === true, qv, fingerprint, k],
+    [opts.vaultId, live, approvedOnly, opts.approvedFirst === true, qv, fingerprint, k, perPage],
   );
   return { off: null, strategy: "exact", hits: keep(rows.map(toHit)) };
 }
@@ -189,6 +208,7 @@ async function annSearch(
     dim: number;
     fingerprint: string;
     k: number;
+    perPage: number;
     candidates: number;
   },
 ): Promise<ChunkSearchHit[] | null> {
@@ -219,16 +239,22 @@ async function annSearch(
           ORDER BY ${expr} <=> $5::halfvec(${o.dim})
           LIMIT $6
        ),
-       ${CAND.replace("%RESTRICT%", "WHERE d.id IN (SELECT doc_id FROM nn)")}
-       SELECT nn.doc_id, nn.reading, nn.chunk_id, c.ordinal, c.heading_path, c.block_id, c.text, nn.revision,
-              (1 - nn.dist)::float8 AS score, (SELECT count(*)::int FROM nn) AS fetched
-         FROM nn
-         JOIN cand ON cand.doc_id = nn.doc_id AND cand.reading = nn.reading
-         JOIN note_chunks c ON c.doc_id = nn.doc_id AND c.reading = nn.reading AND c.chunk_id = nn.chunk_id
-        WHERE nn.reading = 'live' OR nn.revision = cand.approved_rev
-        ORDER BY nn.dist, nn.doc_id, c.ordinal
+       ${CAND.replace("%RESTRICT%", "WHERE d.id IN (SELECT doc_id FROM nn)")},
+       hit AS (
+         SELECT nn.doc_id, nn.reading, nn.chunk_id, c.ordinal, c.heading_path, c.block_id, c.text, nn.revision, nn.dist,
+                row_number() OVER (PARTITION BY nn.doc_id ORDER BY nn.dist, c.ordinal) AS rn
+           FROM nn
+           JOIN cand ON cand.doc_id = nn.doc_id AND cand.reading = nn.reading
+           JOIN note_chunks c ON c.doc_id = nn.doc_id AND c.reading = nn.reading AND c.chunk_id = nn.chunk_id
+          WHERE nn.reading = 'live' OR nn.revision = cand.approved_rev
+       )
+       SELECT doc_id, reading, chunk_id, ordinal, heading_path, block_id, text, revision,
+              (1 - dist)::float8 AS score, (SELECT count(*)::int FROM nn) AS fetched
+         FROM hit
+        WHERE rn <= $8
+        ORDER BY dist, doc_id, ordinal
         LIMIT $7`,
-      [o.vaultId, o.live, o.approvedOnly, o.approvedFirst, o.qv, fetch, o.k],
+      [o.vaultId, o.live, o.approvedOnly, o.approvedFirst, o.qv, fetch, o.k, o.perPage],
     ));
     await client.query("COMMIT");
   } catch (err) {

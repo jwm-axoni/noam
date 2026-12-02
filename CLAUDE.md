@@ -1324,8 +1324,14 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `headingPath`, `blockId`, `revision`, `reading`, and `access: "published"` pages are read with
   `read_approved_note`). The vector side scans exactly up to `EXACT_SCAN_MAX_DOCS` (1000) candidate pages and
   above that uses the embedder's HNSW index with pgvector ≥ 0.8's iterative scan, over-fetched and intersected
-  with the candidates (exact again if it comes up short). A `?k=` call with no `limit`/`cursor` reaches the
-  legacy `{ results }` search in `graph.ts`, on the same ranking. `GET /api/vaults/:vaultId/personal-space`
+  with the candidates (exact again if it comes up short). Each passage list caps a page at `passagesPerPage`
+  chunks in SQL before its limit, and `total` counts keyword matches past the depth. An MCP or Ask query is
+  never sent to an EXTERNAL embedder when the pages it may carry (the Ask's open note, the run's `liveTaint`)
+  sit in a managed space whose rules refuse that model (`mayEmbedQueryFor`, `egressCheck` action `embed`): it
+  searches by keyword alone. A published-only row's cursor time is its approval's `approved_at`, and an
+  approval with no `rel_path` is named from its approved text (`publishedFace`), never the live name; such an
+  approval's chunks carry no title. A `?k=` call with no `limit`/`cursor` reaches the legacy `{ results }`
+  search in `graph.ts`, on the same ranking and sets (published-only pages, no hidden kinds). `GET /api/vaults/:vaultId/personal-space`
   returns `{ folderId, path }` or 404 `no_personal_space` and never creates (`findPersonalSpace`). Proofs:
   `tests/search-api.test.ts`, `tests/hybrid-search.test.ts`; latency `pnpm run bench:hybrid` (opt-in).
   **Saved filters** (migration 052; `filters/`, `http/routes/filters.ts`; the web's Filters group and window

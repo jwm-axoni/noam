@@ -1,9 +1,10 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { publishedRelPath } from "../knowledge/base.js";
-import { queryLexemes, searchChunks, type ChunkSearchHit } from "./chunk-search.js";
+import { queryLexemes, searchChunksRanked, type ChunkSearchHit } from "./chunk-search.js";
 import type { ChunkReading } from "./chunks.js";
-import { searchChunkVectors, type VectorStrategy } from "./chunk-vector-search.js";
+import { searchChunkVectors, type VectorOff, type VectorStrategy } from "./chunk-vector-search.js";
+import type { AsyncEmbedder } from "./embedders/types.js";
 import type { EmbedderFactory } from "./embedding-settings.js";
 import type { SemanticReason } from "./embedding-status.js";
 
@@ -35,19 +36,24 @@ import type { SemanticReason } from "./embedding-status.js";
  *            HNSW index with an iterative scan for large ones), only while
  *            meaning search is ready; otherwise it is skipped and `vector`
  *            says why. An embedder failure skips it too: retrieval never
- *            fails because of the vector side;
+ *            fails because of the vector side. So does `mayEmbedQuery`
+ *            saying no: the query text may carry managed content an EXTERNAL
+ *            embedder may not receive (`mcp/service.ts mayEmbedQueryFor`);
  *   page lists  extra ranked doc ids an entry point already has (the web's
  *            note-level match, or the note index for pages whose chunks are
  *            not written yet). Live text only, so they are restricted to the
  *            live set, and under approvedFirst to pages with no approval.
  *
  * Fused by Reciprocal Rank Fusion: score = Σ 1 / ({@link RRF_K} + rank) over
- * the lists the page is in, plus an optional per-page boost. Fusing pages,
- * not chunks, is the per-page cap: one long page holds one rank in each list
- * however many of its chunks match, so it cannot crowd other pages out. Each
- * page carries its best passages (at most {@link PASSAGES_PER_PAGE}, by the
- * same fusion over its chunks) with their heading path, block id and the
- * revision of the text they were cut from.
+ * the lists the page is in, plus an optional per-page boost. One long page
+ * cannot crowd others out twice over: each passage list caps it at
+ * `passagesPerPage` chunks IN SQL before its limit (so a page with 60 matching
+ * sections still leaves the other pages in the first 50 chunks), and fusing
+ * pages, not chunks, gives it one rank per list. Each page carries its best
+ * passages (at most {@link PASSAGES_PER_PAGE}, by the same fusion over its
+ * chunks) with their heading path, block id and the revision of the text they
+ * were cut from. `total` counts every page a list matched, keyword matches
+ * past the depth included.
  */
 
 type Queryable = Pick<pg.Pool, "query">;
@@ -56,9 +62,11 @@ type MaybePool = Queryable & Partial<Pick<pg.Pool, "connect">>;
 export const RRF_K = 60;
 export const PASSAGES_PER_PAGE = 3;
 export const HYBRID_MAX_PAGES = 1000;
-/** Chunks fetched per list. */
-const MIN_DEPTH = 50;
-const MAX_DEPTH = 200;
+/** Pages each passage list reaches (k × 3, within these bounds), at most `passagesPerPage` chunks each. */
+const MIN_PAGE_DEPTH = 50;
+const MAX_PAGE_DEPTH = 500;
+/** Most chunks one passage list returns. */
+const MAX_DEPTH = 1000;
 
 let queryFactory: EmbedderFactory | undefined;
 
@@ -71,7 +79,7 @@ export function setQueryEmbedderFactory(factory: EmbedderFactory | undefined): v
   queryFactory = factory;
 }
 
-export type VectorState = "on" | SemanticReason | "embedder_error";
+export type VectorState = "on" | VectorOff | "embedder_error";
 
 export interface HybridPassage {
   chunkId: string;
@@ -131,6 +139,8 @@ export async function hybridSearch(opts: {
   factory?: EmbedderFactory;
   strategy?: "auto" | VectorStrategy;
   exactScanMaxDocs?: number;
+  /** Passed to the vector side: may this query's text go to an external embedder? (`searchChunkVectors`) */
+  mayEmbedQuery?: (embedder: AsyncEmbedder) => Promise<boolean>;
   db?: MaybePool;
 }): Promise<HybridResult> {
   const db = opts.db ?? defaultPool;
@@ -143,25 +153,39 @@ export async function hybridSearch(opts: {
   // A query with no searchable word ("++", "?!") has no meaning to look up:
   // only the caller's page lists can match it.
   const words = await queryLexemes(opts.query, db);
-  const depth = Math.min(MAX_DEPTH, Math.max(MIN_DEPTH, k * 5));
-  const sets = { vaultId: opts.vaultId, query: opts.query, k: depth, live, approved: approvedOnly, approvedFirst: opts.approvedFirst === true, db };
+  // Each list is capped per page IN SQL before its limit, so one long page
+  // holds at most `perPage` of its rows and the rest reach `pageDepth` pages.
+  const perPage = Math.max(1, Math.floor(opts.passagesPerPage ?? PASSAGES_PER_PAGE));
+  const pageDepth = Math.min(MAX_PAGE_DEPTH, Math.max(MIN_PAGE_DEPTH, k * 3));
+  const depth = Math.min(MAX_DEPTH, pageDepth * perPage);
+  const sets = {
+    vaultId: opts.vaultId,
+    query: opts.query,
+    k: depth,
+    perPage,
+    live,
+    approved: approvedOnly,
+    approvedFirst: opts.approvedFirst === true,
+    db,
+  };
 
   const none = { hits: [] as ChunkSearchHit[], off: "disabled" as const, strategy: undefined };
   const [keyword, vectors] = await Promise.all([
-    words.length === 0 ? [] : searchChunks(sets),
+    words.length === 0 ? { hits: [], matchedDocs: [] } : searchChunksRanked(sets),
     words.length === 0 ? none : searchChunkVectors({
       ...sets,
       orgId: opts.orgId,
       factory: opts.factory ?? queryFactory,
       strategy: opts.strategy,
       exactScanMaxDocs: opts.exactScanMaxDocs,
+      mayEmbedQuery: opts.mayEmbedQuery,
     }).catch((err) => {
       console.warn("[search] vector side skipped:", (err as Error)?.message ?? err);
       return { hits: [] as ChunkSearchHit[], off: "embedder_error" as const, strategy: undefined };
     }),
   ]);
   const allowed = (id: string) => live.has(id) || approvedOnly.has(id);
-  const kwHits = keyword.filter((h) => allowed(h.docId));
+  const kwHits = keyword.hits.filter((h) => allowed(h.docId));
   const vecHits = vectors.hits.filter((h) => allowed(h.docId));
 
   // Page lists are live text: only live pages, and under approvedFirst only
@@ -196,7 +220,6 @@ export async function hybridSearch(opts: {
   }
 
   const docs = new Set<string>([...kwPage.keys(), ...vecPage.keys(), ...listRanks.flatMap((m) => [...m.keys()])]);
-  const perPage = Math.max(1, Math.floor(opts.passagesPerPage ?? PASSAGES_PER_PAGE));
   const pages: HybridPage[] = [];
   for (const docId of docs) {
     const chunks = [...(byDoc.get(docId)?.values() ?? [])]
@@ -232,7 +255,8 @@ export async function hybridSearch(opts: {
   pages.sort((a, b) => b.score - a.score || (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0));
   return {
     pages: pages.slice(0, k),
-    total: pages.length,
+    // Every page any list matched, including keyword matches past the depth.
+    total: new Set([...docs, ...keyword.matchedDocs.filter(allowed)]).size,
     vector: vectors.off ?? "on",
     strategy: vectors.off ? null : (vectors.strategy ?? null),
   };
@@ -271,10 +295,40 @@ export async function noteTextRanks(opts: {
 }
 
 /**
+ * A published-only reader's name for a page: the file name it was approved
+ * under, in its live folder (`publishedRelPath`, as on the knowledge base
+ * routes). An approval older than `note_approvals.rel_path` has no recorded
+ * name, and the live one may be an unpublished rename, so the name is read
+ * off the APPROVED text instead (frontmatter `title:`, else its first `# `
+ * heading, else "Untitled"); nothing of the live title or file name is used.
+ */
+export function publishedFace(
+  liveRelPath: string,
+  approvedRelPath: string | null,
+  approvedContent: string | null,
+): { title: string; relPath: string } {
+  if (approvedRelPath) {
+    const relPath = publishedRelPath(liveRelPath, approvedRelPath);
+    return { title: stemOf(relPath), relPath };
+  }
+  const title = approvedNameOf(approvedContent ?? "");
+  const slash = liveRelPath.lastIndexOf("/");
+  return { title, relPath: `${slash < 0 ? "" : liveRelPath.slice(0, slash + 1)}${title}.md` };
+}
+
+function approvedNameOf(content: string): string {
+  const fm = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(content);
+  const fromFm = fm ? /^title:\s*["']?([^"'\r\n]+?)["']?\s*$/m.exec(fm[1])?.[1] : undefined;
+  const body = fm ? content.slice(fm[0].length) : content;
+  const h1 = /^#[ \t]+(.+?)[ \t#]*$/m.exec(body)?.[1];
+  const name = (fromFm ?? h1 ?? "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 120);
+  return name || "Untitled";
+}
+
+/**
  * What a result row shows for each page: a live reader sees its title and
  * path; a published-only reader sees the name it had when it was approved
- * (`note_chunk_state.title` of the approved reading, `publishedRelPath`), so
- * a rename since publishing is never revealed.
+ * ({@link publishedFace}), so a rename since publishing is never revealed.
  */
 export async function pageFaces(
   pages: Array<Pick<HybridPage, "docId" | "access">>,
@@ -285,16 +339,16 @@ export async function pageFaces(
     id: string;
     rel_path: string;
     live_title: string | null;
-    approved_title: string | null;
     approved_rel_path: string | null;
+    approved_head: string | null;
   }>(
     `SELECT n.id, n.rel_path, coalesce(ni.title, n.title) AS live_title,
-            s.title AS approved_title, ap.rel_path AS approved_rel_path
+            ap.rel_path AS approved_rel_path,
+            CASE WHEN ap.rel_path IS NULL THEN left(ap.content, 8000) END AS approved_head
        FROM notes n
        LEFT JOIN note_index ni ON ni.doc_id = n.id
-       LEFT JOIN note_chunk_state s ON s.doc_id = n.id AND s.reading = 'approved'
        LEFT JOIN LATERAL (
-         SELECT a.rel_path FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
+         SELECT a.rel_path, a.content FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
        ) ap ON true
       WHERE n.id = ANY($1::text[]) AND n.deleted_at IS NULL`,
     [pages.map((p) => p.docId)],
@@ -303,8 +357,7 @@ export async function pageFaces(
   const out = new Map<string, { title: string; relPath: string }>();
   for (const r of rows) {
     if (access.get(r.id) === "published") {
-      const relPath = r.approved_rel_path ? publishedRelPath(r.rel_path, r.approved_rel_path) : r.rel_path;
-      out.set(r.id, { title: r.approved_title ?? stemOf(relPath), relPath });
+      out.set(r.id, publishedFace(r.rel_path, r.approved_rel_path, r.approved_head));
     } else {
       out.set(r.id, { title: r.live_title ?? stemOf(r.rel_path), relPath: r.rel_path });
     }

@@ -78,12 +78,11 @@ const stemSql = (path: string) => `regexp_replace(regexp_replace(${path}, '^.*/'
 
 /**
  * `approvedTitleOf` in SQL for note `n` and its current approval `a`: the
- * file name it was approved under, or the live title for an approval older
- * than `note_approvals.rel_path`. (Postgres text holds no NUL, so `pgText`
- * has nothing to strip here.)
+ * file name it was approved under, or no title for an approval older than
+ * `note_approvals.rel_path`. (Postgres text holds no NUL, so `pgText` has
+ * nothing to strip here.)
  */
-const APPROVED_TITLE_SQL = `CASE WHEN a.rel_path IS NULL THEN coalesce(n.title, ${stemSql("n.rel_path")})
-                                 ELSE ${stemSql("a.rel_path")} END`;
+const APPROVED_TITLE_SQL = `CASE WHEN a.rel_path IS NULL THEN '' ELSE ${stemSql("a.rel_path")} END`;
 
 /**
  * Note `n` (a live note) has a reading that is not current: no live state at

@@ -7,9 +7,12 @@ import { createApp } from "../src/http/app.js";
 import { chunkReadingsFor, searchChunks } from "../src/index/chunk-search.js";
 import { searchChunkVectors } from "../src/index/chunk-vector-search.js";
 import { createHashedEmbedder } from "../src/index/embedders/hashed.js";
+import { fingerprintOf } from "../src/index/embedders/types.js";
+import { chunkDoc } from "../src/index/chunks.js";
+import { indexDoc } from "../src/index/indexer.js";
 import { updateEmbeddingSettings, type EmbedderFactory } from "../src/index/embedding-settings.js";
 import { createEmbeddingWorker } from "../src/index/embedding-worker.js";
-import { hybridSearch, setQueryEmbedderFactory } from "../src/index/hybrid-search.js";
+import { HYBRID_MAX_PAGES, hybridSearch, setQueryEmbedderFactory } from "../src/index/hybrid-search.js";
 import { pgvectorAvailable, resetPgvectorCache, vectorIndexReady } from "../src/index/vector-index.js";
 import { createDocWriter, revisionOf } from "../src/mcp/doc-writer.js";
 import { createMcpToken } from "../src/mcp/tokens.js";
@@ -112,20 +115,14 @@ afterAll(async () => {
 });
 
 describe("the readable set holds on every vector path", () => {
-  it("never returns a page the caller cannot read, even when it is the nearest vector (exact and ANN)", async () => {
+  it("never returns a page the caller cannot read, even when it is the nearest vector (exact and ANN)", async (ctx) => {
+    if (!pgv) ctx.skip("needs pgvector");
     const f = await fixture();
     for (let i = 0; i < 6; i++) await f.note(`Open ${i}.md`, `# Open ${i}\n\nNotes about travel desk number ${i} and trains.\n`);
     const secret = await f.note("Salary bands.md", "# Salary bands\n\nThe confidential salary bands for engineers.\n");
     await seedItemPrivate(f.org, "file", secret);
     await seedShare(f.org, "file", secret, f.owner.userId, "view");
     await embedAll(f.org);
-    if (!pgv) {
-      const { live } = await chunkReadingsFor(f.member.userId, f.vault);
-      const r = await hybridSearch({ orgId: f.org, vaultId: f.vault, query: "salary bands", k: 10, live });
-      expect(r.vector).toBe("pgvector_unavailable");
-      expect(r.pages.map((p) => p.docId)).not.toContain(secret);
-      return;
-    }
     // Make the secret page's chunk EXACTLY the query's vector: the #1 nearest.
     const query = "zebra quartz lantern";
     const [q] = await standIn({ adapter: "local", model: "Xenova/all-MiniLM-L6-v2", baseUrl: null, apiKey: null, dim: 384 }).embed([query]);
@@ -165,7 +162,8 @@ describe("the readable set holds on every vector path", () => {
     expect(small.strategy).toBe("exact");
   });
 
-  it("the index scan over-fetches past nearer chunks of a vault the caller barely reads", async () => {
+  it("the index scan over-fetches past nearer chunks of a vault the caller barely reads", async (ctx) => {
+    if (!pgv) ctx.skip("needs pgvector");
     const f = await fixture();
     // The member may read ONE page; every other page is Private and nearer.
     const query = "zebra quartz lantern";
@@ -175,7 +173,6 @@ describe("the readable set holds on every vector path", () => {
       await seedItemPrivate(f.org, "file", id);
     }
     await embedAll(f.org);
-    if (!pgv) return;
     const { live } = await chunkReadingsFor(f.member.userId, f.vault);
     expect([...live]).toEqual([open]);
     const r = await searchChunkVectors({ orgId: f.org, vaultId: f.vault, query, k: 5, live, strategy: "ann", factory: standIn });
@@ -199,7 +196,7 @@ describe("published-only knowledge base readers", () => {
     await docWriter.setContent(f.vault, page, DRAFT);
     const never = await f.note("Knowledge base/Pricing/Gold tier.md", "# Gold tier\n\nGold partners margin unpublished tangerine.\n", pricing, f.editor.userId);
     await embedAll(f.org);
-    return { ...f, page, never };
+    return { ...f, page, never, pricing };
   }
   const draftOnly = ["15%", "Marmalade", "tangerine"];
   /** As the reader: no page is MATCHED by the words (no keyword rank), and vectors only ever compare approved chunks. */
@@ -267,24 +264,229 @@ describe("published-only knowledge base readers", () => {
   });
 });
 
-describe("fusion", () => {
-  it("one long page cannot fill every slot: one rank per page, at most three passages each", async () => {
+describe("published-only readers: legacy route and draft metadata", () => {
+  const PUBLISHED = "# Partner pricing\n\nSilver partners get a 12% margin on every renewal.\n";
+  const OLD = "# Partner tiers\n\nSilver partners renew yearly after a margin review.\n";
+
+  async function kb() {
+    const f = await fixture("view");
+    const made = await http(f.owner, "POST", `/vaults/${f.vault}/knowledge-base`, {});
+    expect(made.status).toBe(201);
+    const kbFolder = made.body.folderId as string;
+    await seedShare(f.org, "folder", kbFolder, f.editor.userId, "edit");
+    const pricing = await seedFolder(f.vault, kbFolder, "Pricing", "Knowledge base/Pricing");
+    const page = await f.note("Knowledge base/Pricing/Partner pricing.md", PUBLISHED, pricing, f.editor.userId);
+    const old = await f.note("Knowledge base/Pricing/Tiers.md", OLD, pricing, f.editor.userId);
+    for (const [id, text] of [[page, PUBLISHED], [old, OLD]] as const) {
+      expect((await http(f.owner, "POST", `/notes/${id}/approvals`, { expectedRevision: revisionOf(text) })).status).toBe(201);
+    }
+    // An approval older than note_approvals.rel_path (migration 046): no recorded name.
+    await pool.query("UPDATE note_approvals SET rel_path = NULL WHERE doc_id = $1", [old]);
+    await chunkDoc(old);
+    return { ...f, page, old, pricing };
+  }
+
+  it("the legacy ?k= search reaches published pages and leaves hidden kinds out", async () => {
+    const f = await kb();
+    const index = await f.note("_Index.md", "---\nnoam_kind: index\n---\nSilver margin index of every page.\n");
+    const legacy = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${encodeURIComponent("silver margin")}&k=10`);
+    expect(legacy.status).toBe(200);
+    const ids = legacy.body.results.map((r: any) => r.docId);
+    expect(ids).toContain(f.page);
+    expect(ids).toContain(f.old);
+    expect(ids).not.toContain(index);
+    expect(legacy.body.results.find((r: any) => r.docId === f.page)).toMatchObject({
+      title: "Partner pricing",
+      relPath: "Knowledge base/Pricing/Partner pricing.md",
+    });
+    // The same pages as the web search's ?limit= form.
+    const web = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${encodeURIComponent("silver margin")}&limit=10`);
+    expect(web.body.items.map((i: any) => i.docId).sort()).toEqual([...ids].sort());
+  });
+
+  it("never shows a published-only reader an unpublished rename or the draft's edit time", async () => {
+    const f = await kb();
+    // Draft edits and renames after publishing, both pages, with a later edit time.
+    for (const [id, name] of [[f.page, "Secret rename one"], [f.old, "Secret rename two"]] as const) {
+      await pool.query(
+        "UPDATE notes SET rel_path = $2, title = NULL, last_edited_at = now() + interval '1 hour' WHERE id = $1",
+        [id, `Knowledge base/Pricing/${name}.md`],
+      );
+      await docWriter.setContent(f.vault, id, `# ${name}\n\nSilver margin draft marmalade.\n`);
+      await indexDoc(id);
+      await pool.query("UPDATE notes SET last_edited_at = now() + interval '1 hour' WHERE id = $1", [id]);
+    }
+    const approvedUs = async (id: string) =>
+      (
+        await pool.query<{ us: string }>(
+          `SELECT (floor(extract(epoch FROM approved_at) * 1000000))::bigint::text AS us
+             FROM note_approvals WHERE doc_id = $1 ORDER BY id DESC LIMIT 1`,
+          [id],
+        )
+      ).rows[0].us;
+
+    // Web, one row a page: every cursor carries the approval's time, never the draft's.
+    const seen: any[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      const q = `q=${encodeURIComponent("silver margin")}&limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+      const res = await http(f.member, "GET", `/vaults/${f.vault}/search?${q}`);
+      expect(res.status).toBe(200);
+      seen.push(...res.body.items);
+      cursor = res.body.nextCursor;
+      if (!cursor) break;
+      const c = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+      expect(c.t, `cursor after ${c.d}`).toBe(await approvedUs(c.d));
+    }
+    const byId = new Map(seen.map((i) => [i.docId, i]));
+    expect(byId.get(f.page)?.relPath).toBe("Knowledge base/Pricing/Partner pricing.md");
+    expect(byId.get(f.old)?.relPath).toBe("Knowledge base/Pricing/Partner tiers.md");
+    const webText = JSON.stringify(seen);
+    for (const leak of ["Secret rename", "marmalade", "Tiers.md"]) expect(webText).not.toContain(leak);
+
+    // MCP: names and passages from the approved text only.
+    const { token } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "reader");
+    const m = await mcp(token, "search_notes", { vaultId: f.vault, query: "silver margin" });
+    expect(m.isError, m.raw).toBe(false);
+    const hits = new Map(m.data.results.map((h: any) => [h.docId, h]));
+    expect(hits.get(f.page)).toMatchObject({ title: "Partner pricing", relPath: "Knowledge base/Pricing/Partner pricing.md", access: "published" });
+    expect(hits.get(f.old)).toMatchObject({ title: "Partner tiers", relPath: "Knowledge base/Pricing/Partner tiers.md", access: "published" });
+    for (const leak of ["Secret rename", "marmalade"]) expect(m.raw).not.toContain(leak);
+    const read = await mcp(token, "read_approved_note", { docId: f.old });
+    expect(read.data).toMatchObject({ title: "Partner tiers", relPath: "Knowledge base/Pricing/Partner tiers.md" });
+    expect(read.raw).not.toContain("Secret rename");
+  });
+});
+
+describe("the query never reaches an external embedder a managed space forbids", () => {
+  const EMB_MODEL = "emb-external";
+  const EMB_URL = "https://embeddings.example.test/v1";
+  const DIM = 64;
+
+  async function managedFixture() {
     const f = await fixture();
-    const sections = Array.from({ length: 12 }, (_, i) => `## Kestrel part ${i}\n\nThe kestrel budget line ${i} kestrel kestrel.\n`).join("\n");
+    const hr = await seedFolder(f.vault, null, "HR", "HR");
+    const remote = await f.note("HR/Remote work.md", "# Remote work\n\nCore hours are eleven to three. The heron stipend is six hundred.\n", hr);
+    const sales = await f.note("Sales/Pricing.md", "# Pricing\n\nThe heron discount needs a lead's approval.\n");
+    // The org approves both models; the HR space allows the Ask's model only.
+    await pool.query("INSERT INTO egress_allowlist (org_id, kind, name) VALUES ($1, 'model', $2), ($1, 'model', $3)", [f.org, MODEL, EMB_MODEL]);
+    await pool.query("INSERT INTO managed_folders (folder_id, org_id, allowed_models) VALUES ($1, $2, $3)", [hr, f.org, [MODEL]]);
+    // An external embedder, ready (nothing needs to be embedded for the query to be sent).
+    await pool.query(
+      `INSERT INTO embedding_settings (org_id, enabled, adapter, model, base_url, dim, fingerprint, reembed_required)
+       VALUES ($1, true, 'openai', $2, $3, $4, $5, false)
+       ON CONFLICT (org_id) DO UPDATE SET enabled = true, adapter = 'openai', model = $2, base_url = $3, dim = $4,
+         fingerprint = $5, reembed_required = false`,
+      [f.org, EMB_MODEL, EMB_URL, DIM, fingerprintOf("openai", EMB_MODEL, DIM, EMB_URL)],
+    );
+    const sent: string[] = [];
+    const external: EmbedderFactory = (spec) => {
+      const inner = createHashedEmbedder({ dim: spec.dim, adapter: spec.adapter, model: spec.model, baseUrl: spec.baseUrl, isExternal: true });
+      return { ...inner, embed: async (texts: string[]) => (sent.push(...texts), inner.embed(texts)) };
+    };
+    setQueryEmbedderFactory(external);
+    return { ...f, hr, remote, sales, sent };
+  }
+
+  it("an Ask about a managed page's selection searches by keyword and never calls the external embedder", async (ctx) => {
+    if (!pgv) ctx.skip("needs pgvector (without it no query is ever embedded)");
+    const f = await managedFixture();
+    // Control first, as another person (no managed taint yet): an unmanaged open note IS embedded.
+    const control = await http(f.editor, "POST", `/orgs/${f.org}/ask`, {
+      question: "Explain this from Pricing: The heron discount needs a lead's approval.",
+      vaultId: f.vault,
+      docId: f.sales,
+      selection: "The heron discount needs a lead's approval.",
+    });
+    expect(control.status, JSON.stringify(control.body)).toBe(200);
+    expect(f.sent.length).toBe(1);
+
+    f.sent.length = 0;
+    const selection = "Core hours are eleven to three. The heron stipend is six hundred.";
+    const res = await http(f.member, "POST", `/orgs/${f.org}/ask`, {
+      question: `Explain this from Remote work: ${selection}`,
+      vaultId: f.vault,
+      docId: f.remote,
+      selection,
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(f.sent).toEqual([]);
+    // Keyword retrieval still answered, from the managed page itself.
+    expect(res.body.citations.map((c: any) => c.docId)).toContain(f.remote);
+    const { rows } = await pool.query(
+      "SELECT outcome, reason FROM egress_audit WHERE org_id = $1 AND action = 'embed' AND destination = $2",
+      [f.org, `model:${EMB_MODEL}`],
+    );
+    expect(rows).toEqual([expect.objectContaining({ outcome: "refused", reason: "model_not_approved" })]);
+  });
+
+  it("an agent run that read a managed page keeps its searches off the external embedder", async (ctx) => {
+    if (!pgv) ctx.skip("needs pgvector (without it no query is ever embedded)");
+    const f = await managedFixture();
+    const { token } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "agent");
+    expect((await mcp(token, "search_notes", { vaultId: f.vault, query: "heron discount" })).isError).toBe(false);
+    expect(f.sent.length).toBe(1);
+    expect((await mcp(token, "read_note", { docId: f.remote })).isError).toBe(false);
+    f.sent.length = 0;
+    const after = await mcp(token, "search_notes", { vaultId: f.vault, query: "heron stipend core hours" });
+    expect(after.isError, after.raw).toBe(false);
+    expect(f.sent).toEqual([]);
+    expect(after.data.results.map((h: any) => h.docId)).toContain(f.remote);
+  });
+});
+
+describe("fusion", () => {
+  it("one long page cannot crowd out the others, even past the passage depth (vectors off)", async () => {
+    const f = await fixture();
+    // 60 matching sections in ONE page: more than the 50 chunks the old depth fetched.
+    const sections = Array.from({ length: 60 }, (_, i) => `## Kestrel part ${i}\n\nThe kestrel budget line ${i} kestrel kestrel kestrel.\n`).join("\n");
     const long = await f.note("Kestrel handbook.md", `# Kestrel handbook\n\n${sections}`);
     const short: string[] = [];
     for (let i = 0; i < 5; i++) short.push(await f.note(`Short ${i}.md`, `# Short ${i}\n\nOne line on the kestrel budget, item ${i}.\n`));
     const { live } = await chunkReadingsFor(f.member.userId, f.vault);
-    // Chunk-level ranking alone: the long page takes every top slot.
-    const chunks = await searchChunks({ vaultId: f.vault, query: "kestrel budget", k: 6, live });
-    expect(new Set(chunks.map((h) => h.docId))).toEqual(new Set([long]));
-    // Hybrid: six slots, six pages.
+    // Uncapped, the long page takes all of the first 50 chunks.
+    const uncapped = await searchChunks({ vaultId: f.vault, query: "kestrel budget", k: 50, live });
+    expect(new Set(uncapped.map((h) => h.docId))).toEqual(new Set([long]));
+    // Capped per page in SQL before the limit: every page gets in.
+    const capped = await searchChunks({ vaultId: f.vault, query: "kestrel budget", k: 50, live, perPage: 3 });
+    expect(new Set(capped.map((h) => h.docId))).toEqual(new Set([long, ...short]));
     const r = await hybridSearch({ orgId: f.org, vaultId: f.vault, query: "kestrel budget", k: 6, live });
+    expect(r.vector).toBe("disabled");
     expect(r.pages.map((p) => p.docId).sort()).toEqual([long, ...short].sort());
+    expect(r.total).toBe(6);
     const page = r.pages.find((p) => p.docId === long)!;
     expect(page.passages.length).toBe(3);
     expect(page.passages.every((p) => p.headingPath.includes("Kestrel part"))).toBe(true);
-    expect(r.vector).toBe("disabled");
+  });
+
+  it("counts every matching page in `total`, past the passage depth", async () => {
+    const f = await fixture();
+    const n = 1100; // past the 1000 chunks one passage list returns
+    const { rows } = await pool.query<{ id: string }>(
+      `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by)
+       SELECT u, $1, NULL, NULL, 'Bulk/Page ' || g || '.md', u, $2
+         FROM (SELECT g, gen_random_uuid()::text AS u FROM generate_series(1, $3) g) x
+       RETURNING id`,
+      [f.vault, f.owner.userId, n],
+    );
+    await pool.query(
+      `INSERT INTO note_chunks (doc_id, reading, chunk_id, vault_id, revision, ordinal, heading_path, text, content_hash, start_offset, end_offset)
+       SELECT id, 'live', 'h:1', $1, 'r', 0, 'Page', 'The heron count for this page.', md5(id), 0, 0 FROM unnest($2::text[]) AS u(id)`,
+      [f.vault, rows.map((r) => r.id)],
+    );
+    // A bulk load, as autovacuum would follow it: without stats the planner
+    // takes these tables for one row each and nests loops over them.
+    await pool.query("ANALYZE notes");
+    await pool.query("ANALYZE note_chunks");
+    const { live } = await chunkReadingsFor(f.member.userId, f.vault);
+    const small = await hybridSearch({ orgId: f.org, vaultId: f.vault, query: "heron", k: 10, live });
+    expect(small.pages.length).toBe(10);
+    expect(small.total).toBe(n);
+    const big = await hybridSearch({ orgId: f.org, vaultId: f.vault, query: "heron", k: HYBRID_MAX_PAGES, live });
+    expect(big.pages.length).toBe(HYBRID_MAX_PAGES);
+    expect(big.total).toBe(n);
+    const web = await http(f.member, "GET", `/vaults/${f.vault}/search?q=heron&limit=5`);
+    expect(web.body.total).toBe(n);
   });
 });
 

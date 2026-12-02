@@ -47,7 +47,7 @@ import {
   resolveParentFolder,
 } from "../registry/tree-ops.js";
 import { purgeNoteIndex } from "../index/indexer.js";
-import { hybridSearch, noteTextRanks, pageFaces } from "../index/hybrid-search.js";
+import { hybridSearch, noteTextRanks, pageFaces, publishedFace } from "../index/hybrid-search.js";
 import {
   createKnowledgeQuery,
   KnowledgeQueryError,
@@ -97,6 +97,8 @@ import {
 } from "../knowledge/database-page.js";
 import {
   EgressBlockedError,
+  egressCheck,
+  liveTaint,
   managedMoveCheck,
   mcpFilterFolders,
   mcpFilterReadable,
@@ -1005,13 +1007,14 @@ export async function readApprovedNote(ctx: McpContext, docId: string) {
   }
   const liveRevision = revisionOf(await ctx.docWriter.readContent(note.vault_id, docId));
   const approval = await currentApproval(docId);
-  // A published-only reader gets the name the page had when it was verified.
-  const shownPath = publishedOnly && approval ? publishedRelPath(note.rel_path, approval.relPath) : note.rel_path;
+  // A published-only reader gets the name the page had when it was verified,
+  // never the live one (an approval with no recorded name is named from its text).
+  const face = publishedOnly && approval ? publishedFace(note.rel_path, approval.relPath, approval.content) : null;
   const base = {
     docId,
     vaultId: note.vault_id,
-    title: publishedOnly ? relPathStem(shownPath) : (note.title ?? relPathStem(note.rel_path)),
-    relPath: shownPath,
+    title: face ? face.title : (note.title ?? relPathStem(note.rel_path)),
+    relPath: face ? face.relPath : note.rel_path,
   };
   if (!approval) {
     if (publishedOnly) throw new McpToolError("You do not have access to this note", { code: "forbidden" });
@@ -2424,6 +2427,29 @@ export async function mcpSearchReadings(
   return { live, approved };
 }
 
+/**
+ * May an MCP or Ask query's text go to the workspace's EXTERNAL embedder?
+ * The text can carry managed content: the pages it was built from
+ * (`contextDocIds`, the Ask's open note) and everything this credential's run
+ * has read from managed spaces (`liveTaint`: an agent that read a managed page
+ * and searches with its words). Both are judged like the embedding worker
+ * judges a page (`egressCheck`, `model:<embedder model>`, action `embed`): a
+ * space whose rules do not allow that model keeps the query off it, and the
+ * search carries on by keyword alone. Unmanaged context passes unaudited.
+ * The built-in embedder is never asked about (it sends nothing anywhere).
+ */
+function mayEmbedQueryFor(auth: McpAuth, contextDocIds: string[]) {
+  return async (embedder: { model: string }): Promise<boolean> => {
+    const decision = await egressCheck(
+      { kind: "mcp", auth },
+      contextDocIds,
+      { type: "model", name: embedder.model },
+      { action: "embed", managedFolderIds: await liveTaint(auth), tool: "search_notes" },
+    );
+    return decision.allowed;
+  };
+}
+
 function cutPassage(text: string): string {
   return text.length <= SEARCH_PASSAGE_CHARS ? text : `${text.slice(0, SEARCH_PASSAGE_CHARS).trimEnd()}…`;
 }
@@ -2443,6 +2469,11 @@ export async function searchNotes(
   vaultId: string,
   query: string,
   k = 10,
+  /**
+   * Pages whose text the query may carry: the Ask's open note, whose selection
+   * and name its chips put in the question (see {@link mayEmbedQueryFor}).
+   */
+  opts: { contextDocIds?: string[] } = {},
 ) {
   await requireVaultInScope(ctx.auth, vaultId);
   const limit = Number.isFinite(k) && k > 0 ? Math.min(Math.trunc(k), 50) : 10;
@@ -2455,6 +2486,7 @@ export async function searchNotes(
     live,
     approved,
     approvedFirst: true,
+    mayEmbedQuery: mayEmbedQueryFor(ctx.auth, opts.contextDocIds ?? []),
     // Pages whose passages are not written yet still match on the note index.
     pageLists: [await noteTextRanks({ vaultId, query, docIds: live, k: 50 })],
   });

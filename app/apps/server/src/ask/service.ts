@@ -753,7 +753,12 @@ export async function runAsk(
     // 2. Retrieval, as the caller, through search_notes' gates.
     let hits: Array<{ docId: string; access?: "live" | "published" }>;
     try {
-      hits = (await reads.searchNotes(ctx, input.vaultId, input.question, limits.retrievalK)) as Array<{
+      // The open note goes along as the question's context: a selection chip
+      // puts its text and name in the question, so it must not reach an
+      // external embedder its space does not allow.
+      hits = (await reads.searchNotes(ctx, input.vaultId, input.question, limits.retrievalK, {
+        contextDocIds: input.docId ? [input.docId] : [],
+      })) as Array<{
         docId: string;
         access?: "live" | "published";
       }>;

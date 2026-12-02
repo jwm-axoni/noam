@@ -308,15 +308,26 @@ describe("retrieval evals", () => {
           }
           cells[entry] = "pass";
         }
-        // Vector search over the same chunks: never the page, by any meaning.
-        if (vectorsOn && c.entryPoints.includes("chunks")) {
-          for (const i of c.askers) {
-            const run = await vectorSearch({ userId: ws.people[i].userId, orgId: ws.orgId, vaultId: ws.vaultId }, c.query, chunkEmbedder.factory);
-            expect(leaks(run, forbidden, c.query), `${c.id} ${c.kind} via vectors as ${ws.names[i]}`).toEqual([]);
-          }
-          cells.vectors = "pass";
-        }
         permissions.push({ id: c.id, label: c.label, cells });
+      }
+    },
+    SLOW,
+  );
+
+  it(
+    "never retrieves a page the asker cannot reach by vector either",
+    async (ctx) => {
+      // Skipped, never silently passed, on a server without pgvector.
+      if (!vectorsOn) ctx.skip("needs pgvector");
+      for (const c of PERMISSION_CASES) {
+        if (!c.entryPoints.includes("chunks")) continue;
+        const forbidden = { ids: docsOf(c.forbiddenPages), text: c.forbiddenText };
+        for (const i of c.askers) {
+          const run = await vectorSearch({ userId: ws.people[i].userId, orgId: ws.orgId, vaultId: ws.vaultId }, c.query, chunkEmbedder.factory);
+          expect(leaks(run, forbidden, c.query), `${c.id} ${c.kind} via vectors as ${ws.names[i]}`).toEqual([]);
+        }
+        const row = permissions.find((p) => p.id === c.id);
+        if (row) row.cells.vectors = "pass";
       }
     },
     SLOW,
