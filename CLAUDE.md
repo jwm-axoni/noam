@@ -2564,8 +2564,10 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   heartbeat, takeover after expiry), batches of `EMBEDDINGS_BATCH_SIZE` with a pause between, chunk state
   in `note_chunks.embedding_state` (pending | embedded | egress_blocked | failed, attempts, next retry,
   error code); each vector write AND each failure or egress mark is fenced, in the same statement, on an
-  UNEXPIRED lease (judged by `clock_timestamp()`, never the transaction's `now()`, so a write that waited on the
-  settings lock cannot pass on its start time), the settings' generation and fingerprint, and the chunk's `content_hash` (a failure also on
+  UNEXPIRED lease (judged by ONE `clock_timestamp()` reading per statement, never the transaction's `now()`, so a
+  write that waited on a lock cannot pass on its start time; a chunk write first holds the job row FOR SHARE with a
+  live lease, and the release locks the job row before it reads the clock; a claim takes a lease that ran out
+  while its insert waited), the settings' generation and fingerprint, and the chunk's `content_hash` (a failure also on
   its attempt count), behind the settings row locked FOR SHARE (`fencedWrite`; a settings change holds it FOR
   UPDATE while it resets the chunks, so the two serialize, settings row first), and right before every embed
   call the worker re-reads all of it (`stillCurrent`), so switching off or to another embedder between batches
@@ -2579,9 +2581,12 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   with the `system` principal, action `embed`, migration 064 widens `egress_audit`'s checks): a managed
   page whose spaces do not allow the model is never sent, its chunks are `egress_blocked` (keyword-only)
   with one refused audit row per group, and are looked at again only when the egress rules or the model
-  change (`embedding_policy_key`) or after 6 h. That key is read BEFORE the decision: a refusal is marked (and
-  stamped) only while the rules still hash to it, and `stillCurrent` re-reads it, so an allowlist edit between
-  the decision and the send has the batch judged again instead of sending or blocking it on the old rules. Vectors live ONCE, as JSONB in `note_chunks.embedding`;
+  change (`embedding_policy_key`, the md5 of a JSON array, so a space's `null` list is never `["*"]` or `[]`) or
+  after 6 h. The key and every decision are read in ONE REPEATABLE READ snapshot, so the key is the rules that
+  decided: a refusal is marked (and stamped) only while the rules still hash to it, and `stillCurrent` re-reads
+  it, so an allowlist edit after the decision, or an edit and its undo around it, has the batch judged again
+  instead of sending or blocking it on rules that no longer hold. Known gap: the key does not cover a page MOVING
+  into a managed folder between the decision and the send. Vectors live ONCE, as JSONB in `note_chunks.embedding`;
   with pgvector (`index/vector-index.ts`, installed by migration 064 when it can be, else swallowed) each
   fingerprint gets a partial HNSW index on `(embedding::text)::halfvec(<dim>)` built CONCURRENTLY, one builder
   at a time (`pg_try_advisory_lock` per index, the others poll; a BLOCKING advisory wait would hold a snapshot
