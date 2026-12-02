@@ -99,3 +99,38 @@ describe("locateSection", () => {
     expect(locateSection(text, { headingPath: "Guide › Equipment", blockId: null, excerpt: null })).toBeNull();
   });
 });
+
+describe("locateSection, review round 1", () => {
+  it("finds a heading with closing hashes, named as the server's chunker names it", () => {
+    const text = "# Guide\n\n## Equipment ##\n\nEveryone gets a laptop.\n";
+    const spot = locateSection(text, { headingPath: "Guide › Equipment", blockId: null, excerpt: "Everyone gets a laptop." });
+    expect(spot?.scrollTo).toBe(text.indexOf("## Equipment"));
+    expect(spot?.lit).not.toBeNull();
+  });
+
+  it("picks the repeated heading whose passage the excerpt quotes, not the first one", () => {
+    const text = "# Plan\n\n## Notes\n\nFirst notes about budgets.\n\n## Other\n\nx\n\n## Notes\n\nSecond notes about hiring.\n";
+    const second = text.lastIndexOf("## Notes");
+    const spot = locateSection(text, { headingPath: "Plan › Notes", blockId: null, excerpt: "Second notes about hiring." });
+    expect(spot?.scrollTo).toBe(second);
+    expect(spot?.lit?.from).toBe(text.indexOf("Second notes"));
+    // With no excerpt to tell them apart, the first one.
+    expect(locateSection(text, { headingPath: "Plan › Notes", blockId: null, excerpt: null })?.scrollTo).toBe(text.indexOf("## Notes"));
+  });
+
+  it("lights nothing when the passage changed after its first 40 characters", () => {
+    const now = "# Guide\n\n## Equipment\n\nEveryone gets a laptop and one monitor, shipped to your home before the first week.\n";
+    const quoted = "Everyone gets a laptop and one monitor, shipped to your home before your first day.";
+    const spot = locateSection(now, { headingPath: "Guide › Equipment", blockId: null, excerpt: quoted });
+    expect(spot).toEqual({ scrollTo: now.indexOf("## Equipment"), lit: null });
+  });
+
+  it("matches a cut excerpt (ending in an ellipsis) and one that runs across a paragraph and a list", () => {
+    const text = "# Guide\n\n## Equipment\n\nEveryone gets a laptop and one monitor.\n\n- a dock\n- a headset\n\nMore.\n";
+    const excerpt = passageExcerpt("Everyone gets a laptop and one monitor.\n\n- a dock\n- a headset");
+    const spot = locateSection(text, { headingPath: "Guide › Equipment", blockId: null, excerpt });
+    expect(spot?.lit).toEqual({ from: text.indexOf("Everyone"), to: text.indexOf("a headset") + "a headset".length });
+    const cut = locateSection(text, { headingPath: "Guide › Equipment", blockId: null, excerpt: "Everyone gets a laptop and…" });
+    expect(cut?.lit).toEqual({ from: text.indexOf("Everyone"), to: text.indexOf("monitor.") + "monitor.".length });
+  });
+});

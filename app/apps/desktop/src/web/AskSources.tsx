@@ -13,7 +13,9 @@ import {
   moveFocus,
   opensFromKey,
   popoverPosition,
+  scrollToShow,
   sourceClick,
+  tabBeside,
   type CitedSection,
   type SectionTarget,
   type SectionsMode,
@@ -34,13 +36,26 @@ function useSectionsMode(): SectionsMode {
 }
 
 /**
- * A source's sections popover is portalled to `<body>`: the surfaces that
- * close on a press or Esc outside themselves (the floating card, the box
- * under a selection) treat it as inside.
+ * A source's sections popover is portalled to `<body>`. A surface that closes
+ * on a press outside itself (the floating card, the box under a selection)
+ * treats a press in the popover of one of ITS OWN sources as inside; another
+ * surface's popover (the rail's, for the selection box) stays outside.
+ * (Escape needs nothing: while a popover is open it takes Escape first.)
  */
-export function inSourceSections(target: EventTarget | null): boolean {
+export function inSourceSections(target: EventTarget | null, surface: Element | null | undefined): boolean {
   const el = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
-  return !!el?.closest(".web-ask-secs");
+  const owner = el?.closest<HTMLElement>("[data-sections-for]")?.dataset.sectionsFor;
+  if (!owner || !surface) return false;
+  return [...surface.querySelectorAll<HTMLElement>("[data-sections-trigger]")].some((t) => t.dataset.sectionsTrigger === owner);
+}
+
+const TAB_STOPS = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** The page's tab order, visible stops only, the sections popovers left out. */
+function tabStops(): HTMLElement[] {
+  return [...document.querySelectorAll<HTMLElement>(TAB_STOPS)].filter(
+    (el) => el.tabIndex >= 0 && el.getClientRects().length > 0 && !el.closest(".web-ask-secs"),
+  );
 }
 
 /** Open `docId` at `target`: the page (or the open one) lands on the section once its editor has the text. */
@@ -79,6 +94,7 @@ export function useSourceSections(o: SourceSectionsOptions) {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
   const items = useRef<(HTMLButtonElement | null)[]>([]);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const [focusAt, setFocusAt] = useState<number | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const quietFocus = useRef(false);
@@ -126,9 +142,24 @@ export function useSourceSections(o: SourceSectionsOptions) {
   useEffect(() => {
     if (!open || focusAt === null) return;
     if (mode === "popover" && !pos) return;
-    items.current[focusAt]?.focus({ preventScroll: true });
+    showItem(focusAt);
     setFocusAt(null);
   }, [open, pos, mode, focusAt]);
+
+  // While open, Escape is the popover's: it closes it and gives focus back to
+  // its source before any surface's own Escape (the card, the selection box)
+  // can see the key. Closed, Escape is left exactly as it was.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open]);
 
   // A press outside closes it; so does a scroll or a resize under a floating one (its place would be stale).
   useEffect(() => {
@@ -146,6 +177,14 @@ export function useSourceSections(o: SourceSectionsOptions) {
     };
   }, [open, mode]);
 
+  /** Focus a section, scrolling a tall list just enough to show it (never the page). */
+  const showItem = (i: number) => {
+    const el = items.current[i];
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const list = listRef.current;
+    if (list) list.scrollTop = scrollToShow({ top: el.offsetTop, bottom: el.offsetTop + el.offsetHeight }, list.scrollTop, list.clientHeight);
+  };
   const pick = (s: CitedSection) => {
     close();
     o.onSection(s.target);
@@ -164,6 +203,7 @@ export function useSourceSections(o: SourceSectionsOptions) {
           ref: (el: HTMLButtonElement | null) => {
             triggerRef.current = el;
           },
+          "data-sections-trigger": id,
           "aria-haspopup": "menu" as const,
           "aria-expanded": open,
           "aria-controls": open ? id : undefined,
@@ -177,9 +217,6 @@ export function useSourceSections(o: SourceSectionsOptions) {
             if (opensFromKey(e.key)) {
               e.preventDefault();
               show(0);
-            } else if (e.key === "Escape" && open) {
-              e.preventDefault();
-              close();
             }
           },
           onClick: () => {
@@ -192,7 +229,7 @@ export function useSourceSections(o: SourceSectionsOptions) {
         };
 
   const list = (
-    <>
+    <div ref={listRef} className="web-ask-secs-list">
       {o.sections.map((s, i) => (
         <button
           key={s.key}
@@ -208,12 +245,14 @@ export function useSourceSections(o: SourceSectionsOptions) {
             const next = moveFocus(i, count, e.key);
             if (next !== null) {
               e.preventDefault();
-              items.current[next]?.focus();
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              close(true);
+              showItem(next);
             } else if (e.key === "Tab") {
+              // The popover sits at the end of the page: Tab goes on from the source's own place.
+              e.preventDefault();
+              const stops = tabStops();
+              const to = tabBeside(stops.length, stops.indexOf(triggerRef.current as HTMLElement), e.shiftKey);
               close();
+              if (to !== null) stops[to].focus();
             }
           }}
         >
@@ -226,7 +265,7 @@ export function useSourceSections(o: SourceSectionsOptions) {
           {s.quote && <span className="web-ask-sec-quote">{s.quote}</span>}
         </button>
       ))}
-    </>
+    </div>
   );
 
   const popover: ReactNode =
@@ -236,6 +275,7 @@ export function useSourceSections(o: SourceSectionsOptions) {
             ref={popRef}
             id={id}
             className="web-ask-secs is-pop"
+            data-sections-for={id}
             role="menu"
             aria-label={o.label}
             style={pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }}
@@ -257,7 +297,7 @@ export function useSourceSections(o: SourceSectionsOptions) {
 
   const inline: ReactNode =
     open && mode === "inline" && count > 0 ? (
-      <div ref={popRef} id={id} className="web-ask-secs is-inline" role="menu" aria-label={o.label} onBlur={leaves}>
+      <div ref={popRef} id={id} className="web-ask-secs is-inline" data-sections-for={id} role="menu" aria-label={o.label} onBlur={leaves}>
         {list}
       </div>
     ) : null;

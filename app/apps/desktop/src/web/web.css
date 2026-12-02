@@ -6009,8 +6009,23 @@ a.web-home-tile:focus-visible,
   background: var(--bg-surface);
   box-shadow: var(--shadow-lg);
   font-size: 13px;
+  /* Never taller than the window: the sections scroll inside, the head and foot stay. */
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+}
+.web-ask-secs-list {
+  position: relative;
+}
+.web-ask-secs.is-pop .web-ask-secs-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .web-ask-secs-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -6095,6 +6110,7 @@ a.web-home-tile:focus-visible,
   overflow-wrap: anywhere;
 }
 .web-ask-secs-foot {
+  flex: none;
   margin: 0;
   padding: 6px 12px 2px;
   color: var(--text-tertiary);

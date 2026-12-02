@@ -154,7 +154,7 @@ export function PageAsk({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || inSourceSections(e.target)) return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
       onOpenChange(false);
       pillRef.current?.focus();
@@ -162,7 +162,7 @@ export function PageAsk({
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
-      if (cardRef.current?.contains(target) || pillRef.current?.contains(target) || inSourceSections(target)) return;
+      if (cardRef.current?.contains(target) || pillRef.current?.contains(target) || inSourceSections(target, cardRef.current)) return;
       onOpenChange(false);
     };
     // Capture: the card is on top, so its Esc wins over the drawer's.
@@ -309,10 +309,6 @@ export function PageAsk({
                   onApply={() => void applyAskTurn(editHandle, t).then((p) => asks.patch(key, t.id, p))}
                   onReject={() => asks.patch(key, t.id, { changes: "rejected", error: undefined })}
                   canApply={editable}
-                  onJumpHere={() => {
-                    // The sheet covers the page below 700 px: it steps aside so the passage shows.
-                    if (window.matchMedia?.(PAGE_ASK_PHONE_QUERY).matches) onOpenChange(false);
-                  }}
                 />
               ))}
               <div ref={endRef} />

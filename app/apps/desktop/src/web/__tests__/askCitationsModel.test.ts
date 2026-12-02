@@ -5,9 +5,10 @@ import {
   citedSections,
   moveFocus,
   opensFromKey,
-  partsLabel,
   placeOf,
   popoverPosition,
+  scrollToShow,
+  tabBeside,
   sectionsFoot,
   sectionsHead,
   sourceClick,
@@ -26,7 +27,8 @@ const cite = {
   passages: [
     { headingPath: "Remote work › Working from another country", blockId: "abroad", excerpt: "You can work from another country for up to 30 days." },
     { headingPath: "Remote work › Equipment › Shipping", blockId: null, excerpt: "Everyone gets a laptop." },
-    { headingPath: "Remote work › Working from another country", blockId: "abroad", excerpt: "duplicate" },
+    // The same section and quote again: listed once.
+    { headingPath: "Remote work › Working from another country", blockId: "abroad", excerpt: "You can work from another country for up to 30 days." },
     { headingPath: "Remote work", blockId: null, excerpt: "  " },
   ],
 };
@@ -56,16 +58,12 @@ describe("how a source reads", () => {
     expect(placeOf("Root.md")).toBeNull();
     expect(sectionsHead("chip", cite)).toEqual({ name: "Remote work", approved: true, aside: "HR · Policies" });
     expect(sectionsHead("card", { title: "Remote work", approved: true })).toEqual({ name: "Sections used", approved: false, aside: "Remote work" });
-    expect(sectionsHead("here", cite)).toEqual({ name: "On this page", approved: false, aside: null });
   });
 
   it("says in the foot what a click does", () => {
     expect(sectionsFoot("chip", true)).toBe("Approved version · click a section to jump there");
     expect(sectionsFoot("chip", false)).toBe("Click a section to jump there");
     expect(sectionsFoot("card", true)).toBeNull();
-    expect(sectionsFoot("here", false)).toBe("Click a section to jump to that part");
-    expect(partsLabel(1)).toBe("1 part used");
-    expect(partsLabel(2)).toBe("2 parts used");
   });
 
   it("gives Home's cards their sections", () => {
@@ -126,5 +124,45 @@ describe("the excerpt contract", () => {
     expect(long.length).toBeLessThanOrEqual(EXCERPT_MAX_CHARS);
     expect(long.endsWith("word…")).toBe(true);
     expect(passageExcerpt("![](a.png)")).toBeNull();
+  });
+});
+
+describe("review round 1", () => {
+  it("keeps two same-named sections whose excerpts differ", () => {
+    const twins = citedSections({
+      passages: [
+        { headingPath: "Plan › Notes", blockId: null, excerpt: "First notes." },
+        { headingPath: "Plan › Notes", blockId: null, excerpt: "Second notes." },
+        { headingPath: "Plan › Notes", blockId: null, excerpt: "Second notes." },
+      ],
+    });
+    expect(twins.map((s) => s.quote)).toEqual(["“First notes.”", "“Second notes.”"]);
+  });
+
+  it("shows a heading's Markdown as plain words", () => {
+    expect(citedSections({ passages: [{ headingPath: "Plan › The **big** `idea`", blockId: null, excerpt: null }] })[0].label).toBe("The big idea");
+  });
+
+  it("cuts the excerpt in one pass however many unmatched brackets the text holds", () => {
+    for (const bad of ["<".repeat(200_000), "[".repeat(200_000), "<!--".repeat(50_000), "[a](".repeat(50_000), "%%".repeat(1) + "x".repeat(200_000), "| --- ".repeat(40_000) + "x"]) {
+      const t = performance.now();
+      passageExcerpt(bad);
+      expect(performance.now() - t).toBeLessThan(300);
+    }
+  });
+});
+
+describe("leaving and scrolling the sections", () => {
+  it("Tab and Shift+Tab continue from the source's place in the page, not from the end of it", () => {
+    expect(tabBeside(10, 4, false)).toBe(5);
+    expect(tabBeside(10, 4, true)).toBe(3);
+    expect(tabBeside(10, 9, false)).toBeNull();
+    expect(tabBeside(10, 0, true)).toBeNull();
+    expect(tabBeside(10, -1, false)).toBeNull();
+  });
+  it("scrolls a tall list just enough to show the focused section", () => {
+    expect(scrollToShow({ top: 400, bottom: 460 }, 0, 300)).toBe(160);
+    expect(scrollToShow({ top: 20, bottom: 80 }, 100, 300)).toBe(20);
+    expect(scrollToShow({ top: 120, bottom: 180 }, 100, 300)).toBe(100);
   });
 });

@@ -17,7 +17,10 @@ Where each decision lives:
   (tests `src/web/__tests__/askCitationsModel.test.ts`).
 - Where a section is on the page: the pure `app/apps/desktop/src/lib/editor/sectionTarget.ts`
   (tests `src/lib/editor/sectionTarget.test.ts`). It finds the section by block id first, then by heading trail,
-  over the shared block parser `@noam/contracts/blocks`.
+  over the shared block parser `@noam/contracts/blocks`. A heading is named by the server chunker's own
+  `headingText` (re-exported beside the excerpt in `@noam/contracts/excerpt`), so `## Equipment ##` reads
+  `Equipment` on both sides. Of several headings with the same trail, the one whose passage the excerpt quotes
+  wins. The passage is lit only while the WHOLE excerpt (its ellipsis aside) is still its text.
 - The scroll and the light: `lib/editor/sectionJump.ts`, decorations and a scroll only. It is on the live editor,
   the reading view and a knowledge base page's Published side.
 - The drawing: `src/web/AskSources.tsx`, used by `AskShared.tsx` (rail and card chips) and `HomeAsk.tsx` (cards).
@@ -46,12 +49,32 @@ check (`app/apps/desktop/scripts/web-e2e-layout.mjs`).
 | Rail panel, sections of "Working from home" | [built-rail-1280.png](built-rail-1280.png), dark [built-rail-popover-dark-1280.png](built-rail-popover-dark-1280.png) | [built-rail-390.png](built-rail-390.png) |
 | Floating page card | [built-card-1280.png](built-card-1280.png) | [built-card-390.png](built-card-390.png) |
 | Home's source cards | [built-home-1280.png](built-home-1280.png) | [built-home-390.png](built-home-390.png) |
+| A source of eight sections in a 520 px window (the list scrolls inside) | [built-rail-tall-1280.png](built-rail-tall-1280.png) | |
 | The destination, passage lit (a knowledge base page's Published side) | [built-destination-1280.png](built-destination-1280.png), dark [built-destination-dark-1280.png](built-destination-dark-1280.png) | [built-destination-390.png](built-destination-390.png) |
 
 Browser proof: `app/apps/desktop/scripts/web-e2e-ask-citations.mjs`. It covers hover, Tab/Enter/arrows/Esc, a
 click and a tap through to the page, the block id that is gone (found by its heading), a section that no longer
-exists (the page opens at its top, with no error), a page cited whole (no popover), the open page's own parts,
-reduced motion, and the 390 px taps.
+exists (the page opens at its top, with no error), a page cited whole (no popover), reduced motion, and the 390 px
+taps. Since review round 1 it also covers:
+
+- Escape on a chip or inside its popover in the floating card and in the selection box. It closes the popover
+  only and gives focus back to the chip; a second Escape closes the card as before.
+- A press in the rail's popover still counts as outside the selection box.
+- Tab and Shift+Tab from inside a popover go on from the chip's place in the page.
+- An eight-section popover in a 520 px window.
+
+### Side by side
+
+Each image is a frame of the picked mockup on the left, beside the whole built screen on the right:
+
+| Place | Image |
+|---|---|
+| Rail panel | [side-by-side-rail.png](side-by-side-rail.png) |
+| Floating page card | [side-by-side-card.png](side-by-side-card.png) |
+| Home's source cards | [side-by-side-home.png](side-by-side-home.png) |
+| After a click | [side-by-side-destination.png](side-by-side-destination.png) |
+| Phone (the card's sheet) | [side-by-side-phone.png](side-by-side-phone.png) |
+| Dark (rail popover) | [side-by-side-dark.png](side-by-side-dark.png) |
 
 ## Parity list
 
@@ -67,11 +90,12 @@ reduced motion, and the 390 px taps.
 | 6 | A click on the chip itself goes to the best section | Built (the server's first passage) |
 | 7 | A click on a section goes to that section | Built |
 | 8 | A page cited whole has no popover; a click opens it at the top | Built |
-| 9 | Keyboard: focusing a chip shows the popover; arrows walk it | Built. Tab focuses the chip and shows it. Enter, Space or Down moves into the list (`role="menu"`). Up and Down wrap, Home and End jump, Esc closes and gives focus back, Tab leaves |
-| 10 | Floating card: the popover opens upward near the card's foot | Built, inside the card |
+| 9 | Keyboard: focusing a chip shows the popover; arrows walk it | Built. Tab focuses the chip and shows it. Enter, Space or Down moves into the list (`role="menu"`). Up and Down wrap, and Home and End jump, scrolling a tall list just enough. While a popover is open, Escape is its own: it closes the popover and gives focus back to the chip before the card or the selection box sees the key. Tab and Shift+Tab from inside it close it and go on from the chip's place in the page |
+| 10 | Floating card: the popover opens upward near the card's foot | Built, inside the card. A popover is never taller than the window less 16 px: its sections scroll inside it, and its head and foot stay |
 | 11 | Phone: the first tap opens the sections in place under the chip, with a ⌃ on the chip; a tap on a section jumps | Built. **Differs:** the list takes its own line right after the tapped chip, so the chips after it in the same row move below the list. The mockup keeps that row's other chips above it. A second tap on the chip opens the page at its top, as the brief asked. The sheet steps aside when the jump is within the open page |
 | 12 | Home: hovering a card shows "Sections used" with the page beside it, to the left of the card | Built. Below 700 px the list opens under the card |
 | 13 | Dark | Built (theme tokens; checked with the system's dark mode) |
+| 13a | Phone card header: Start over · Close | **Differs:** the built sheet shows Start over · Open in panel ↗. That header is today's product, and this change leaves it alone; the mockup's Close is not part of option B's change |
 
 ### After a click (`destination.png`)
 
@@ -79,7 +103,7 @@ reduced motion, and the 390 px taps.
 |---|---|---|
 | 14 | The page opens scrolled so the section's heading sits just under the top bar | Built, with a difference. **Differs:** in the web app the page's head (cover, title, byline, the knowledge base step strip) stays above a body that scrolls in its own box. That is how the page column already works, and this change leaves it alone. So the heading lands at the top of the body, under the head, not right under the top bar |
 | 15 | The passage lit in a soft accent wash with a bar on its left, fading over about 2 s | Built: lit at once, fading from 0.4 s to 2.2 s, then removed. **Differs:** the wash has square corners. It is drawn on the passage's lines as one gradient, so a line's corners cannot be rounded |
-| 16 | Found by `blockId`, else the heading trail, else the page's top | Built (`locateSection`). The passage is lit only while its text is still on the page (matched by the excerpt). A changed passage scrolls to its heading, unlit |
+| 16 | Found by `blockId`, else the heading trail, else the page's top | Built (`locateSection`). The passage is lit only while the whole excerpt is still its text. A changed passage scrolls to its heading, unlit |
 | 17 | A section that no longer exists: the page opens at its top, with no error or toast | Built |
 | 18 | Knowledge base pages open on the side the reader sees; the jump works on that side's text | Built: the Published side gets the same jump |
 | 19 | Reduced motion: the wash shows and goes without a fade | Built |
@@ -87,17 +111,17 @@ reduced motion, and the 390 px taps.
 
 ### Beyond the mockup
 
-- **The open page's own sections.** The brief asked for these, and option B leaves them out (the open page is not
-  listed as a source). When the answer cites sections of the page you are on, a quiet "On this page · 2 parts used"
-  chip comes before "Also looked at". Its popover lists them, and a section scrolls within the page.
-  **Known gap:** today's server sends the open note whole and cites it by its source id, so its citation has no
-  passages and this chip does not appear with real answers yet. The browser run proves it with a scripted answer.
-  Making it real would mean sending the open note as passages, which changes the prompt, so it is out of scope here.
+- **Not built: jumping within the open page.** The server sends the open note whole and cites it by its source id,
+  so its citation never carries sections, and a chip for it could never appear in real use. Sending the open note
+  as passages would change the prompt, which this change does not do. The open page stays out of the sources list,
+  as before.
 - **The excerpt contract** (`@noam/contracts/excerpt`) is shared by the server, which cuts the excerpt, and the
   web, which matches a block's text against it to light the passage.
 - **Ask on a selection** uses the same chips, so its "Used" chips get the sections too. The selection box and the
-  floating card treat the portalled popover as inside themselves (`inSourceSections`), so a click there is not an
-  outside click.
+  floating card treat a press in the popover of one of THEIR OWN sources as inside (`inSourceSections`), so a click
+  there is not an outside click. Another surface's popover (the rail's, for the selection box) is still outside.
+- **The excerpt is cut in linear time.** Every cleanup step scans its input once (no pattern rescans a line from
+  each unmatched bracket), and both sides read at most `EXCERPT_SCAN_CHARS` (8000) of a passage or block.
 - **The jump never moves the caret or the selection**, so a teammate sees nothing. It keeps scrolling to the
   section for up to 1.2 s while images and tables take their height, and stops as soon as the reader scrolls,
   types or touches the page.

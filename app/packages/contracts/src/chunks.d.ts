@@ -54,3 +54,6 @@ export declare function embeddingTextOf(headingPath: string[], text: string): st
 export declare function chunkHash(str: string): string;
 export declare function frontmatterMetadata(frontmatterText: string): ChunkMetadata;
 export declare function chunkMarkdown(text: string, opts?: ChunkOptions): ChunkedNote;
+
+/** A heading block's text as heading paths name it (markers, closing hashes and `^id` anchors removed). */
+export declare function headingText(block: import("./blocks.js").Block): string;

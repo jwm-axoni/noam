@@ -228,7 +228,13 @@ function stripAnchors(text, kind = "paragraph") {
   return out.join("\n").replace(/\n{2,}$/g, "\n").trim();
 }
 
-function headingText(block) {
+/**
+ * A heading block's text as every heading path names it: the `#` markers, a
+ * closing `##` run and `^id` anchors gone, a setext heading's lines joined.
+ * The web finds a cited section by comparing its own headings through this
+ * same function (`@noam/contracts/excerpt` re-exports it).
+ */
+export function headingText(block) {
   const lines = block.text.split(/\r?\n/);
   if (ATX_PREFIX_RE.test(lines[0])) {
     return stripAnchors(lines[0].replace(ATX_PREFIX_RE, "").replace(ATX_CLOSE_RE, ""));

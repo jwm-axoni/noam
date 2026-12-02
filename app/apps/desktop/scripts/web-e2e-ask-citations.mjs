@@ -14,13 +14,19 @@
 //      - the knowledge base's "Working from home", two sections (one found by
 //        its heading trail after its block id is gone);
 //      - "Expense reimbursement", a section that no longer exists;
-//      - "Get a laptop", cited whole (no sections, no popover);
-//      - the open page "Remote work", two of its own sections.
+//      - "Get a laptop", cited whole (no sections, no popover).
+//    A question about "every section" cites eight sections of one page (a
+//    popover taller than a short window).
 // 3. Drives the rail panel, the floating card and Home at 1280 px (hover,
 //    keyboard, click through), then the card, the rail and Home at 390 px by
 //    touch, and checks at each destination that the section's heading sits at
 //    the top of the page column and the passage is lit, then fades.
-//    Reduced motion: lit with no animation.
+//    Reduced motion: lit with no animation. Review round 1: Escape inside the
+//    floating card's and the selection box's popover closes only the popover,
+//    the rail's popover is still "outside" the selection box, Tab and
+//    Shift+Tab from inside a popover go on from the chip's place in the page,
+//    and a popover in a 520 px window scrolls inside itself.
+//    WEB_E2E_SOFT=1 reports every failed check instead of stopping at the first.
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
 // Fails on any uncaught page error or console error.
 // Saves the built-*.png screenshots to WEB_E2E_SHOTS (default the repo's
@@ -58,9 +64,25 @@ if (!existsSync(join(WEB_APP_DIR, "index.html"))) {
   process.exit(1);
 }
 
+const SOFT = process.env.WEB_E2E_SOFT === "1";
+let softFailures = 0;
 function check(name, ok, detail = "") {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
-  if (!ok) throw new Error(`check failed: ${name}${detail ? ` (${detail})` : ""}`);
+  if (ok) return;
+  if (SOFT) softFailures++;
+  else throw new Error(`check failed: ${name}${detail ? ` (${detail})` : ""}`);
+}
+
+/** A group of steps: under WEB_E2E_SOFT a step that throws is one more failure, and the run goes on. */
+async function step(name, fn) {
+  try {
+    await fn();
+  } catch (e) {
+    if (!SOFT) throw e;
+    softFailures++;
+    console.log(`FAIL  ${name} (threw: ${String(e.message).split("\n").slice(0, 4).join(" / ")})`);
+    if (process.env.WEB_E2E_DEBUG) console.log(e.stack);
+  }
 }
 
 function run(args) {
@@ -176,15 +198,15 @@ try {
     },
     { docId: ids.laptop, title: "Get a laptop", relPath: paths.laptop, revision: "r3", approved: false, headingPath: null, blockId: null, passages: [] },
   ];
-  const here = {
-    docId: ids.remote,
-    title: "Remote work",
-    relPath: paths.remote,
-    revision: "r4",
-    approved: true,
-    headingPath: "Remote work › Equipment",
-    blockId: null,
-    passages: [sec("Remote work", ["Equipment"], null, sectionText(remoteText, "Equipment")), sec("Remote work", ["Core hours"], null, sectionText(remoteText, "Core hours"))],
+  // Eight sections of one page: the five the page has and three that are gone.
+  const tall = {
+    ...citations[0],
+    passages: [
+      ...["The short version", "Agreeing your days", "Equipment", "Working from another country", "While you're at home"].map((h) =>
+        sec("Working from home", [h], null, sectionText(published, h)),
+      ),
+      ...["Desk booking", "Internet allowance", "Travel to the office"].map((h) => ({ headingPath: `Working from home › ${h}`, blockId: null, excerpt: `${h} is described here in a few words.` })),
+    ],
   };
   const answer =
     "You can work from abroad for up to **20 working days** a year, see [[Working from home]]. The company pays once for your equipment, and [[Expense reimbursement]] covers the claim. [[Get a laptop]] covers the laptop.";
@@ -195,7 +217,7 @@ try {
     await page.route("**/api/orgs/*/ask", async (route) => {
       const body = route.request().postDataJSON();
       asks.push(body);
-      const cites = body.docId === ids.remote ? [here, ...citations] : citations;
+      const cites = /every section/.test(body.question) ? [tall] : citations;
       return route.fulfill({ json: { answer, model: MODEL, citations: cites } });
     });
   }
@@ -251,6 +273,32 @@ try {
   }
   // The web's page column keeps the page's head (cover, title, byline) above the body, which scrolls in its own box:
   // the section lands at the top of that box, under the head and the top bar.
+  /** Select `text` in the open note with the mouse (as web-e2e-select-ask.mjs does). */
+  async function selectText(pg, text) {
+    const r = await pg.evaluate((needle) => {
+      const root = document.querySelector(".editor-host .cm-content");
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const i = n.data.indexOf(needle);
+        if (i === -1) continue;
+        n.parentElement.scrollIntoView({ block: "center" });
+        const range = document.createRange();
+        range.setStart(n, i);
+        range.setEnd(n, i + needle.length);
+        const rects = [...range.getClientRects()];
+        const a = rects[0];
+        const b = rects[rects.length - 1];
+        return { x1: a.left + 1, y1: a.top + a.height / 2, x2: b.right - 1, y2: b.top + b.height / 2 };
+      }
+      return null;
+    }, text);
+    if (!r) throw new Error(`text not on screen: ${text}`);
+    await pg.mouse.move(r.x1, r.y1);
+    await pg.mouse.down();
+    await pg.mouse.move((r.x1 + r.x2) / 2, r.y2, { steps: 4 });
+    await pg.mouse.move(r.x2, r.y2, { steps: 4 });
+    await pg.mouse.up();
+  }
   const underBar = (s) => s.top >= Math.max(s.barBottom, s.boxTop) - 2 && (s.top <= Math.max(s.barBottom, s.boxTop) + 90 || s.atEnd);
 
   mkdirSync(SHOTS, { recursive: true });
@@ -287,7 +335,7 @@ try {
   await panel.locator(".web-ask-answer").waitFor({ timeout: 15000 });
   const chip = (name) => panel.locator(".web-ask-chip", { hasText: name });
   check("rail: one chip per other page, named as before", (await panel.locator(".web-ask-cited").last().locator(".web-ask-chip").allInnerTexts()).join("|") === "Working from home|Expense reimbursement|Get a laptop");
-  check("rail: the open page's own sections are one quiet chip", (await panel.locator(".web-ask-cited", { hasText: "On this page" }).locator(".web-ask-chip").innerText()) === "2 parts used");
+  check("rail: the open page gets no chip of its own (it is sent whole, so it has no sections)", (await panel.locator(".web-ask-cited").count()) === 1);
   check("rail: at rest no popover is drawn", (await page.locator(".web-ask-secs").count()) === 0);
   check("rail: a source with sections says so to assistive tech", (await chip("Working from home").getAttribute("aria-haspopup")) === "menu");
   check("rail: a page cited whole has no popover to open", (await chip("Get a laptop").getAttribute("aria-haspopup")) === null);
@@ -393,19 +441,159 @@ try {
   await page.waitForURL(new RegExp(ids.laptop), { timeout: 10000 });
   check("a page cited whole opens as before", true);
 
-  // ── The open page's own sections ──────────────────────────────────────────
+  /** Tab from the turn's question until `name`'s chip in `scope` has focus. */
+  const tabTo = async (scope, name) => {
+    await scope.locator(".web-ask-question").first().click();
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press("Tab");
+      const on = await scope.evaluate((el, n) => el.contains(document.activeElement) && document.activeElement.classList.contains("web-ask-chip") && document.activeElement.textContent.includes(n), name);
+      if (on) return true;
+    }
+    return false;
+  };
+  // ── Tab and Shift+Tab from inside a popover (review round 1) ─────────────
+  await step("tab order", async () => {
   await askInRail();
-  const hereChip = panel.locator(".web-ask-cited", { hasText: "On this page" }).locator(".web-ask-chip");
-  await hereChip.hover();
-  await popover(page).waitFor({ timeout: 3000 });
-  check("on this page: the popover lists its parts", (await popover(page).locator(".web-ask-secs-name").innerText()) === "On this page" && (await popover(page).locator(".web-ask-sec-label").allInnerTexts()).join("|") === "Equipment|Core hours");
-  const before = page.url();
-  await popover(page).locator(".web-ask-sec", { hasText: "Equipment" }).click();
-  const self = await landed(page, "Equipment", "IT ships a laptop");
-  check("on this page: a part jumps within the open page, lit in the live editor", page.url() === before && self.lit && underBar(self), JSON.stringify(self));
-  check("on this page: the jump moves no caret (nothing a teammate sees)", await page.evaluate(() => !document.activeElement?.closest(".cm-editor")));
+  check("tab: Tab reaches the chip", await tabTo(panel, "Working from home"));
+  // The stop before the chip in the page's own order, marked to compare later.
+  await page.evaluate(() => {
+    const sel = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    const stops = [...document.querySelectorAll(sel)].filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0 && !el.closest(".web-ask-secs"));
+    const i = stops.indexOf(document.activeElement);
+    stops[i - 1]?.setAttribute("data-e2e-before", "");
+  });
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem", null, { timeout: 3000 });
+  await page.keyboard.press("Tab");
+  await page.waitForTimeout(150);
+  check(
+    "tab: Tab from a section goes on to the next source, not past the composer",
+    await page.evaluate(() => document.activeElement?.classList.contains("web-ask-chip") && document.activeElement.textContent.includes("Expense reimbursement")),
+    await page.evaluate(() => `${document.activeElement?.tagName}.${document.activeElement?.className} ${document.activeElement?.textContent?.slice(0, 40)}`),
+  );
+  check("tab: …and the popover it left is closed", (await page.locator(".web-ask-secs.is-pop", { hasText: "Agreeing your days" }).count() + (await page.locator('.web-ask-secs.is-pop[aria-label*="Working from home"]').count())) === 0);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Shift+Tab");
+  await page.waitForTimeout(100);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem", null, { timeout: 3000 });
+  await page.keyboard.press("Shift+Tab");
+  await page.waitForTimeout(150);
+  check("tab: Shift+Tab from a section goes back to the stop before the chip", await page.evaluate(() => document.activeElement?.hasAttribute("data-e2e-before")));
+  await page.keyboard.press("Escape");
+  });
+
+  /** The rail's Ask open or closed, whatever it was. */
+  const setRail = async (want) => {
+    if ((await panel.isVisible()) !== want) await page.locator('[data-drawer-toggle="ask"]').click();
+    await panel.waitFor({ state: want ? "visible" : "hidden", timeout: 5000 });
+  };
+
+  // ── The floating card: Escape in its popover (review round 1) ─────────────
+  await step("card escape", async () => {
+  await setRail(false);
+  await page.locator(".web-page-ask-pill").click();
+  {
+    const card = page.locator(".web-page-ask-card");
+    await card.waitFor({ timeout: 5000 });
+    await card.locator(".web-ask-answer").first().waitFor({ timeout: 10000 });
+    check("card escape: Tab reaches a chip in the card", await tabTo(card, "Working from home"));
+    await popover(page).waitFor({ timeout: 3000 });
+    // Focus on the chip, its popover open: Escape is the popover's.
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    check("card escape: Escape on a chip with its popover open closes the popover only", (await page.locator(".web-ask-secs.is-pop").count()) === 0 && (await card.count()) === 1);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem", null, { timeout: 3000 });
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    check("card escape: Escape in the popover closes the popover only", (await page.locator(".web-ask-secs.is-pop").count()) === 0 && (await card.count()) === 1);
+    check("card escape: …and gives focus back to its chip", await page.evaluate(() => document.activeElement?.classList.contains("web-ask-chip") && document.activeElement.textContent.includes("Working from home")));
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    check("card escape: with no popover open, Escape closes the card as before", (await card.count()) === 0);
+  }
+  });
+
+  // ── The selection box: Escape, and the rail's popover is outside (review round 1) ──
+  await step("selection box", async () => {
+  await setRail(true);
+  await selectText(page, "Meetings that need everyone go inside them");
+  await page.locator(".cm-comment-toolbar").getByRole("button", { name: "Ask" }).click();
+  {
+    const box = page.locator(".sel-ask");
+    await box.waitFor({ timeout: 5000 });
+    const q = box.getByRole("textbox", { name: "Ask about the selection" });
+    await q.fill("What does this mean?");
+    await q.press("Enter");
+    await box.locator(".web-ask-chip", { hasText: "Working from home" }).waitFor({ timeout: 15000 });
+    const boxChip = box.locator(".web-ask-chip", { hasText: "Working from home" });
+    await boxChip.hover();
+    await popover(page).waitFor({ timeout: 3000 });
+    await popover(page).locator(".web-ask-secs-head").click();
+    await page.waitForTimeout(150);
+    check("selection box: a press in its own source's popover is inside", (await box.count()) === 1);
+    await boxChip.focus();
+    await boxChip.hover();
+    await popover(page).waitFor({ timeout: 3000 });
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    check("selection box: Escape on its chip with the popover open closes the popover only", (await page.locator(".web-ask-secs.is-pop").count()) === 0 && (await box.count()) === 1);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem", null, { timeout: 3000 });
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    check("selection box: Escape in its popover closes the popover only", (await page.locator(".web-ask-secs.is-pop").count()) === 0 && (await box.count()) === 1);
+    // The rail's popover is another surface's: a press in it is outside the selection box, as before.
+    await panel.locator(".web-ask-chip", { hasText: "Working from home" }).last().hover();
+    await popover(page).waitFor({ timeout: 3000 });
+    await popover(page).locator(".web-ask-secs-head").click();
+    await page.waitForTimeout(300);
+    check("selection box: a press in the rail's popover is still an outside press", (await box.count()) === 0);
+  }
+  });
+
+  // ── A popover taller than the window (review round 1) ─────────────────────
+  await step("tall popover", async () => {
+  {
+    const short = await browser.newContext({ viewport: { width: 1280, height: 520 }, deviceScaleFactor: 2, storageState: await context.storageState() });
+    const sp = watch(await short.newPage(), "short");
+    await answerAskRoutes(sp, []);
+    await sp.goto(noteUrl(ids.remote), { waitUntil: "load" });
+    await sp.locator(".cm-content").waitFor({ timeout: 20000 });
+    await sp.locator('[data-drawer-toggle="ask"]').click();
+    const sPanel = sp.locator('.web-drawer[data-tab="ask"]');
+    await sPanel.getByRole("textbox", { name: "Ask about this page" }).fill("Tell me every section");
+    await sPanel.getByRole("textbox", { name: "Ask about this page" }).press("Enter");
+    const tallChip = sPanel.locator(".web-ask-chip", { hasText: "Working from home" });
+    await tallChip.waitFor({ timeout: 15000 });
+    await tallChip.focus();
+    await sp.keyboard.press("Enter");
+    await sp.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem", null, { timeout: 3000 });
+    const tallGeo = await sp.evaluate(() => {
+      const p = document.querySelector(".web-ask-secs.is-pop").getBoundingClientRect();
+      const l = document.querySelector(".web-ask-secs.is-pop .web-ask-secs-list");
+      return { top: p.top, bottom: p.bottom, vh: innerHeight, scrolls: l.scrollHeight > l.clientHeight + 1, items: l.querySelectorAll(".web-ask-sec").length };
+    });
+    check("tall: eight sections, inside a 520 px window, scrolling inside the popover", tallGeo.items === 8 && tallGeo.top >= 8 && tallGeo.bottom <= tallGeo.vh - 8 && tallGeo.scrolls, JSON.stringify(tallGeo));
+    await sp.keyboard.press("End");
+    await sp.waitForTimeout(100);
+    const shown = await sp.evaluate(() => {
+      const l = document.querySelector(".web-ask-secs.is-pop .web-ask-secs-list").getBoundingClientRect();
+      const a = document.activeElement.getBoundingClientRect();
+      return { inside: a.top >= l.top - 1 && a.bottom <= l.bottom + 1, label: document.activeElement.querySelector(".web-ask-sec-label")?.textContent };
+    });
+    check("tall: End shows the last section inside the list", shown.inside && shown.label === "Travel to the office", JSON.stringify(shown));
+    await sp.keyboard.press("Home");
+    await sp.waitForTimeout(100);
+    check("tall: Home scrolls back to the first", await sp.evaluate(() => document.querySelector(".web-ask-secs.is-pop .web-ask-secs-list").scrollTop === 0));
+    await sp.screenshot({ path: join(SHOTS, "built-rail-tall-1280.png") });
+    await short.close();
+  }
+  });
 
   // ── The floating card ─────────────────────────────────────────────────────
+  await askInRail();
   await page.locator('[data-drawer-toggle="ask"]').click();
   await panel.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
   await page.locator(".web-page-ask-pill").click();
@@ -528,6 +716,7 @@ try {
   await phone.close();
 
   check("no page or console errors, no layout problems", problems.length === 0, problems.join(" | "));
+  if (softFailures) throw new Error(`${softFailures} check(s) failed`);
 } catch (e) {
   console.error(e);
   if (problems.length) console.error(problems.join("\n"));

@@ -10,6 +10,7 @@
 // `lib/editor/sectionTarget.ts`; the scroll and the light are
 // `lib/editor/sectionJump.ts`.
 
+import { plainLine } from "@noam/contracts/excerpt";
 import { noteLabel } from "../lib/notePath";
 import { headingTrail, type SectionTarget } from "../lib/editor/sectionTarget";
 import type { AskCitation } from "./askModel";
@@ -30,7 +31,8 @@ export interface CitedSection {
 export const OPENING_SECTION = "Start of the page";
 
 /**
- * The sections a citation used, best first, each once. A page cited whole
+ * The sections a citation used, best first, each once (two same-named
+ * sections with different quotes are two sections). A page cited whole
  * (an older server, the open note sent whole, a fact from its properties)
  * has none: its source behaves exactly as before.
  */
@@ -40,13 +42,13 @@ export function citedSections(c: Pick<AskCitation, "passages">): CitedSection[] 
   for (const p of Array.isArray(c.passages) ? c.passages : []) {
     if (!p || typeof p.headingPath !== "string") continue;
     const blockId = typeof p.blockId === "string" && p.blockId ? p.blockId : null;
-    const key = `${p.headingPath}\n${blockId ?? ""}`;
+    const excerpt = typeof p.excerpt === "string" && p.excerpt.trim() ? p.excerpt.trim() : null;
+    const key = `${p.headingPath}\n${blockId ?? ""}\n${excerpt ?? ""}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const excerpt = typeof p.excerpt === "string" && p.excerpt.trim() ? p.excerpt.trim() : null;
     out.push({
       key,
-      label: headingTrail(p.headingPath).join(" › ") || OPENING_SECTION,
+      label: headingTrail(p.headingPath).map(plainLine).filter(Boolean).join(" › ") || OPENING_SECTION,
       quote: excerpt ? `“${excerpt}”` : null,
       target: { headingPath: p.headingPath, blockId, excerpt },
     });
@@ -67,24 +69,17 @@ export function sourceName(c: Pick<AskCitation, "title" | "relPath">): string {
 
 /** The popover's head: the page (rail, card) or "Sections used" with the page beside it (Home, whose card already names it). */
 export function sectionsHead(
-  where: "chip" | "card" | "here",
+  where: "chip" | "card",
   c: Pick<AskCitation, "title" | "relPath" | "approved">,
 ): { name: string; approved: boolean; aside: string | null } {
   if (where === "card") return { name: "Sections used", approved: false, aside: sourceName(c) };
-  if (where === "here") return { name: "On this page", approved: false, aside: null };
   return { name: sourceName(c), approved: c.approved, aside: placeOf(c.relPath) };
 }
 
 /** The popover's foot line, or null (Home's cards already say whether the text was approved). */
-export function sectionsFoot(where: "chip" | "card" | "here", approved: boolean): string | null {
+export function sectionsFoot(where: "chip" | "card", approved: boolean): string | null {
   if (where === "card") return null;
-  if (where === "here") return "Click a section to jump to that part";
   return approved ? "Approved version · click a section to jump there" : "Click a section to jump there";
-}
-
-/** The open page's own sections chip ("2 parts used"). */
-export function partsLabel(count: number): string {
-  return `${count} ${count === 1 ? "part" : "parts"} used`;
 }
 
 /** How a source shows its sections: a floating popover, or in place under it (touch, below 700 px). */
@@ -128,6 +123,25 @@ export function moveFocus(index: number, count: number, key: string): number | n
     default:
       return null;
   }
+}
+
+/**
+ * Where Tab (or Shift+Tab) goes from inside a source's sections: the next (or
+ * previous) stop after the SOURCE in the page's own order, since the popover
+ * itself sits at the end of the page. `stops` is the page's tab order without
+ * the popover; null when there is none that way.
+ */
+export function tabBeside(stops: number, source: number, back: boolean): number | null {
+  if (source < 0) return null;
+  const next = back ? source - 1 : source + 1;
+  return next >= 0 && next < stops ? next : null;
+}
+
+/** The scroll offset that brings an item (top/bottom within the list's content) into a list of `height` scrolled to `scroll`. */
+export function scrollToShow(item: { top: number; bottom: number }, scroll: number, height: number): number {
+  if (item.top < scroll) return item.top;
+  if (item.bottom > scroll + height) return item.bottom - height;
+  return scroll;
 }
 
 interface Rect {

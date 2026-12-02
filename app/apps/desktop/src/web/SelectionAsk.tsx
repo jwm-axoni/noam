@@ -232,13 +232,13 @@ export function SelectionAsk({
   // Esc or a click outside closes the box; with a change pending that is a Discard.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || inSourceSections(e.target)) return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
       actRef.current("close");
     };
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
-      if (!target || session.host.contains(target) || inSourceSections(target)) return;
+      if (!target || session.host.contains(target) || inSourceSections(target, session.host)) return;
       // Apply / Reject on this conversation's turn in the rail or the card is
       // not "outside": its click settles the turn itself (and so the box).
       const el = target instanceof Element ? target : target.parentElement;
