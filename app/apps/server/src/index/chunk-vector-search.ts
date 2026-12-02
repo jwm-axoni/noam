@@ -47,6 +47,16 @@ export const ANN_MAX_FETCH = 4000;
 
 export type VectorStrategy = "exact" | "ann";
 
+/**
+ * A yes from {@link searchChunkVectors}'s `mayEmbedQuery`: the query may go to
+ * the external embedder, and `beforeSend` runs right before it does (the
+ * embedder's own `beforeSend`), so what records the egress records only one
+ * that happened.
+ */
+export interface QueryEmbedGrant {
+  beforeSend?: () => Promise<void>;
+}
+
 /** Why the vector side did not run: the workspace's state, or this query's egress. */
 export type VectorOff = SemanticReason | "query_egress_blocked";
 
@@ -128,12 +138,19 @@ export async function searchChunkVectors(opts: {
   /** Most chunks per page, applied before `k` (see `searchChunks`). */
   perPage?: number;
   /**
+   * Most DISTINCT pages, by each page's nearest chunk, applied before `k`:
+   * those pages keep up to `perPage` chunks each however near other pages'
+   * chunks are, and no further page gets in.
+   */
+  maxPages?: number;
+  /**
    * Asked before the query text is sent to an EXTERNAL embedder (never for
    * the built-in one, which runs in this process). False = the text may carry
    * content that may not go to that model: nothing is embedded and the answer
    * is `off: "query_egress_blocked"`, so keyword search carries on alone.
+   * A grant's `beforeSend` is handed to the embedder.
    */
-  mayEmbedQuery?: (embedder: AsyncEmbedder) => Promise<boolean>;
+  mayEmbedQuery?: (embedder: AsyncEmbedder) => Promise<QueryEmbedGrant | null>;
   db?: MaybePool;
 }): Promise<{ hits: ChunkSearchHit[]; off: VectorOff | null; strategy?: VectorStrategy }> {
   const db = opts.db ?? defaultPool;
@@ -150,11 +167,14 @@ export async function searchChunkVectors(opts: {
   if (!spec) return { hits: [], off: "disabled" };
   const embedder = (opts.factory ?? defaultEmbedderFactory)({ ...spec, dim: row.dim! });
   if (embedder.id !== row.fingerprint) return { hits: [], off: "no_embedder" };
-  if (embedder.isExternal && opts.mayEmbedQuery && !(await opts.mayEmbedQuery(embedder))) {
-    return { hits: [], off: "query_egress_blocked" };
+  let grant: QueryEmbedGrant | null = {};
+  if (embedder.isExternal && opts.mayEmbedQuery) {
+    grant = await opts.mayEmbedQuery(embedder);
+    if (!grant) return { hits: [], off: "query_egress_blocked" };
   }
   const perPage = opts.perPage && opts.perPage > 0 ? Math.floor(opts.perPage) : 2_147_483_647;
-  const [q] = await embedder.embed([opts.query.slice(0, 2_000)]);
+  const maxPages = opts.maxPages && opts.maxPages > 0 ? Math.floor(opts.maxPages) : 2_147_483_647;
+  const [q] = await embedder.embed([opts.query.slice(0, 2_000)], { beforeSend: grant.beforeSend });
   const dim = row.dim!;
   const fingerprint = row.fingerprint!;
   const qv = vectorLiteral(q);
@@ -165,6 +185,8 @@ export async function searchChunkVectors(opts: {
   const wantAnn =
     opts.strategy === "ann" ||
     ((opts.strategy ?? "auto") === "auto" && candidates > (opts.exactScanMaxDocs ?? EXACT_SCAN_MAX_DOCS));
+  const exact = (o: { live: string[]; approvedOnly: string[] }) =>
+    exactSearch(db, { ...o, vaultId: opts.vaultId, approvedFirst: opts.approvedFirst === true, qv, dim, fingerprint, k, perPage, maxPages });
   if (wantAnn && db.connect && (await iterativeScanSupported(db)) && (await vectorIndexReady(fingerprint, db))) {
     const ann = await annSearch(db as Queryable & Pick<pg.Pool, "connect">, {
       vaultId: opts.vaultId,
@@ -176,34 +198,73 @@ export async function searchChunkVectors(opts: {
       fingerprint,
       k,
       perPage,
+      maxPages,
       candidates,
       maxFetch: opts.annMaxFetch ?? ANN_MAX_FETCH,
     });
-    if (ann) return { off: null, strategy: "ann", hits: keep(ann) };
+    if (ann) {
+      if (perPage <= 1) return { off: null, strategy: "ann", hits: keep(ann) };
+      // The scan chose the pages; their best perPage passages come from an
+      // exact pass over those pages only (≤ maxPages of them): nearer chunks of
+      // other pages can fill the bounded scan before a chosen page's second and
+      // third passages are reached.
+      const chosen = new Set(ann.map((r) => r.docId));
+      const refill = await exact({
+        live: live.filter((id) => chosen.has(id)),
+        approvedOnly: approvedOnly.filter((id) => chosen.has(id)),
+      });
+      return { off: null, strategy: "ann", hits: keep(refill) };
+    }
   }
+  return { off: null, strategy: "exact", hits: keep(await exact({ live, approvedOnly })) };
+}
 
-  const expr = vectorExpr(dim, "c");
+/**
+ * EXACT over the candidates, never the HNSW index: an index scan without an
+ * iterative filter finds its ef_search nearest chunks of the WHOLE fingerprint
+ * first and filters after, so readable chunks past them would silently go
+ * missing. MATERIALIZED keeps the ORDER BY … LIMIT out of it.
+ */
+async function exactSearch(
+  db: Queryable,
+  o: {
+    vaultId: string;
+    live: string[];
+    approvedOnly: string[];
+    approvedFirst: boolean;
+    qv: string;
+    dim: number;
+    fingerprint: string;
+    k: number;
+    perPage: number;
+    maxPages: number;
+  },
+): Promise<ChunkSearchHit[]> {
+  const expr = vectorExpr(o.dim, "c");
   const { rows } = await db.query<Row>(
     `WITH ${CAND.replace("%RESTRICT%", "")},
-     -- EXACT over the candidates, never the HNSW index: an index scan without
-     -- an iterative filter finds its ef_search nearest chunks of the WHOLE
-     -- fingerprint first and filters after, so readable chunks past them would
-     -- silently go missing. MATERIALIZED keeps the ORDER BY … LIMIT out of it.
      scored AS MATERIALIZED (
        SELECT c.doc_id, c.reading, c.chunk_id, c.ordinal, c.heading_path, c.block_id, c.text, c.revision,
-              (${expr} <=> $5::halfvec(${dim}))::float8 AS dist
+              (${expr} <=> $5::halfvec(${o.dim}))::float8 AS dist
          FROM note_chunks c JOIN cand USING (doc_id, reading)
         WHERE c.vault_id = $1 AND c.embedder_id = $6 AND c.embedding_state = 'embedded' AND c.embedding IS NOT NULL
           AND (c.reading = 'live' OR c.revision = cand.approved_rev)
-     )
+     ),
+     -- Each page's best chunks (rn), and the page's place by its nearest one (pr).
+     ranked AS (
+       SELECT *, row_number() OVER (PARTITION BY doc_id ORDER BY dist, ordinal) AS rn,
+              min(dist) OVER (PARTITION BY doc_id) AS best
+         FROM scored
+     ),
+     paged AS (SELECT *, dense_rank() OVER (ORDER BY best, doc_id) AS pr FROM ranked WHERE rn <= $8)
      SELECT doc_id, reading, chunk_id, ordinal, heading_path, block_id, text, revision, (1 - dist)::float8 AS score
-       FROM (SELECT *, row_number() OVER (PARTITION BY doc_id ORDER BY dist, ordinal) AS rn FROM scored) s
-      WHERE rn <= $8
+       FROM paged
+      WHERE pr <= $9
       ORDER BY dist, doc_id, ordinal
       LIMIT $7`,
-    [opts.vaultId, live, approvedOnly, opts.approvedFirst === true, qv, fingerprint, k, perPage],
+    [o.vaultId, o.live, o.approvedOnly, o.approvedFirst, o.qv, o.fingerprint, o.k, o.perPage, o.maxPages],
   );
-  return { off: null, strategy: "exact", hits: keep(rows.map(toHit)) };
+  return rows.map(toHit);
 }
 
 /**
@@ -225,6 +286,7 @@ async function annSearch(
     fingerprint: string;
     k: number;
     perPage: number;
+    maxPages: number;
     candidates: number;
     maxFetch: number;
   },
@@ -259,19 +321,21 @@ async function annSearch(
        ${CAND.replace("%RESTRICT%", "WHERE d.id IN (SELECT doc_id FROM nn)")},
        hit AS (
          SELECT nn.doc_id, nn.reading, nn.chunk_id, c.ordinal, c.heading_path, c.block_id, c.text, nn.revision, nn.dist,
-                row_number() OVER (PARTITION BY nn.doc_id ORDER BY nn.dist, c.ordinal) AS rn
+                row_number() OVER (PARTITION BY nn.doc_id ORDER BY nn.dist, c.ordinal) AS rn,
+                min(nn.dist) OVER (PARTITION BY nn.doc_id) AS best
            FROM nn
            JOIN cand ON cand.doc_id = nn.doc_id AND cand.reading = nn.reading
            JOIN note_chunks c ON c.doc_id = nn.doc_id AND c.reading = nn.reading AND c.chunk_id = nn.chunk_id
           WHERE nn.reading = 'live' OR nn.revision = cand.approved_rev
-       )
+       ),
+       paged AS (SELECT *, dense_rank() OVER (ORDER BY best, doc_id) AS pr FROM hit WHERE rn <= $8)
        SELECT doc_id, reading, chunk_id, ordinal, heading_path, block_id, text, revision,
               (1 - dist)::float8 AS score
-         FROM hit
-        WHERE rn <= $8
+         FROM paged
+        WHERE pr <= $9
         ORDER BY dist, doc_id, ordinal
         LIMIT $7`,
-      [o.vaultId, o.live, o.approvedOnly, o.approvedFirst, o.qv, fetch, o.k, o.perPage],
+      [o.vaultId, o.live, o.approvedOnly, o.approvedFirst, o.qv, fetch, o.k, o.perPage, o.maxPages],
     ));
     await client.query("COMMIT");
   } catch (err) {
@@ -280,6 +344,9 @@ async function annSearch(
   } finally {
     client.release();
   }
-  if (rows.length < o.k) return null;
+  // Short of the answer: fewer chunks than asked, unless the distinct-page
+  // cap is what stopped it (then it is full once it holds that many pages).
+  const pages = new Set(rows.map((r) => r.doc_id)).size;
+  if (rows.length < o.k && pages < o.maxPages) return null;
   return rows.map(toHit);
 }

@@ -2430,7 +2430,7 @@ export async function mcpSearchReadings(
 
 /** The query-embedding gate for one search: `egress/policy.ts mcpQueryEmbedCheck`. */
 function mayEmbedQueryFor(auth: McpAuth, contextDocIds: string[]) {
-  return (embedder: { model: string }): Promise<boolean> => mcpQueryEmbedCheck(auth, contextDocIds, embedder.model);
+  return (embedder: { model: string }) => mcpQueryEmbedCheck(auth, contextDocIds, embedder.model);
 }
 
 function cutPassage(text: string): string {

@@ -279,7 +279,15 @@ export async function readAllowlist(organizationId: string, db: Queryable = defa
 
 /**
  * Is `name` an approved model/tool for content under `roots`? It must be on
- * the org list and on every root's own list where that list is set.
+ * the org list, on every root's own list where that list is set, and, for a
+ * root another workspace owns (an OAuth run's taint is keyed by person, not
+ * workspace), on THAT workspace's list too.
+ *
+ * ONE statement, so it reads one snapshot: a root whose folder is gone (its
+ * `managed_folders` row cascaded away with it) is refused, never read as "no
+ * rule of its own" and allowed on the org list alone, whenever between the
+ * caller's lookup and this check the delete committed. A root that still
+ * exists but is no longer managed has no rule left and is skipped.
  */
 async function approved(
   db: Queryable,
@@ -288,17 +296,21 @@ async function approved(
   name: string,
   roots: string[],
 ): Promise<boolean> {
-  const { rows } = await db.query(
-    "SELECT 1 FROM egress_allowlist WHERE org_id = $1 AND kind = $2 AND name = $3",
-    [organizationId, kind, name],
+  const { rows } = await db.query<{ ok: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM egress_allowlist WHERE org_id = $1 AND kind = $2 AND name = $3)
+        AND NOT EXISTS (
+          SELECT 1 FROM unnest($4::text[]) AS r(id)
+            LEFT JOIN managed_folders m ON m.folder_id = r.id
+            LEFT JOIN folders f ON f.id = r.id
+           WHERE (m.folder_id IS NULL AND f.id IS NULL)
+              OR (m.folder_id IS NOT NULL AND m.org_id <> $1 AND NOT EXISTS (
+                    SELECT 1 FROM egress_allowlist a WHERE a.org_id = m.org_id AND a.kind = $2 AND a.name = $3))
+              OR NOT ($3 = ANY (coalesce(CASE WHEN $2 = 'model' THEN m.allowed_models ELSE m.allowed_tools END,
+                                         ARRAY[$3::text])))
+        ) AS ok`,
+    [organizationId, kind, name, [...new Set(roots)]],
   );
-  if (rows.length === 0) return false;
-  const info = await managedRows(db, roots);
-  for (const r of info.values()) {
-    const list = kind === "model" ? r.allowedModels : r.allowedTools;
-    if (list && !list.includes(name)) return false;
-  }
-  return true;
+  return rows[0]?.ok === true;
 }
 
 // ── audit ───────────────────────────────────────────────────────────────────
@@ -362,6 +374,12 @@ export async function recordEgress(
     outcome: "allowed" | "refused";
     reason?: string | null;
     tool?: string | null;
+    /**
+     * The workspace whose log the row goes to, when it is not the caller's:
+     * a decision about another workspace's managed content is recorded there,
+     * with its folder ids, and never in the caller's workspace.
+     */
+    orgId?: string;
   },
   db: Queryable = defaultPool,
 ): Promise<void> {
@@ -372,7 +390,7 @@ export async function recordEgress(
         doc_ids, managed_folder_ids, outcome, reason, tool)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
     [
-      principalOrg(entry.principal),
+      entry.orgId ?? principalOrg(entry.principal),
       actor.actorKind,
       actor.actorId,
       actor.tokenId,
@@ -983,21 +1001,38 @@ async function touchListedTaint(auth: McpAuth, roots: string[], db: Queryable): 
  * page (`egressCheck`, `model:<model>`, action `embed`), and FAIL CLOSED on a
  * managed space that no longer exists: its folder is gone, so no rule of its
  * own can be checked, and what the run took from it may still be in the
- * query (refused `managed_space_gone`, audited). False = search by keyword.
+ * query (refused `managed_space_gone`, audited). Null = search by keyword.
+ * A refusal is audited at once; a yes is audited by the grant's `beforeSend`,
+ * which the embedder calls after the URL and DNS/address checks pass and
+ * immediately before the transport connects: a request those checks refuse
+ * writes no `allowed` row anywhere, an audit error aborts the dispatch, and a
+ * later connect or TLS failure can still leave the row (a dispatch, not a
+ * delivery).
+ *
+ * An OAuth run is keyed by PERSON (`user:<id>`), so its taint can come from
+ * another workspace the person belongs to. Each tainted space is judged by
+ * the workspace that owns it (its allowlist and its own model list,
+ * {@link approved}); that decision is audited in THAT workspace, with its
+ * folder ids. The caller's workspace only learns that a space elsewhere
+ * refused (`managed_taint_other_workspace`), never which one.
  */
 export async function mcpQueryEmbedCheck(
   auth: McpAuth,
   contextDocIds: string[],
   model: string,
   db: Queryable = defaultPool,
-): Promise<boolean> {
-  const { rows } = await db.query<{ managed_folder_id: string; gone: boolean }>(
-    `SELECT t.managed_folder_id, bool_or(f.id IS NULL) AS gone
-       FROM (SELECT managed_folder_id, last_at FROM egress_taint WHERE run_key = $1
+): Promise<{ beforeSend: () => Promise<void> } | null> {
+  // Owner of each space: its managed row, else its folder's vault, else (the
+  // folder is gone) the workspace the run was in when it touched it.
+  const { rows } = await db.query<{ managed_folder_id: string; gone: boolean; org_id: string }>(
+    `SELECT t.managed_folder_id, bool_or(f.id IS NULL) AS gone,
+            coalesce(min(m.org_id), min(v.organization_id), min(t.org_id)) AS org_id
+       FROM (SELECT managed_folder_id, org_id, last_at FROM egress_taint WHERE run_key = $1
              UNION ALL
-             SELECT managed_folder_id, last_at FROM egress_listed_taint WHERE run_key = $1) t
+             SELECT managed_folder_id, org_id, last_at FROM egress_listed_taint WHERE run_key = $1) t
        LEFT JOIN managed_folders m ON m.folder_id = t.managed_folder_id
        LEFT JOIN folders f ON f.id = t.managed_folder_id
+       LEFT JOIN vaults v ON v.id = f.vault_id
       WHERE t.last_at > now() - make_interval(mins => $2)
         AND (m.folder_id IS NOT NULL OR f.id IS NULL)
       GROUP BY t.managed_folder_id`,
@@ -1005,30 +1040,77 @@ export async function mcpQueryEmbedCheck(
   );
   const principal: EgressPrincipal = { kind: "mcp", auth };
   const destination: EgressDestination = { type: "model", name: model };
-  const gone = rows.filter((r) => r.gone).map((r) => r.managed_folder_id);
-  if (gone.length > 0) {
-    await recordEgress(
-      {
-        principal,
-        action: "embed",
-        destination: destinationString(destination),
-        docIds: contextDocIds,
-        managedFolderIds: rows.map((r) => r.managed_folder_id),
-        outcome: "refused",
-        reason: "managed_space_gone",
-        tool: "search_notes",
-      },
-      db,
-    );
-    return false;
+  const audit = (entry: { orgId?: string; docIds: string[]; managedFolderIds: string[]; outcome: "allowed" | "refused"; reason?: string }) =>
+    recordEgress({ principal, action: "embed", destination: destinationString(destination), tool: "search_notes", ...entry }, db);
+  const own = rows.filter((r) => r.org_id === auth.organizationId);
+
+  // Another workspace's spaces first, each by its own rules.
+  const foreign = new Map<string, typeof rows>();
+  for (const r of rows) {
+    if (r.org_id !== auth.organizationId) foreign.set(r.org_id, [...(foreign.get(r.org_id) ?? []), r]);
   }
+  const judged: Array<{ orgId: string; ids: string[]; reason: string | null }> = [];
+  for (const [orgId, list] of foreign) {
+    const ids = list.map((r) => r.managed_folder_id);
+    const reason = list.some((r) => r.gone)
+      ? "managed_space_gone"
+      : (await approved(db, orgId, "model", model, ids))
+        ? null
+        : "model_not_approved";
+    judged.push({ orgId, ids, reason });
+  }
+  if (judged.some((j) => j.reason)) {
+    for (const j of judged) {
+      if (j.reason) await audit({ orgId: j.orgId, docIds: [], managedFolderIds: j.ids, outcome: "refused", reason: j.reason });
+    }
+    await audit({
+      docIds: contextDocIds,
+      managedFolderIds: own.map((r) => r.managed_folder_id),
+      outcome: "refused",
+      reason: "managed_taint_other_workspace",
+    });
+    return null;
+  }
+
+  if (own.some((r) => r.gone)) {
+    await audit({
+      docIds: contextDocIds,
+      managedFolderIds: own.map((r) => r.managed_folder_id),
+      outcome: "refused",
+      reason: "managed_space_gone",
+    });
+    return null;
+  }
+  // Decided here, audited below: a refusal now, a yes only once it is sent.
   const decision = await egressCheck(principal, contextDocIds, destination, {
     action: "embed",
-    managedFolderIds: rows.map((r) => r.managed_folder_id),
+    managedFolderIds: own.map((r) => r.managed_folder_id),
     tool: "search_notes",
+    audit: false,
     db,
   });
-  return decision.allowed;
+  const ownManaged = decision.managedDocIds.length + decision.managedFolderIds.length > 0;
+  if (!decision.allowed) {
+    await audit({
+      docIds: decision.managedDocIds,
+      managedFolderIds: decision.managedFolderIds,
+      outcome: "refused",
+      reason: decision.reason,
+    });
+    return null;
+  }
+  let sent = false;
+  return {
+    beforeSend: async () => {
+      if (sent) return;
+      sent = true;
+      if (ownManaged) {
+        await audit({ docIds: decision.managedDocIds, managedFolderIds: decision.managedFolderIds, outcome: "allowed" });
+      }
+      // Each other workspace logs its own spaces' egress.
+      for (const j of judged) await audit({ orgId: j.orgId, docIds: [], managedFolderIds: j.ids, outcome: "allowed" });
+    },
+  };
 }
 
 /**

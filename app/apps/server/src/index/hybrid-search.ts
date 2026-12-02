@@ -1,9 +1,9 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { publishedRelPath } from "../knowledge/base.js";
-import { queryLexemes, searchChunksRanked, type ChunkSearchHit } from "./chunk-search.js";
+import { pagesMeetingOperators, queryLexemes, queryOperators, searchChunksRanked, type ChunkSearchHit } from "./chunk-search.js";
 import type { ChunkReading } from "./chunks.js";
-import { searchChunkVectors, type VectorOff, type VectorStrategy } from "./chunk-vector-search.js";
+import { searchChunkVectors, type QueryEmbedGrant, type VectorOff, type VectorStrategy } from "./chunk-vector-search.js";
 import type { AsyncEmbedder } from "./embedders/types.js";
 import type { EmbedderFactory } from "./embedding-settings.js";
 import type { SemanticReason } from "./embedding-status.js";
@@ -43,6 +43,13 @@ import type { SemanticReason } from "./embedding-status.js";
  *            note-level match, or the note index for pages whose chunks are
  *            not written yet). Live text only, so they are restricted to the
  *            live set, and under approvedFirst to pages with no approval.
+ *
+ * With `operators` (the web search, where a person types search syntax),
+ * explicit operators in the query (`-word`, `-"a phrase"`, `"a phrase"`,
+ * `chunk-search.ts queryOperators`) narrow the pages EVERY list is computed
+ * over, before any list runs; the rest of the query ranks as a question. The
+ * Ask and MCP send questions, whose quotes (a page's name, a selection) are
+ * words to rank by, not filters.
  *
  * Fused by Reciprocal Rank Fusion: score = Σ 1 / ({@link RRF_K} + rank) over
  * the lists the page is in, plus an optional per-page boost. One long page
@@ -145,32 +152,53 @@ export async function hybridSearch(opts: {
   pageLists?: string[][];
   boost?: ReadonlyMap<string, number>;
   passagesPerPage?: number;
+  /** Honor `-word`, `-"phrase"` and `"phrase"` as constraints (see the module comment). */
+  operators?: boolean;
   factory?: EmbedderFactory;
   strategy?: "auto" | VectorStrategy;
   exactScanMaxDocs?: number;
   /** Tests: the vector side's index scan budget. */
   annMaxFetch?: number;
   /** Passed to the vector side: may this query's text go to an external embedder? (`searchChunkVectors`) */
-  mayEmbedQuery?: (embedder: AsyncEmbedder) => Promise<boolean>;
+  mayEmbedQuery?: (embedder: AsyncEmbedder) => Promise<QueryEmbedGrant | null>;
   db?: MaybePool;
 }): Promise<HybridResult> {
   const db = opts.db ?? defaultPool;
   const k = Math.min(Math.max(0, Math.floor(opts.k)), HYBRID_MAX_PAGES);
-  const approvedOnly = new Set(opts.approved ?? []);
-  const live = new Set([...opts.live].filter((id) => !approvedOnly.has(id)));
+  let approvedOnly = new Set(opts.approved ?? []);
+  let live = new Set([...opts.live].filter((id) => !approvedOnly.has(id)));
   if (k === 0 || live.size + approvedOnly.size === 0 || opts.query.trim() === "") {
     return { pages: [], total: 0, vector: "disabled", strategy: null };
   }
-  // A query with no searchable word ("++", "?!") has no meaning to look up:
-  // only the caller's page lists can match it.
-  const words = await queryLexemes(opts.query, db);
+  // Explicit operators (`-word`, `"a phrase"`) narrow the pages every list
+  // is computed over; the rest of the query ranks as a question. An excluded
+  // word is never a word to rank by or to embed.
+  const ops = opts.operators ? queryOperators(opts.query) : { positive: opts.query, requiredAny: [], excluded: [] };
+  const constrained = ops.requiredAny.length + ops.excluded.length > 0;
+  if (constrained) {
+    const meet = await pagesMeetingOperators({
+      vaultId: opts.vaultId,
+      live: [...live],
+      approved: [...approvedOnly],
+      approvedFirst: opts.approvedFirst === true,
+      requiredAny: ops.requiredAny,
+      excluded: ops.excluded,
+      db,
+    });
+    live = new Set([...live].filter((id) => meet.has(id)));
+    approvedOnly = new Set([...approvedOnly].filter((id) => meet.has(id)));
+  }
+  const text = ops.positive;
+  // A query with no searchable word ("++", "?!", "-beta") has no meaning to
+  // look up: only the caller's page lists can match it.
+  const words = text === "" ? [] : await queryLexemes(text, db);
   // Each list is capped per page IN SQL before its limit, so one long page
   // holds at most `perPage` of its rows and the rest reach `pageDepth` pages.
   const perPage = Math.max(1, Math.floor(opts.passagesPerPage ?? PASSAGES_PER_PAGE));
   const pageDepth = Math.min(MAX_PAGE_DEPTH, Math.max(MIN_PAGE_DEPTH, k * 3));
   const sets = {
     vaultId: opts.vaultId,
-    query: opts.query,
+    query: text,
     k: pageDepth * perPage,
     perPage,
     live,
@@ -179,12 +207,15 @@ export async function hybridSearch(opts: {
     db,
   };
 
+  const vectorPages = Math.min(pageDepth, VECTOR_PAGE_DEPTH);
   const none = { hits: [] as ChunkSearchHit[], off: "disabled" as const, strategy: undefined };
   const [keyword, vectors] = await Promise.all([
     words.length === 0 ? { hits: [], matchedDocs: [] } : searchChunksRanked(sets),
     words.length === 0 ? none : searchChunkVectors({
       ...sets,
-      k: Math.min(pageDepth, VECTOR_PAGE_DEPTH) * perPage,
+      k: vectorPages * perPage,
+      // Distinct pages capped in SQL: each keeps up to `perPage` passages.
+      maxPages: vectorPages,
       orgId: opts.orgId,
       factory: opts.factory ?? queryFactory,
       strategy: opts.strategy,
@@ -211,6 +242,17 @@ export async function hybridSearch(opts: {
     );
     const approvedLive = new Set(rows.map((r) => r.doc_id));
     lists = lists.map((l) => l.filter((id) => !approvedLive.has(id)));
+  }
+  // Nothing to rank by but exclusions (`-beta`): every page left is a match.
+  // Page lists are live text, so the published-only pages left join as their
+  // own list, newest approval first (they already passed on approved text).
+  if (constrained && words.length === 0 && approvedOnly.size > 0) {
+    const { rows } = await db.query<{ doc_id: string }>(
+      `SELECT doc_id FROM note_approvals WHERE doc_id = ANY($1::text[])
+        GROUP BY doc_id ORDER BY max(approved_at) DESC, doc_id LIMIT $2`,
+      [[...approvedOnly], HYBRID_MAX_PAGES],
+    );
+    lists = [...lists, rows.map((r) => r.doc_id)];
   }
 
   const kwPage = pageRanks(kwHits);

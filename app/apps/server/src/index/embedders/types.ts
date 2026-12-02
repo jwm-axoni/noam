@@ -31,7 +31,20 @@ export interface AsyncEmbedder {
    * under it, so one check covers one request and no more.
    */
   readonly maxBatchSize?: number;
-  embed(texts: string[]): Promise<number[][]>;
+  embed(texts: string[], opts?: EmbedOptions): Promise<number[][]>;
+}
+
+export interface EmbedOptions {
+  /**
+   * Called once, before the first request carrying the texts: after the URL
+   * and DNS/address checks pass and immediately before the transport connects,
+   * so a request refused by those checks never runs it. If it throws, nothing
+   * is sent. A later connect or TLS failure can still follow it, so it marks a
+   * dispatch, not a delivery. An adapter that sends nothing never calls it.
+   * What records the egress (`egress/policy.ts mcpQueryEmbedCheck`'s allowed
+   * rows) goes here, so no text leaves un-audited.
+   */
+  beforeSend?: () => Promise<void>;
 }
 
 export type EmbedderErrorCode =

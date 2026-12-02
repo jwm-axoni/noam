@@ -7,16 +7,17 @@ import { createApp } from "../src/http/app.js";
 import { chunkReadingsFor, searchChunks } from "../src/index/chunk-search.js";
 import { searchChunkVectors } from "../src/index/chunk-vector-search.js";
 import { createHashedEmbedder } from "../src/index/embedders/hashed.js";
-import { fingerprintOf } from "../src/index/embedders/types.js";
+import { EmbedderError, fingerprintOf, type EmbedOptions } from "../src/index/embedders/types.js";
 import { chunkDoc } from "../src/index/chunks.js";
 import { recordApproval } from "../src/approvals/store.js";
 import { indexDoc } from "../src/index/indexer.js";
 import { updateEmbeddingSettings, type EmbedderFactory } from "../src/index/embedding-settings.js";
 import { createEmbeddingWorker } from "../src/index/embedding-worker.js";
 import { HYBRID_MAX_PAGES, hybridSearch, setQueryEmbedderFactory } from "../src/index/hybrid-search.js";
-import { pgvectorAvailable, resetPgvectorCache, vectorIndexReady } from "../src/index/vector-index.js";
+import { ensureVectorIndex, pgvectorAvailable, resetPgvectorCache, vectorIndexReady } from "../src/index/vector-index.js";
 import { createDocWriter, revisionOf } from "../src/mcp/doc-writer.js";
-import { createMcpToken } from "../src/mcp/tokens.js";
+import { createMcpToken, type McpAuth } from "../src/mcp/tokens.js";
+import { egressCheck, mcpQueryEmbedCheck, mcpRecordReturned } from "../src/egress/policy.js";
 import type { SyncContext } from "../src/sync/hocuspocus.js";
 import { testAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
@@ -262,6 +263,40 @@ describe("published-only knowledge base readers", () => {
     expect(editor.body.items[0].snippet.text).toContain("Marmalade");
   });
 
+  it("a query of only exclusions still finds the published page by its approved text (#239 round 1)", async () => {
+    const f = await kb();
+    const ids = async (q: string) => {
+      const r = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${encodeURIComponent(q)}&limit=50`);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return { ids: (r.body.items as any[]).map((i) => i.docId), raw: JSON.stringify(r.body) };
+    };
+    // The draft says Marmalade; the approved text does not.
+    const marmalade = await ids("-marmalade");
+    expect(marmalade.ids).toContain(f.page);
+    expect(marmalade.ids).not.toContain(f.never);
+    expect(marmalade.raw).not.toContain("15%");
+    // The approved text says silver.
+    expect((await ids("-silver")).ids).not.toContain(f.page);
+  });
+
+  it("an exclusion reads a reapproval the indexer has not cut yet from its approved text (#239 round 2)", async () => {
+    const f = await kb();
+    // Approved again under the same name, adding beta; nothing has re-cut the approved passages yet.
+    await recordApproval({ docId: f.page, vaultId: f.vault, content: `${PUBLISHED}\nA beta clause was added.\n`, approvedBy: f.owner.userId });
+    expect((await pool.query("SELECT 1 FROM note_chunks WHERE doc_id = $1 AND reading = 'approved' AND revision = $2", [f.page, revisionOf(`${PUBLISHED}\nA beta clause was added.\n`)])).rowCount).toBe(0);
+    const ids = async (q: string) => {
+      const r = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${encodeURIComponent(q)}&limit=50`);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return (r.body.items as any[]).map((i) => i.docId);
+    };
+    expect(await ids("-beta")).not.toContain(f.page);
+    expect(await ids("-marmalade")).toContain(f.page);
+    // Once it is cut, the same answers from its passages.
+    await chunkDoc(f.page);
+    expect(await ids("-beta")).not.toContain(f.page);
+    expect(await ids("-marmalade")).toContain(f.page);
+  });
+
   it("MCP search_notes returns it as published, with approved passages only", async () => {
     const f = await kb();
     const { token } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "reader");
@@ -418,6 +453,30 @@ describe("published-only readers: legacy route and draft metadata", () => {
     expect(after.raw).toContain("Partner tiers");
   });
 
+  it("an exclusion never reads a pre-upgrade approved chunk cut under the draft's title (#239 round 1)", async () => {
+    const f = await kb();
+    await pool.query("UPDATE notes SET rel_path = 'Knowledge base/Pricing/Secret rename two.md', title = NULL WHERE id = $1", [f.old]);
+    await pool.query("UPDATE note_chunk_state SET title = 'Secret rename two' WHERE doc_id = $1 AND reading = 'approved'", [f.old]);
+    await pool.query(
+      `UPDATE note_chunks SET heading_path = 'Secret rename two' || CASE WHEN heading_path = '' THEN '' ELSE ' › ' || heading_path END
+        WHERE doc_id = $1 AND reading = 'approved'`,
+      [f.old],
+    );
+    const ids = async (q: string) => {
+      const r = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${encodeURIComponent(q)}&limit=50`);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(JSON.stringify(r.body)).not.toContain("Secret rename");
+      return (r.body.items as any[]).map((i) => i.docId);
+    };
+    // Whether a word is in the DRAFT's title must not change the answer: the
+    // legacy chunk is no candidate until it is re-cut, whatever is excluded.
+    expect(await ids("-secret")).toEqual(await ids("-zzqx"));
+    expect(await ids("-zzqx")).not.toContain(f.old);
+    expect(await ids("-zzqx")).toContain(f.page);
+    await chunkDoc(f.old);
+    expect(await ids("-secret")).toContain(f.old);
+  });
+
   it("reads a published-only page's hidden kind from its approved text, not the draft", async () => {
     const f = await kb();
     const { token } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "reader");
@@ -521,7 +580,7 @@ describe("the query never reaches an external embedder a managed space forbids",
     const sent: string[] = [];
     const external: EmbedderFactory = (spec) => {
       const inner = createHashedEmbedder({ dim: spec.dim, adapter: spec.adapter, model: spec.model, baseUrl: spec.baseUrl, isExternal: true });
-      return { ...inner, embed: async (texts: string[]) => (sent.push(...texts), inner.embed(texts)) };
+      return { ...inner, embed: async (texts: string[], o?: EmbedOptions) => (sent.push(...texts), inner.embed(texts, o)) };
     };
     setQueryEmbedderFactory(external);
     return { ...f, hr, remote, sales, sent };
@@ -611,6 +670,356 @@ describe("the query never reaches an external embedder a managed space forbids",
     const { token: other } = await createMcpToken({ userId: f.editor.userId, organizationId: f.org }, "other");
     await mcp(other, "search_notes", { vaultId: f.vault, query: "heron discount" });
     expect(f.sent.length).toBe(1);
+  });
+});
+
+describe("an OAuth run's taint is judged by the workspace that owns it (#239)", () => {
+  const EMB_MODEL = "emb-external";
+  const EMB_URL = "https://embeddings.example.test/v1";
+  const DIM = 64;
+
+  async function externalEmbedder(org: string) {
+    await pool.query(
+      `INSERT INTO embedding_settings (org_id, enabled, adapter, model, base_url, dim, fingerprint, reembed_required)
+       VALUES ($1, true, 'openai', $2, $3, $4, $5, false)
+       ON CONFLICT (org_id) DO UPDATE SET enabled = true, adapter = 'openai', model = $2, base_url = $3, dim = $4,
+         fingerprint = $5, reembed_required = false`,
+      [org, EMB_MODEL, EMB_URL, DIM, fingerprintOf("openai", EMB_MODEL, DIM, EMB_URL)],
+    );
+  }
+
+  async function twoWorkspaces() {
+    // Workspace A: a managed HR space, and A approves only the Ask's model.
+    const f = await fixture();
+    const hr = await seedFolder(f.vault, null, "HR", "HR");
+    const remote = await f.note("HR/Remote work.md", "# Remote work\n\nThe heron stipend is six hundred.\n", hr);
+    await pool.query("INSERT INTO egress_allowlist (org_id, kind, name) VALUES ($1, 'model', $2)", [f.org, MODEL]);
+    await pool.query("INSERT INTO managed_folders (folder_id, org_id) VALUES ($1, $2)", [hr, f.org]);
+    // Workspace B, the same person: it approves the external embedder and has no managed space.
+    const orgB = await seedOrg("Other", `other-${randomUUID()}`);
+    await seedMember(orgB, f.member.userId, "member");
+    await seedVaultGrant(orgB, "edit");
+    const vaultB = await seedVault(orgB);
+    const docB = await seedNote(vaultB, null, "Heron notes.md", f.member.userId);
+    await docWriter.setContent(vaultB, docB, "# Heron notes\n\nThe heron stipend question came up.\n");
+    await pool.query("INSERT INTO egress_allowlist (org_id, kind, name) VALUES ($1, 'model', $2)", [orgB, EMB_MODEL]);
+    await externalEmbedder(orgB);
+    const sent: string[] = [];
+    const external: EmbedderFactory = (spec) => {
+      const inner = createHashedEmbedder({ dim: spec.dim, adapter: spec.adapter, model: spec.model, baseUrl: spec.baseUrl, isExternal: true });
+      return { ...inner, embed: async (texts: string[], o?: EmbedOptions) => (sent.push(...texts), inner.embed(texts, o)) };
+    };
+    // OAuth: no token id, so the run key is the PERSON's, whichever workspace the call is in.
+    const oauth = (organizationId: string): McpAuth => ({ userId: f.member.userId, organizationId, kind: "user", participantId: null });
+    const searchB = async () => {
+      const { live } = await chunkReadingsFor(f.member.userId, vaultB);
+      return hybridSearch({
+        orgId: orgB,
+        vaultId: vaultB,
+        query: "heron stipend",
+        k: 5,
+        live,
+        factory: external,
+        mayEmbedQuery: (e) => mcpQueryEmbedCheck(oauth(orgB), [], e.model),
+      });
+    };
+    return { ...f, hr, remote, orgB, vaultB, docB, sent, oauth, searchB };
+  }
+
+  it("a read in A's managed space keeps B's searches off an embedder A does not approve, and B's log never names A's space", async (ctx) => {
+    if (!pgv) ctx.skip("needs pgvector (without it no query is ever embedded)");
+    const f = await twoWorkspaces();
+    // Control: no taint yet, B's search is embedded.
+    const before = await f.searchB();
+    expect(before.vector).toBe("on");
+    expect(f.sent.length).toBe(1);
+
+    // The OAuth run reads A's managed page.
+    await mcpRecordReturned(f.oauth(f.org), [f.remote], "read_note");
+    f.sent.length = 0;
+    const after = await f.searchB();
+    expect(f.sent).toEqual([]);
+    expect(after.vector).toBe("query_egress_blocked");
+    expect(after.pages.map((p) => p.docId)).toEqual([f.docB]);
+
+    const { rows: inB } = await pool.query("SELECT outcome, reason, managed_folder_ids FROM egress_audit WHERE org_id = $1", [f.orgB]);
+    expect(inB).toEqual([{ outcome: "refused", reason: "managed_taint_other_workspace", managed_folder_ids: [] }]);
+    expect(JSON.stringify(inB)).not.toContain(f.hr);
+    const { rows: inA } = await pool.query(
+      "SELECT outcome, reason, managed_folder_ids FROM egress_audit WHERE org_id = $1 AND action = 'embed'",
+      [f.org],
+    );
+    expect(inA).toEqual([{ outcome: "refused", reason: "model_not_approved", managed_folder_ids: [f.hr] }]);
+  });
+
+  it("A approving the embedder lets B's search embed, logged as A's egress in A", async (ctx) => {
+    if (!pgv) ctx.skip("needs pgvector (without it no query is ever embedded)");
+    const f = await twoWorkspaces();
+    await pool.query("INSERT INTO egress_allowlist (org_id, kind, name) VALUES ($1, 'model', $2)", [f.org, EMB_MODEL]);
+    await mcpRecordReturned(f.oauth(f.org), [f.remote], "read_note");
+    f.sent.length = 0;
+    expect((await f.searchB()).vector).toBe("on");
+    expect(f.sent.length).toBe(1);
+    const { rows: inB } = await pool.query("SELECT managed_folder_ids FROM egress_audit WHERE org_id = $1", [f.orgB]);
+    expect(JSON.stringify(inB)).not.toContain(f.hr);
+    const { rows: inA } = await pool.query(
+      "SELECT outcome, managed_folder_ids FROM egress_audit WHERE org_id = $1 AND action = 'embed'",
+      [f.org],
+    );
+    expect(inA).toEqual([{ outcome: "allowed", managed_folder_ids: [f.hr] }]);
+  });
+
+  it("a query the embedder never sent (refused before the POST) writes no allowed row anywhere", async (ctx) => {
+    if (!pgv) ctx.skip("needs pgvector (without it no query is ever embedded)");
+    const f = await twoWorkspaces();
+    await pool.query("INSERT INTO egress_allowlist (org_id, kind, name) VALUES ($1, 'model', $2)", [f.org, EMB_MODEL]);
+    await mcpRecordReturned(f.oauth(f.org), [f.remote], "read_note");
+    const refusing: EmbedderFactory = (spec) => ({
+      ...createHashedEmbedder({ dim: spec.dim, adapter: spec.adapter, model: spec.model, baseUrl: spec.baseUrl, isExternal: true }),
+      // As the OpenAI client does when the endpoint resolves to an address it will not call.
+      embed: async () => Promise.reject(new EmbedderError("invalid_endpoint")),
+    });
+    const { live } = await chunkReadingsFor(f.member.userId, f.vaultB);
+    const r = await hybridSearch({
+      orgId: f.orgB,
+      vaultId: f.vaultB,
+      query: "heron stipend",
+      k: 5,
+      live,
+      factory: refusing,
+      mayEmbedQuery: (e) => mcpQueryEmbedCheck(f.oauth(f.orgB), [], e.model),
+    });
+    expect(r.vector).toBe("embedder_error");
+    expect(r.pages.map((p) => p.docId)).toEqual([f.docB]);
+    const { rows } = await pool.query("SELECT org_id FROM egress_audit WHERE outcome = 'allowed' AND action = 'embed'");
+    expect(rows).toEqual([]);
+  });
+
+  it("a space deleted in A fails B's search closed without naming it in B", async (ctx) => {
+    if (!pgv) ctx.skip("needs pgvector (without it no query is ever embedded)");
+    const f = await twoWorkspaces();
+    await pool.query("INSERT INTO egress_allowlist (org_id, kind, name) VALUES ($1, 'model', $2)", [f.org, EMB_MODEL]);
+    await mcpRecordReturned(f.oauth(f.org), [f.remote], "read_note");
+    expect((await http(f.owner, "DELETE", `/folders/${f.hr}`)).status).toBe(200);
+    f.sent.length = 0;
+    expect((await f.searchB()).vector).toBe("query_egress_blocked");
+    expect(f.sent).toEqual([]);
+    const { rows: inB } = await pool.query("SELECT reason, managed_folder_ids FROM egress_audit WHERE org_id = $1", [f.orgB]);
+    expect(inB).toEqual([{ reason: "managed_taint_other_workspace", managed_folder_ids: [] }]);
+    const { rows: inA } = await pool.query("SELECT reason, managed_folder_ids FROM egress_audit WHERE org_id = $1 AND action = 'embed'", [f.org]);
+    expect(inA).toEqual([{ reason: "managed_space_gone", managed_folder_ids: [f.hr] }]);
+  });
+});
+
+describe("a managed space deleted mid-check never falls back to the workspace list (#239)", () => {
+  const EMB_MODEL = "emb-external";
+
+  async function managed() {
+    const f = await fixture();
+    const hr = await seedFolder(f.vault, null, "HR", "HR");
+    const remote = await f.note("HR/Remote work.md", "# Remote work\n\nThe heron stipend is six hundred.\n", hr);
+    // The workspace approves the embedder; the HR space does not.
+    await pool.query("INSERT INTO egress_allowlist (org_id, kind, name) VALUES ($1, 'model', $2), ($1, 'model', $3)", [f.org, MODEL, EMB_MODEL]);
+    await pool.query("INSERT INTO managed_folders (folder_id, org_id, allowed_models) VALUES ($1, $2, $3)", [hr, f.org, [MODEL]]);
+    const auth: McpAuth = { userId: f.member.userId, organizationId: f.org, kind: "user", participantId: null };
+    return { ...f, hr, remote, auth };
+  }
+  const audits = async (org: string) =>
+    (await pool.query("SELECT outcome, reason FROM egress_audit WHERE org_id = $1 AND action = 'embed' ORDER BY id", [org])).rows;
+
+  it("the delete landing between the taint read and the allowlist check is refused, never audited allowed", async () => {
+    const f = await managed();
+    await mcpRecordReturned(f.auth, [f.remote], "read_note");
+    // Delete the space right after the gate has read the run's taint (the folder still existed then).
+    let deleted = false;
+    const racing = {
+      query: async (...args: Parameters<typeof pool.query>) => {
+        const res = await (pool.query as (...a: unknown[]) => Promise<unknown>)(...args);
+        if (!deleted && String(args[0]).includes("egress_listed_taint")) {
+          deleted = true;
+          expect((await http(f.owner, "DELETE", `/folders/${f.hr}`)).status).toBe(200);
+        }
+        return res;
+      },
+    } as unknown as typeof pool;
+    expect(await mcpQueryEmbedCheck(f.auth, [], EMB_MODEL, racing)).toBeNull();
+    expect(deleted).toBe(true);
+    expect(await audits(f.org)).toEqual([{ outcome: "refused", reason: "model_not_approved" }]);
+  });
+
+  it("egressCheck refuses a space whose folder is already gone instead of reading it as having no rule", async () => {
+    const f = await managed();
+    expect((await http(f.owner, "DELETE", `/folders/${f.hr}`)).status).toBe(200);
+    const principal = { kind: "mcp" as const, auth: f.auth };
+    const d = await egressCheck(principal, [], { type: "model", name: EMB_MODEL }, { action: "embed", managedFolderIds: [f.hr] });
+    expect(d.allowed).toBe(false);
+    expect(await audits(f.org)).toEqual([{ outcome: "refused", reason: "model_not_approved" }]);
+  });
+});
+
+describe("explicit search operators constrain every list (#239)", () => {
+  async function pages() {
+    const f = await fixture();
+    const onlyAlpha = await f.note("Only alpha.md", "# Only alpha\n\nThe alpha report is ready.\n");
+    // Two passages: one says alpha, the OTHER says beta.
+    const split = await f.note("Split.md", "# Split\n\n## First\n\nThe alpha report draft.\n\n## Second\n\nThe beta numbers follow.\n");
+    const phrase = await f.note("Phrase.md", "# Phrase\n\nThe alpha beta rollout starts monday.\n");
+    const apart = await f.note("Apart.md", "# Apart\n\nalpha went first. Much later the beta came.\n");
+    return { ...f, onlyAlpha, split, phrase, apart };
+  }
+  const web = async (f: Awaited<ReturnType<typeof pages>>, q: string) => {
+    const r = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${encodeURIComponent(q)}&limit=20`);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return (r.body.items as any[]).map((i) => i.docId).sort();
+  };
+  const direct = async (f: Awaited<ReturnType<typeof pages>>, q: string, passagesPerPage = 3) => {
+    const { live } = await chunkReadingsFor(f.member.userId, f.vault);
+    return hybridSearch({ orgId: f.org, vaultId: f.vault, query: q, k: 20, live, passagesPerPage, operators: true });
+  };
+
+  it("`alpha -beta` leaves out every page that says beta, and `\"alpha beta\"` needs the words side by side, meaning search off and on", async () => {
+    const f = await pages();
+    const check = async () => {
+      expect(await web(f, "alpha -beta")).toEqual([f.onlyAlpha]);
+      expect(await web(f, '"alpha beta"')).toEqual([f.phrase]);
+      expect(await web(f, '"alpha beta" -rollout')).toEqual([]);
+      expect(await web(f, 'alpha -"beta numbers"')).toEqual([f.apart, f.onlyAlpha, f.phrase].sort());
+      for (const per of [1, 3]) {
+        expect((await direct(f, "alpha -beta", per)).pages.map((p) => p.docId)).toEqual([f.onlyAlpha]);
+        expect((await direct(f, '"alpha beta"', per)).pages.map((p) => p.docId)).toEqual([f.phrase]);
+      }
+      // A plain question still ORs its words: every page that says either.
+      expect(await web(f, "alpha report")).toEqual([f.apart, f.onlyAlpha, f.phrase, f.split].sort());
+      // The Ask and MCP send questions, whose quotes are words to rank by, not filters.
+      const { live } = await chunkReadingsFor(f.member.userId, f.vault);
+      const asked = await hybridSearch({ orgId: f.org, vaultId: f.vault, query: 'What does "alpha beta" mean?', k: 20, live });
+      expect(asked.pages.map((p) => p.docId).sort()).toEqual([f.apart, f.onlyAlpha, f.phrase, f.split].sort());
+    };
+    await check();
+    expect((await direct(f, "alpha")).vector).toBe("disabled");
+    await embedAll(f.org);
+    if (pgv) {
+      const on = await direct(f, "alpha -beta");
+      expect(on.vector).toBe("on");
+      expect(on.total).toBe(1);
+    }
+    await check();
+  });
+});
+
+describe("quoted phrases keep their `-` and `or` alternatives keep their phrases (#239 round 1)", () => {
+  it('`"run -flag"` needs the phrase and `"alpha beta" OR "gamma delta"` needs one of them, meaning search off and on', async () => {
+    const f = await fixture();
+    const phrase = await f.note("Phrase.md", "# Phrase\n\nThe alpha beta rollout starts monday.\n");
+    const gd = await f.note("Gamma.md", "# Gamma\n\nThe gamma delta review is on friday.\n");
+    const onlyAlpha = await f.note("Only alpha.md", "# Only alpha\n\nThe alpha report is ready.\n");
+    const flags = await f.note("Flags.md", "# Flags\n\nUse run -flag to start the job.\n");
+    const apart = await f.note("Apart.md", "# Apart\n\nRun it, then raise the flag.\n");
+    const web = async (q: string) => {
+      const r = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${encodeURIComponent(q)}&limit=20`);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return (r.body.items as any[]).map((i) => i.docId).sort();
+    };
+    const direct = async (q: string) => {
+      const { live } = await chunkReadingsFor(f.member.userId, f.vault);
+      return (await hybridSearch({ orgId: f.org, vaultId: f.vault, query: q, k: 20, live, operators: true })).pages.map((p) => p.docId).sort();
+    };
+    const check = async () => {
+      for (const run of [web, direct]) {
+        expect(await run('"run -flag"')).toEqual([flags]);
+        expect(await run('"alpha beta" OR "gamma delta"')).toEqual([phrase, gd].sort());
+        expect(await run('"alpha beta" or "gamma delta" -friday')).toEqual([phrase]);
+      }
+    };
+    await check();
+    // An alternative with no phrase asks for nothing: the question's words rank as usual.
+    expect(await direct('"alpha beta" or report')).toEqual([phrase, onlyAlpha].sort());
+    await embedAll(f.org);
+    await check();
+  });
+});
+
+describe("the vector list (#239)", () => {
+  it("reaches at most 100 distinct pages, however many passages each page may keep", async (ctx) => {
+    if (!pgv) ctx.skip("needs pgvector");
+    const f = await fixture();
+    for (let i = 0; i < 130; i++) await f.note(`Page ${i}.md`, `Short page number ${i} about otters.\n`);
+    await embedAll(f.org);
+    const { live } = await chunkReadingsFor(f.member.userId, f.vault);
+    for (const passagesPerPage of [1, 3]) {
+      // Words no page holds: only the vector list ranks anything.
+      const r = await hybridSearch({ orgId: f.org, vaultId: f.vault, query: "zebra quartz lantern", k: 200, live, passagesPerPage });
+      expect(r.vector).toBe("on");
+      expect(r.pages.filter((p) => p.vectorRank !== null).length).toBe(100);
+      expect(r.total).toBe(100);
+    }
+  });
+
+  it("keeps each of the 100 nearest pages' 3 passages, however near other pages' single chunks are (#239 round 1)", async (ctx) => {
+    if (!pgv) ctx.skip("needs pgvector");
+    const f = await fixture();
+    await embedAll(f.org);
+    const fp = (await pool.query<{ fingerprint: string; dim: number }>("SELECT fingerprint, dim FROM embedding_settings WHERE org_id = $1", [f.org])).rows[0];
+    const query = "zebra quartz lantern";
+    const emb = standIn({ adapter: "local", model: "Xenova/all-MiniLM-L6-v2", baseUrl: null, apiKey: null, dim: fp.dim });
+    const [q] = await emb.embed([query]);
+    const [e] = await emb.embed(["unrelated otter harbour"]);
+    const mix = (a: number) => {
+      const v = q.map((x, i) => x + a * e[i]);
+      const n = Math.hypot(...v);
+      return v.map((x) => x / n);
+    };
+    // 100 pages whose FIRST passage is the query itself and whose two others are far;
+    // 250 one-passage pages nearer than those two. A cut at 300 chunks would keep
+    // the 100 first passages and 200 one-passage pages, and drop every second and third.
+    const make = async (n: number, prefix: string) =>
+      (
+        await pool.query<{ id: string }>(
+          `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by)
+           SELECT u, $1, NULL, NULL, $2 || g || '.md', u, $3
+             FROM (SELECT g, gen_random_uuid()::text AS u FROM generate_series(1, $4) g) x
+           RETURNING id`,
+          [f.vault, prefix, f.owner.userId, n],
+        )
+      ).rows.map((r) => r.id);
+    const top = await make(100, "Top/Page ");
+    const filler = await make(250, "Filler/Page ");
+    const chunks = async (ids: string[], ordinal: number, vec: number[]) =>
+      pool.query(
+        `INSERT INTO note_chunks (doc_id, reading, chunk_id, vault_id, revision, ordinal, heading_path, text, content_hash,
+                                  start_offset, end_offset, embedder_id, embedding, embedding_state)
+         SELECT id, 'live', 'h:' || $3::int, $1, 'r', $3::int, 'Part ' || $3::int, 'plain words', md5(id || $3::int), 0, 0, $4, $5::jsonb, 'embedded'
+           FROM unnest($2::text[]) AS u(id)`,
+        [f.vault, ids, ordinal, fp.fingerprint, JSON.stringify(vec)],
+      );
+    await chunks(top, 0, q);
+    await chunks(top, 1, mix(3));
+    await chunks(top, 2, mix(3));
+    await chunks(filler, 0, mix(0.5));
+    await pool.query("ANALYZE notes");
+    await pool.query("ANALYZE note_chunks");
+    expect(await ensureVectorIndex(fp.fingerprint, fp.dim, pool)).toBe(true);
+    const { live } = await chunkReadingsFor(f.member.userId, f.vault);
+    // The exact scan, and the index scan with a budget (150 chunks) the 100
+    // first passages and 50 one-passage pages fill before any second passage.
+    for (const strategy of ["exact", "ann"] as const) {
+      const r = await hybridSearch({
+        orgId: f.org,
+        vaultId: f.vault,
+        query,
+        k: 200,
+        live,
+        passagesPerPage: 3,
+        strategy,
+        annMaxFetch: 150,
+      });
+      expect(r.vector).toBe("on");
+      expect(r.strategy).toBe(strategy);
+      const vec = r.pages.filter((p) => p.vectorRank !== null);
+      expect(new Set(vec.map((p) => p.docId))).toEqual(new Set(top));
+      expect(vec.every((p) => p.passages.length === 3), strategy).toBe(true);
+      expect(r.total).toBe(100);
+    }
   });
 });
 
