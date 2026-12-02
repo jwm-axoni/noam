@@ -7,9 +7,10 @@ The owner picked the **Serenity & Trustworthy Source** refresh, and picked it as
 ## The look
 
 - **Frosted chrome, opaque paper.** The peripheral chrome (sidebar, top bar, right rail and drawer, menus, the
-  search palette, popovers and dialogs) is translucent "glass": `--glass-surface` with a
-  `blur(--glass-blur) saturate(185%)` backdrop and a light specular rim (`--glass-border`). The writing canvas,
-  the editor, cards, tables and diff surfaces stay **100% opaque**, so long reading stays calm and crisp.
+  search palette, popovers and dialogs) is translucent "glass": `--glass-tint` at `--glass-alpha` with a
+  `blur(--glass-blur) saturate(--glass-saturate)` backdrop and a light specular rim (`--glass-border`). How
+  much glass is each person's own choice (see Glass setting below); the default is exactly this. The writing
+  canvas, the editor, cards, tables and diff surfaces stay **100% opaque**, so long reading stays calm and crisp.
 - **Morning Paper** (light): a warm alabaster app background (`#f5f2ec`) around an opaque paper sheet
   (`#fcfbf8`), obsidian ink (`#19171c`), whisper hairlines.
 - **Obsidian Studio** (dark): an obsidian shell (`#141317`) around a soft charcoal sheet (`#1c1b20`), warm
@@ -36,11 +37,12 @@ Dark, a verified page with the Ask rail (*Obsidian Studio*):
 1. **Palette and glass chrome** (this folder's first PR). The `serenity` preset with every token for both
    modes (`app/apps/desktop/src/styles/theme-presets.css`), registered and made the default
    (`src/lib/theme.ts`, the pre-paint script in `index.html`), and `src/styles/serenity-chrome.css`, the glass
-   layer scoped to `[data-theme-preset="serenity"]`. No layout or behaviour changes.
+   layer scoped to `[data-theme-preset="serenity"]`, plus the Glass setting under Your settings › Appearance
+   (below). No other layout or behaviour changes.
 2. **Workspace Home**: the welcome card with the Ask bar, elevated Featured cards with a Verified pill, the
    News list and the Find your way tiles.
-3. **Verified page, Ask rail and Inbox**: the Verified lock banner, property pills, the frosted drawer and
-   rail, and the Inbox list and cards.
+3. **Verified page, Ask rail and Inbox**: the Verified byline, property pills, the frosted drawer and rail,
+   and the Inbox list and cards (the owner's picks are under "Picked for later PRs": no banner).
 
 ## Parity list for PR 1
 
@@ -89,3 +91,98 @@ The Comments bottom sheet at 390 keeps its grab handle and the shadow that dims 
 Graphite):
 
 ![Comments sheet at 390, light](./built-comments-sheet-390-light.png) ![Comments sheet at 390, dark](./built-comments-sheet-390-dark.png)
+
+## Glass setting (picked option 2, slider)
+
+The owner picked option 2 of three: a slider from Solid to Clear under Your settings › Appearance, between
+Colour theme and Page width. Paper tone is not part of it; it follows the colour theme.
+
+![Glass options, light (option 2 picked)](./glass-options-light.png)
+
+![Glass options, dark (option 2 picked)](./glass-options-dark.png)
+
+How it works: one device-local level from 0 to 100 (`localStorage["noam.glass"]`, `app/apps/desktop/src/lib/glass.ts`),
+interpolated between four stops. The pre-paint script in `index.html` writes it as three custom properties on
+`<html>` (`--glass-filter`, `--glass-alpha-fixed`, `--glass-alpha-share`), so there is no flash, and
+`serenity-chrome.css` reads them. With nothing stored, nothing is written and the chrome is exactly what PR 1
+shipped.
+
+| Stop | Level | Blur | Saturation | Opacity |
+|---|---|---|---|---|
+| Solid | 0 | none (no backdrop filter) | none | 100% |
+| Subtle | 30 | 8px | 140% | 93% |
+| Medium, the default | 65 | 24px | 185% | the palette's own: 72% light, 76% dark |
+| Clear | 100 | 40px | 210% | 52% |
+
+The opacity is a blend: a fixed part from the stops plus a share of the palette's `--glass-alpha`, all of it at
+Medium. That keeps the default each mode's own value instead of one number for both. Reduce transparency
+(`prefers-reduced-transparency: reduce`) still makes every glass surface solid, whatever the level.
+
+Parity with the mockup:
+
+| Element | State |
+|---|---|
+| "Glass" label with "Reset to default" (icon + text) on the right | Built. Reset is off at the default and while glass is off. |
+| One line of help | Built, without "the desktop": in a browser nothing of the desktop shows through. It reads "Drag to choose how much shows through the sidebar, top bar and menus. Pages and cards always stay solid." |
+| Readout: the level's name large, its hint beside it ("Soft frost · the default") | Built. Between stops it names the nearest one; Solid only at 0. |
+| Native slider, accent fill, white thumb, thin tick at Subtle, ◆ at the default | Built. Arrow keys, Page Up/Down, Home and End work; `aria-valuetext` names the level ("Medium, the default", "Medium, 66 of 100"). In dark the thumb is the near-white ink token. |
+| Labels under the track: Solid, Subtle, Medium (accent), Clear | Built, placed on the thumb's travel. |
+| Footnote "The ◆ on the track marks the default. Paper colour comes from your Colour theme above." | Built. |
+| Live preview: a small window over a wallpaper, its sidebar and top bar frosted at the slider's level, "Preview · Medium (default)" | Built. The wallpaper, sky and hills are tokens in `theme-presets.css`; the sun and mountains are drawn with gradients and a clip path, not the mockup's SVG, so the shapes differ slightly. |
+| Reduce transparency: amber note with an eye icon, slider and Reset greyed at Solid, "Solid · Reduce transparency is on", "Preview · Solid" | Built. The note names "System Settings › Accessibility › Display" on Apple systems only; elsewhere it ends at "when you turn it off". |
+| 390 px: slider, then the preview under it | Built (option 1's phone board was the stacking reference). |
+| Under another colour theme | Not drawn in the mockup. The row stays, off at Solid like Reduce transparency, with one plain line: "Glass comes with the Serenity colour theme. Choose Serenity above to use it." Hiding it would make the page jump as people try palettes. |
+| The rest of the mockup's Appearance card (mode cards, round palette pills, "+3", Page width without previews) | Not built: those are today's controls, out of this change. |
+| The classic desktop Settings dialog | Not built. It has its own Appearance rows and no picked design for a slider there; the level is shared on a device, so a choice made here also applies on the classic screens. Follow-up. |
+
+Proof (demo workspace, headless Chromium, `app/apps/desktop/scripts/web-e2e-glass.mjs`: 43 checks, the layout check
+clean on every screenshot):
+
+Side by side with the mockup, Medium and Reduce transparency:
+
+![Mockup beside the built Glass row](./proof/sxs-glass-card-1280-light.png)
+
+![Mockup beside the built Reduce transparency state](./proof/sxs-glass-reduced-transparency-1280-light.png)
+
+A note's ⋯ menu over the cover and the text at the three levels (Solid has no backdrop filter at all):
+
+![Note menu at Solid, Medium and Clear, light](./proof/glass-note-menu-levels-1280-light.png)
+
+![Note menu at Solid, Medium and Clear, dark](./proof/glass-note-menu-levels-1280-dark.png)
+
+Your settings at 1280, the Appearance card scrolled under the frosted top bar:
+
+| | Solid | Medium | Clear |
+|---|---|---|---|
+| Light | ![](./proof/glass-solid-settings-1280-light.png) | ![](./proof/glass-medium-settings-1280-light.png) | ![](./proof/glass-clear-settings-1280-light.png) |
+| Dark | ![](./proof/glass-solid-settings-1280-dark.png) | ![](./proof/glass-medium-settings-1280-dark.png) | ![](./proof/glass-clear-settings-1280-dark.png) |
+
+At 390:
+
+| | Solid | Medium | Clear |
+|---|---|---|---|
+| Light | ![](./proof/glass-solid-settings-390-light.png) | ![](./proof/glass-medium-settings-390-light.png) | ![](./proof/glass-clear-settings-390-light.png) |
+| Dark | ![](./proof/glass-solid-settings-390-dark.png) | ![](./proof/glass-medium-settings-390-dark.png) | ![](./proof/glass-clear-settings-390-dark.png) |
+
+Reduce transparency (emulated), another colour theme, and a whole note page at Clear:
+
+![Reduce transparency on](./proof/glass-reduced-transparency-settings-1280-light.png)
+
+![Graphite: the row is off](./proof/glass-other-theme-settings-1280-light.png)
+
+![A note at Clear with its menu open](./proof/glass-clear-note-1280-light.png)
+
+## Picked for later PRs
+
+The owner's other picks, kept here so the later PRs have their approval on file:
+
+- **Home (PR 2)**: option A on the desktop, option B below 700 px.
+  ![Home options](./pr2-options-light.png) ![Home options at 390](./pr2-options-390-light.png)
+- **Verified page (PR 3)**: option C. Just "By <owner> · ✓ Verified" under the title, no banner; the dates go in
+  the tooltip.
+  ![Verified page options](./pr3-r2-verified-light.png)
+- **Ask (PR 3)**: option B's quiet drawer. Its sources are one folded "N sources" line that opens to the page
+  names as links. No numbers and no source names inside the answer text, and no revision ids.
+- **List column**: "Quiet column", option 2, but keeping the row icons; on phones, the "Peek sheet", option 3.
+  ![List column, option 2](./list-panel-option2-light.png) ![List column, option 3](./list-panel-option3-light.png)
+  ![List column on phones](./list-panel-phone-light.png)
