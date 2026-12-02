@@ -63,6 +63,17 @@ import { ensureVectorIndex } from "./vector-index.js";
  *
  * SWITCH-OFF. While a workspace is off nothing is embedded. Its vectors are
  * deleted once `vectors_purge_after` passes (each pass of `maintenance`).
+ *
+ * LOCK ORDER. Every transaction here and in `embedding-settings.ts` takes its
+ * row locks in ONE order, `embedding_settings` → `note_chunks` → `embedding_jobs`,
+ * skipping any it does not need, so no two of them can wait on each other in
+ * a cycle: a settings change (settings, chunks, job), `maintenance` and the
+ * size probe (settings, chunks), the foreign-vector cleanup (settings, chunks),
+ * a chunk write (settings, chunks SKIP LOCKED, job), `release` (settings, job),
+ * `claim` and `renew` (job). The indexer locks no settings or job row. A lease is
+ * judged only AFTER its job row is locked, by one `clock_timestamp()` reading:
+ * Postgres does not re-run a WHERE after a wait on a row that was only locked,
+ * so a predicate read before the wait would pass on a lease that ran out during it.
  */
 
 type Queryable = Pick<pg.Pool, "query">;
@@ -106,6 +117,8 @@ export interface EmbeddingWorker {
   stop(): Promise<void>;
   /** Wake an idle loop now (a settings change). */
   kick(): void;
+  /** Extend this worker's lease on `org` (what the heartbeat calls); false once it is lost or ran out. */
+  renew(org: string): Promise<boolean>;
 }
 
 /** Chunks of workspace `$1`'s vaults, alias `c`. */
@@ -120,16 +133,26 @@ const DUE = `(c.embedding_state = 'pending'
  * workspace's model allowlist, each managed space's own model list, and the
  * fingerprint. A blocked chunk whose stored key differs is looked at again.
  * `org` is the SQL for the workspace id.
+ *
+ * Built as JSON, so no two rule sets share a key: a space's `null` list
+ * (follow the allowlist) is JSON `null`, never the same as `["*"]` or `[]`,
+ * and a name holding a comma is one string, not two.
  */
 function policyKeySql(org: string): string {
-  return `md5(
-    coalesce((SELECT fingerprint FROM embedding_settings WHERE org_id = ${org}), '') || '|' ||
-    coalesce((SELECT string_agg(name, ',' ORDER BY name) FROM egress_allowlist
-               WHERE org_id = ${org} AND kind = 'model'), '') || '|' ||
-    coalesce((SELECT string_agg(m.folder_id || ':' || coalesce(array_to_string(m.allowed_models, ',', ''), '*'), ';'
-                                ORDER BY m.folder_id)
-                FROM managed_folders m JOIN folders f ON f.id = m.folder_id JOIN vaults v ON v.id = f.vault_id
-               WHERE v.organization_id = ${org}), ''))`;
+  return `md5(jsonb_build_array(
+    (SELECT fingerprint FROM embedding_settings WHERE org_id = ${org}),
+    (SELECT coalesce(jsonb_agg(name ORDER BY name), '[]'::jsonb) FROM egress_allowlist
+      WHERE org_id = ${org} AND kind = 'model'),
+    (SELECT coalesce(jsonb_agg(jsonb_build_array(m.folder_id, to_jsonb(m.allowed_models)) ORDER BY m.folder_id), '[]'::jsonb)
+       FROM managed_folders m JOIN folders f ON f.id = m.folder_id JOIN vaults v ON v.id = f.vault_id
+      WHERE v.organization_id = ${org})
+  )::text)`;
+}
+
+/** The workspace's current egress policy key (`policyKeySql`), on `db`. */
+export async function readEmbeddingPolicyKey(org: string, db: Pick<pg.Pool, "query"> = defaultPool): Promise<string> {
+  const { rows } = await db.query<{ key: string }>(`SELECT ${policyKeySql("$1")} AS key`, [org]);
+  return rows[0].key;
 }
 
 interface BatchRow {
@@ -253,11 +276,14 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
            SELECT org_id FROM embedding_settings WHERE enabled
          ON CONFLICT (org_id) DO NOTHING`,
       );
+      // The lease is judged by the clock now, not by `now()`: the insert above
+      // may have waited, and a lease that ran out meanwhile is free to take.
       const { rows } = await c.query<{ org_id: string }>(
         `SELECT j.org_id
            FROM embedding_jobs j JOIN embedding_settings s ON s.org_id = j.org_id
+                CROSS JOIN (SELECT clock_timestamp() AS ts) clock
           WHERE s.enabled AND s.adapter <> 'none'
-            AND (j.lease_expires_at IS NULL OR j.lease_expires_at < now())
+            AND (j.lease_expires_at IS NULL OR j.lease_expires_at < clock.ts)
             AND j.next_run_at <= now()
             AND (s.fingerprint IS NULL OR s.reembed_required
                  OR NOT (j.org_id || ':' || s.fingerprint = ANY($1::text[]))
@@ -274,7 +300,7 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
       const org = rows[0]?.org_id;
       if (!org) return null;
       await c.query(
-        `UPDATE embedding_jobs SET lease_owner = $2, lease_expires_at = now() + make_interval(secs => $3), updated_at = now()
+        `UPDATE embedding_jobs SET lease_owner = $2, lease_expires_at = clock_timestamp() + make_interval(secs => $3), updated_at = now()
           WHERE org_id = $1`,
         [org, id, leaseSeconds],
       );
@@ -289,7 +315,11 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
    * or a lease that ran out, only clears the lease, so the reset a settings
    * change made to the schedule stands. The settings row is locked FOR SHARE
    * first, the order a settings change takes its locks in (settings, then the
-   * job and the chunks), so the two serialize.
+   * job and the chunks), so the two serialize. The job row is locked next, so
+   * the UPDATE waits on nothing, and the lease is judged by ONE clock reading
+   * taken after both locks (`clock_timestamp()`, never `now()`, which stays at
+   * the transaction's start while it waits), shared by every column so they
+   * can never disagree about whether the lease was live.
    */
   async function release(
     org: string,
@@ -305,17 +335,19 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
         ]);
         current = rows.length > 0;
       }
+      await c.query(`SELECT 1 FROM embedding_jobs WHERE org_id = $1 AND lease_owner = $2 FOR UPDATE`, [org, id]);
       await c.query(
-        `UPDATE embedding_jobs
+        `UPDATE embedding_jobs j
             SET lease_owner = NULL, lease_expires_at = NULL, updated_at = now(),
-                last_run_at = CASE WHEN $6 AND lease_expires_at > now() THEN now() ELSE last_run_at END,
-                next_run_at = CASE WHEN $6 AND lease_expires_at > now()
-                                   THEN now() + make_interval(secs => $3::float8 / 1000) ELSE next_run_at END,
-                backoff_count = CASE WHEN NOT ($6 AND lease_expires_at > now()) THEN backoff_count
-                                     WHEN $4 THEN 0 WHEN $3 > 0 THEN backoff_count + 1 ELSE backoff_count END,
-                last_error = CASE WHEN NOT ($6 AND lease_expires_at > now()) THEN last_error
-                                  WHEN $4 THEN NULL ELSE coalesce($5, last_error) END
-          WHERE org_id = $1 AND lease_owner = $2`,
+                last_run_at = CASE WHEN l.live THEN now() ELSE j.last_run_at END,
+                next_run_at = CASE WHEN l.live THEN now() + make_interval(secs => $3::float8 / 1000) ELSE j.next_run_at END,
+                backoff_count = CASE WHEN NOT l.live THEN j.backoff_count
+                                     WHEN $4 THEN 0 WHEN $3 > 0 THEN j.backoff_count + 1 ELSE j.backoff_count END,
+                last_error = CASE WHEN NOT l.live THEN j.last_error
+                                  WHEN $4 THEN NULL ELSE coalesce($5, j.last_error) END
+           FROM (SELECT coalesce($6::boolean AND lease_expires_at > clock_timestamp(), false) AS live
+                   FROM embedding_jobs WHERE org_id = $1) l
+          WHERE j.org_id = $1 AND j.lease_owner = $2`,
         [org, id, patch.backoffMs ?? 0, patch.ok === true, patch.error ?? null, current],
       );
     });
@@ -327,30 +359,67 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
    * FOR UPDATE while it resets the chunks, so a write waits for it and then
    * finds the new generation (and writes nothing), or runs first and the reset
    * comes after: an old embedder's result never lands on a chunk a change
-   * started over. Each statement also carries the lease fence.
+   * started over. Then the target chunks are locked (SKIP LOCKED, in key
+   * order: a chunk the indexer is rewriting is left for the next batch, so the
+   * write never waits on it), then the job row FOR SHARE, and only then is the
+   * lease judged, by one clock reading: nothing the write does after that can
+   * wait, and no other worker can take the workspace over until it commits.
+   * `write` gets the chunks it may touch; each statement also carries the
+   * lease fence.
    */
-  async function fencedWrite(
+  async function fencedWrite<T extends BatchRow>(
     org: string,
     row: EmbeddingSettingsRow,
-    write: (c: pg.PoolClient) => Promise<number>,
+    targets: T[],
+    write: (c: pg.PoolClient, locked: T[]) => Promise<number>,
   ): Promise<number> {
+    if (targets.length === 0) return 0;
     return tx(async (c) => {
       const { rows } = await c.query(
         `SELECT 1 FROM embedding_settings
           WHERE org_id = $1 AND enabled AND generation = $2 AND fingerprint = $3 FOR SHARE`,
         [org, row.generation, row.fingerprint],
       );
-      return rows.length === 0 ? 0 : write(c);
+      if (rows.length === 0) return 0;
+      const { rows: got } = await c.query<{ doc_id: string; reading: string; chunk_id: string }>(
+        `SELECT c.doc_id, c.reading, c.chunk_id
+           FROM note_chunks c
+           JOIN unnest($1::text[], $2::text[], $3::text[]) AS u(doc, reading, chunk)
+             ON c.doc_id = u.doc AND c.reading = u.reading AND c.chunk_id = u.chunk
+          ORDER BY c.doc_id, c.reading, c.chunk_id
+          FOR UPDATE OF c SKIP LOCKED`,
+        [targets.map((r) => r.doc_id), targets.map((r) => r.reading), targets.map((r) => r.chunk_id)],
+      );
+      const keyOf = (r: { doc_id: string; reading: string; chunk_id: string }) => JSON.stringify([r.doc_id, r.reading, r.chunk_id]);
+      const lockedKeys = new Set(got.map(keyOf));
+      const locked = targets.filter((r) => lockedKeys.has(keyOf(r)));
+      if (locked.length === 0) return 0;
+      await c.query(`SELECT 1 FROM embedding_jobs WHERE org_id = $1 FOR SHARE`, [org]);
+      const { rows: lease } = await c.query<{ live: boolean }>(
+        `SELECT lease_owner = $2 AND lease_expires_at > clock_timestamp() AS live FROM embedding_jobs WHERE org_id = $1`,
+        [org, id],
+      );
+      return lease[0]?.live === true ? write(c, locked) : 0;
     });
   }
 
+  /**
+   * Extend this worker's lease while it is still live. The job row is locked
+   * first and the lease judged after, by one clock reading that also starts the
+   * new lease: judged before a wait (a chunk write holding the row FOR SHARE),
+   * a lease that ran out meanwhile would come back to life.
+   */
   async function renew(org: string): Promise<boolean> {
-    const { rowCount } = await db.query(
-      `UPDATE embedding_jobs SET lease_expires_at = now() + make_interval(secs => $3), updated_at = now()
-        WHERE org_id = $1 AND lease_owner = $2 AND lease_expires_at > now()`,
-      [org, id, leaseSeconds],
-    );
-    return (rowCount ?? 0) > 0;
+    return tx(async (c) => {
+      await c.query(`SELECT 1 FROM embedding_jobs WHERE org_id = $1 FOR UPDATE`, [org]);
+      const { rowCount } = await c.query(
+        `UPDATE embedding_jobs j SET lease_expires_at = clock.ts + make_interval(secs => $3), updated_at = now()
+           FROM (SELECT clock_timestamp() AS ts) clock
+          WHERE j.org_id = $1 AND j.lease_owner = $2 AND j.lease_expires_at > clock.ts`,
+        [org, id, leaseSeconds],
+      );
+      return (rowCount ?? 0) > 0;
+    });
   }
 
   async function recordSettingsError(org: string, generation: number, code: string): Promise<void> {
@@ -364,23 +433,33 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
    * The fence every chunk write carries, in the same statement: this worker
    * still holds an UNEXPIRED lease, and the settings are still on, of the
    * generation and fingerprint the batch was embedded with. `$1` is the org;
-   * the three other parameters are named by number.
+   * the three other parameters are named by number. The lease is judged by
+   * `clock_timestamp()`: a write that waited on the settings lock must not
+   * pass on the time its transaction began.
    */
   const fence = (gen: string, fp: string, owner: string) => `
     EXISTS (SELECT 1 FROM embedding_settings s
              WHERE s.org_id = $1 AND s.enabled AND s.generation = ${gen} AND s.fingerprint = ${fp})
     AND EXISTS (SELECT 1 FROM embedding_jobs j
-                 WHERE j.org_id = $1 AND j.lease_owner = ${owner} AND j.lease_expires_at > now())`;
+                 WHERE j.org_id = $1 AND j.lease_owner = ${owner} AND j.lease_expires_at > clock_timestamp())`;
 
-  /** Re-read right before page text is sent: still on, same generation and fingerprint, lease live. */
-  async function stillCurrent(org: string, row: EmbeddingSettingsRow): Promise<boolean> {
-    const { rows } = await db.query<{ ok: boolean }>(`SELECT (${fence("$2", "$3", "$4")}) AS ok`, [
-      org,
-      row.generation,
-      row.fingerprint,
-      id,
-    ]);
-    return rows[0]?.ok === true;
+  /**
+   * Re-read right before page text is sent: still on, same generation and
+   * fingerprint, lease live (else `stale`), and, for an external embedder, the
+   * egress rules still the ones the batch was judged under (`policyKey`, else
+   * `policy_changed`: the batch is judged again before anything is sent).
+   */
+  async function stillCurrent(
+    org: string,
+    row: EmbeddingSettingsRow,
+    policyKey: string | null,
+  ): Promise<"current" | "stale" | "policy_changed"> {
+    const { rows } = await db.query<{ ok: boolean; same: boolean }>(
+      `SELECT (${fence("$2", "$3", "$4")}) AS ok, ($5::text IS NULL OR ${policyKeySql("$1")} = $5) AS same`,
+      [org, row.generation, row.fingerprint, id, policyKey],
+    );
+    if (rows[0]?.ok !== true) return "stale";
+    return rows[0].same ? "current" : "policy_changed";
   }
 
   async function backoffCount(org: string): Promise<number> {
@@ -392,25 +471,27 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
    * The settings this claim works with, with a size: an endpoint whose size was
    * left unset is asked once (a fixed, content-free text) and the size and
    * fingerprint are stored, which clears any vector of another embedder.
+   * An error carries the generation of the settings it came from, so it is
+   * recorded against those and never against settings changed since.
    */
-  async function settingsWithSize(org: string): Promise<EmbeddingSettingsRow | { error: string }> {
+  async function settingsWithSize(org: string): Promise<EmbeddingSettingsRow | { error: string; generation: number | null }> {
     const row = await readSettingsRow(org, db);
-    if (!row || !row.enabled || row.adapter === "none") return { error: "disabled" };
+    if (!row || !row.enabled || row.adapter === "none") return { error: "disabled", generation: null };
     let spec;
     try {
       spec = specOf(row);
     } catch (err) {
-      return { error: err instanceof EmbeddingSettingsError ? err.code : "settings_invalid" };
+      return { error: err instanceof EmbeddingSettingsError ? err.code : "settings_invalid", generation: row.generation };
     }
-    if (!spec) return { error: "disabled" };
+    if (!spec) return { error: "disabled", generation: null };
     if (row.dim !== null && row.fingerprint !== null) return row;
     let dim: number;
     try {
       dim = await probe(spec);
     } catch (err) {
-      return { error: err instanceof EmbedderError ? err.code : "unavailable" };
+      return { error: err instanceof EmbedderError ? err.code : "unavailable", generation: row.generation };
     }
-    if (!Number.isInteger(dim) || dim < 1 || dim > 4000) return { error: "dimension_mismatch" };
+    if (!Number.isInteger(dim) || dim < 1 || dim > 4000) return { error: "dimension_mismatch", generation: row.generation };
     const fingerprint = fingerprintOf(spec.adapter, spec.model, dim, spec.baseUrl);
     await tx(async (c) => {
       const { rowCount } = await c.query(
@@ -421,7 +502,7 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
       if (rowCount) await clearForeignVectors(org, fingerprint, c);
     });
     const again = await readSettingsRow(org, db);
-    return again && again.fingerprint ? again : { error: "settings_changed" };
+    return again && again.fingerprint ? again : { error: "settings_changed", generation: null };
   }
 
   function embedderFor(row: EmbeddingSettingsRow): AsyncEmbedder {
@@ -441,8 +522,8 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
    */
   async function markFailed(org: string, row: EmbeddingSettingsRow, rows: BatchRow[], code: string): Promise<void> {
     if (rows.length === 0) return;
-    const retryAt = rows.map((r) => (r.embedding_attempts + 1 >= maxAttempts ? null : chunkBackoffMs(r.embedding_attempts + 1)));
-    await fencedWrite(org, row, async (c) => {
+    await fencedWrite(org, row, rows, async (c, rows) => {
+      const retryAt = rows.map((r) => (r.embedding_attempts + 1 >= maxAttempts ? null : chunkBackoffMs(r.embedding_attempts + 1)));
       const { rowCount } = await c.query(
       `UPDATE note_chunks c
           SET embedding_state = 'failed', embedding_attempts = c.embedding_attempts + 1, embedding_error = $6,
@@ -476,43 +557,55 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
    * Split a batch by egress: the chunks that may go to this embedder, after
    * marking the refused ones `egress_blocked`. One `egressCheck` per distinct
    * set of managed spaces, so each refusal is one audit row.
+   *
+   * The key of the egress rules and every decision are read in ONE
+   * REPEATABLE READ snapshot, so the key is exactly the rules that decided
+   * (no edit landing between the key's read and the decision, or an edit and
+   * its undo, can pass for them). A refusal is marked only while the rules are
+   * still that key (and stamped with it), and the caller sends nothing once
+   * they moved: an allowlist edit after the decision is never taken for it.
    */
   async function egressFilter(
     org: string,
     row: EmbeddingSettingsRow,
     embedder: AsyncEmbedder,
     rows: BatchRow[],
-  ): Promise<BatchRow[]> {
-    if (!embedder.isExternal || rows.length === 0) return rows;
+  ): Promise<{ allowed: BatchRow[]; policyKey: string | null }> {
+    if (!embedder.isExternal || rows.length === 0) return { allowed: rows, policyKey: null };
     const docIds = [...new Set(rows.map((r) => r.doc_id))];
-    const managed = await managedRootsOfDocs(docIds, db);
-    if (managed.size === 0) return rows;
-    const groups = new Map<string, string[]>();
-    for (const d of docIds) {
-      const roots = managed.get(d);
-      if (!roots) continue;
-      const key = [...roots].sort().join(",");
-      groups.set(key, [...(groups.get(key) ?? []), d]);
-    }
-    const principal: EgressPrincipal = { kind: "system", organizationId: org, actor: "embedding_worker" };
-    const refused = new Set<string>();
-    for (const docs of groups.values()) {
-      const decision = await egressCheck(principal, docs, { type: "model", name: embedder.model }, { action: "embed", db });
-      if (!decision.allowed) for (const d of docs) refused.add(d);
-    }
-    if (refused.size === 0) return rows;
+    const { policyKey, refused } = await tx(async (c) => {
+      await c.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+      const policyKey = await readEmbeddingPolicyKey(org, c);
+      const refused = new Set<string>();
+      const managed = await managedRootsOfDocs(docIds, c);
+      const groups = new Map<string, string[]>();
+      for (const d of docIds) {
+        const roots = managed.get(d);
+        if (!roots) continue;
+        const key = [...roots].sort().join(",");
+        groups.set(key, [...(groups.get(key) ?? []), d]);
+      }
+      const principal: EgressPrincipal = { kind: "system", organizationId: org, actor: "embedding_worker" };
+      for (const docs of groups.values()) {
+        const decision = await egressCheck(principal, docs, { type: "model", name: embedder.model }, { action: "embed", db: c });
+        if (!decision.allowed) for (const d of docs) refused.add(d);
+      }
+      return { policyKey, refused };
+    });
+    if (refused.size === 0) return { allowed: rows, policyKey };
     const blocked = rows.filter((r) => refused.has(r.doc_id));
     // Fenced on the chunk's text too: an edit since this batch was read (one
     // that moved the page out of the managed space, say) is decided again.
-    await fencedWrite(org, row, async (c) => {
+    await fencedWrite(org, row, blocked, async (c, blocked) => {
       const { rowCount } = await c.query(
         `UPDATE note_chunks c
             SET embedding_state = 'egress_blocked', embedding = NULL, embedder_id = NULL, embedding_error = 'model_not_approved',
-                embedding_policy_key = ${policyKeySql("$1")},
+                embedding_policy_key = $10,
                 embedding_next_retry_at = now() + make_interval(secs => $5::float8 / 1000)
            FROM unnest($2::text[], $3::text[], $4::text[], $9::text[]) AS u(doc, reading, chunk, hash)
           WHERE ${ORG_CHUNKS} AND c.doc_id = u.doc AND c.reading = u.reading AND c.chunk_id = u.chunk
             AND c.content_hash = u.hash
+            AND ${policyKeySql("$1")} = $10
             AND ${fence("$6", "$7", "$8")}`,
         [
           org,
@@ -524,15 +617,17 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
           row.fingerprint,
           id,
           blocked.map((r) => r.content_hash),
+          policyKey,
         ],
       );
       return rowCount ?? 0;
     });
-    return rows.filter((r) => !refused.has(r.doc_id));
+    return { allowed: rows.filter((r) => !refused.has(r.doc_id)), policyKey };
   }
 
-  async function writeVectors(org: string, row: EmbeddingSettingsRow, rows: BatchRow[], vectors: number[][]): Promise<number> {
-    return fencedWrite(org, row, async (c) => {
+  async function writeVectors(org: string, row: EmbeddingSettingsRow, batch: BatchRow[], vectors: number[][]): Promise<number> {
+    const withVectors = batch.map((r, i) => ({ ...r, vector: vectors[i] }));
+    return fencedWrite(org, row, withVectors, async (c, rows) => {
       const { rowCount } = await c.query(
       `UPDATE note_chunks c
           SET embedding = u.vec::jsonb, embedder_id = $7, embedding_state = 'embedded', embedding_attempts = 0,
@@ -547,7 +642,7 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
         rows.map((r) => r.reading),
         rows.map((r) => r.chunk_id),
         rows.map((r) => r.content_hash),
-        vectors.map(vectorJson),
+        rows.map((r) => vectorJson(r.vector)),
         row.fingerprint,
         row.generation,
         id,
@@ -564,9 +659,9 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
         await release(org, null);
         return "nothing_due";
       }
-      const row = await readSettingsRow(org, db);
-      if (row) await recordSettingsError(org, row.generation, got.error);
-      await release(org, row?.generation ?? null, { backoffMs: settingsBackoffMs(await backoffCount(org)), error: got.error });
+      // Against the generation that failed: an admin may have changed the settings meanwhile.
+      if (got.generation !== null) await recordSettingsError(org, got.generation, got.error);
+      await release(org, got.generation, { backoffMs: settingsBackoffMs(await backoffCount(org)), error: got.error });
       return "settings_error";
     }
     const row = got;
@@ -598,12 +693,15 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
         );
     checkedForeign.add(checkKey);
     if (foreign[0]?.any) {
+      // Settings row first (the lock order): a change since this read cleared them itself.
       await tx(async (c) => {
+        const { rows: same } = await c.query(
+          `SELECT 1 FROM embedding_settings WHERE org_id = $1 AND generation = $2 FOR UPDATE`,
+          [org, row.generation],
+        );
+        if (same.length === 0) return;
         await clearForeignVectors(org, row.fingerprint, c);
-        await c.query(`UPDATE embedding_settings SET reembed_required = true WHERE org_id = $1 AND generation = $2`, [
-          org,
-          row.generation,
-        ]);
+        await c.query(`UPDATE embedding_settings SET reembed_required = true WHERE org_id = $1`, [org]);
       });
     }
     // Egress rules changed since a chunk was blocked: look at it again.
@@ -655,15 +753,19 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
           );
           break;
         }
-        const allowed = await egressFilter(org, row, embedder, rows);
+        const { allowed, policyKey } = await egressFilter(org, row, embedder, rows);
         if (allowed.length === 0) continue;
-        // Page text is about to leave for the embedder: the settings and lease
-        // are read again first, so switching off or to another embedder during
-        // the pause between batches sends nothing more to the old one.
-        if (!(await stillCurrent(org, row))) {
+        // Page text is about to leave for the embedder: the settings, lease and
+        // egress rules are read again first, so switching off or to another
+        // embedder during the pause between batches sends nothing more to the
+        // old one, and a model withdrawn since the decision gets nothing.
+        const check = await stillCurrent(org, row, policyKey);
+        if (check === "stale") {
           stale = true;
           break;
         }
+        // The egress rules moved since this batch was judged: judge it again.
+        if (check === "policy_changed") continue;
         let vectors: number[][];
         try {
           vectors = await embedder.embed(allowed.map(embeddingTextOfRow));
@@ -774,6 +876,7 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
     kick() {
       wake?.();
     },
+    renew,
   };
   return worker;
 }

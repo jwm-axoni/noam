@@ -290,6 +290,8 @@ export async function updateEmbeddingSettings(
   const client = await db.connect();
   try {
     await client.query("BEGIN");
+    // The lock order every embedding transaction keeps (see embedding-worker.ts):
+    // the settings row, then the chunks, then the job row.
     await client.query(`INSERT INTO embedding_settings (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING`, [orgId]);
     const { rows } = await client.query<EmbeddingSettingsRow>(
       `SELECT ${COLUMNS} FROM embedding_settings WHERE org_id = $1 FOR UPDATE`,
@@ -393,11 +395,14 @@ export async function updateEmbeddingSettings(
         [orgId],
       );
     }
+    // Read before COMMIT, on this transaction's own connection: after it, a
+    // concurrent change may already have committed, and this answer (and its
+    // audit row) would describe that change instead. A second connection from
+    // the pool while this one is held would also stall a pool of one.
+    const view = await readEmbeddingSettings(orgId, client);
     await client.query("COMMIT");
     return {
-      // On this transaction's own connection: a second one from the pool
-      // while this one is still held stalls a pool of one.
-      view: await readEmbeddingSettings(orgId, client),
+      view,
       changed: { switch: turnedOn ? "on" : turnedOff ? "off" : null, embedder: embedderChanged, key },
       cleared,
     };

@@ -12,7 +12,7 @@ import { createOpenAiEmbedder } from "../src/index/embedders/openai.js";
 import { EmbedderError, fingerprintOf } from "../src/index/embedders/types.js";
 import { decryptKey, updateEmbeddingSettings, type EmbedderFactory } from "../src/index/embedding-settings.js";
 import { embeddingStatus } from "../src/index/embedding-status.js";
-import { createEmbeddingWorker, type EmbeddingWorkerOptions } from "../src/index/embedding-worker.js";
+import { createEmbeddingWorker, readEmbeddingPolicyKey, type EmbeddingWorkerOptions } from "../src/index/embedding-worker.js";
 import { ensureVectorIndex, pgvectorAvailable, resetPgvectorCache, vectorIndexName } from "../src/index/vector-index.js";
 import { createDocWriter } from "../src/mcp/doc-writer.js";
 import { createServiceIdentity, mintServiceToken } from "../src/mcp/service-tokens.js";
@@ -738,7 +738,8 @@ describe("meaning search", () => {
     async function blockedOn(pattern: string) {
       for (let i = 0; i < 200; i++) {
         const { rows } = await pool.query(
-          `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE $1 AND pid <> pg_backend_pid()`,
+          `SELECT 1 FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE $1 AND pid <> pg_backend_pid()`,
           [`%${pattern}%`],
         );
         if (rows.length > 0) return;
@@ -928,6 +929,381 @@ describe("meaning search", () => {
       } finally {
         await one.end();
       }
+    });
+
+    describe("round 3 (#233): the generation, the clock, the policy key and the answer", () => {
+      const job = async (org: string) =>
+        (
+          await pool.query<{ due: boolean; backoff_count: number; lease_owner: string | null; last_error: string | null }>(
+            `SELECT next_run_at <= now() AS due, backoff_count, lease_owner, last_error FROM embedding_jobs WHERE org_id = $1`,
+            [org],
+          )
+        ).rows[0];
+      const managedOpenAi = async () => {
+        const f = await fixture();
+        const hr = await seedFolder(f.vault, null, "HR", "HR", f.owner.userId);
+        await pool.query("INSERT INTO managed_folders (folder_id, org_id, created_by) VALUES ($1, $2, $3)", [hr, f.org, f.owner.userId]);
+        const doc = await f.note("HR/Salary bands.md", SALARY, hr);
+        await updateEmbeddingSettings(
+          f.org,
+          { enabled: true, adapter: "openai", baseUrl: "https://embed.example.test/v1", model: "acme-embed", dim: 64 },
+          "t",
+        );
+        return { ...f, hr, doc };
+      };
+      /** Run `during` while the worker's egress audit row waits: after the decision, before the mark or the send. */
+      async function betweenDecisionAndUse(run: () => Promise<unknown>, during: () => Promise<unknown>) {
+        const hold = await pool.connect();
+        let running: Promise<unknown>;
+        try {
+          await hold.query("BEGIN");
+          await hold.query("LOCK TABLE egress_audit IN SHARE MODE");
+          running = run();
+          await blockedOn("egress_audit");
+          await during();
+          await hold.query("COMMIT");
+        } finally {
+          hold.release();
+        }
+        return running!;
+      }
+
+      it("a size probe that fails after an admin changed the settings records no error and no backoff on the new ones", async () => {
+        const f = await fixture();
+        await f.note("Salary bands.md", SALARY);
+        // No `dim`: the worker has to ask the endpoint for its size first.
+        await updateEmbeddingSettings(
+          f.org,
+          { enabled: true, adapter: "openai", baseUrl: "https://embed.example.test/v1", model: "m", apiKey: "test-wrong-key-1" },
+          "t",
+        );
+        const g = gate();
+        const probe = async () => {
+          g.entered();
+          await g.opened;
+          throw new EmbedderError("unauthorized", 401);
+        };
+        const running = worker({ probe }).runOnce();
+        await g.inside;
+        await updateEmbeddingSettings(f.org, { apiKey: "test-right-key-2" }, "t");
+        g.open();
+        await running;
+        const s = await pool.query("SELECT last_error, dim FROM embedding_settings WHERE org_id = $1", [f.org]);
+        expect(s.rows[0]).toEqual({ last_error: null, dim: null });
+        expect(await job(f.org)).toEqual({ due: true, backoff_count: 0, lease_owner: null, last_error: null });
+      });
+
+      it("a lease that runs out while a vector write waits on the settings lock writes no vector", async () => {
+        const f = await fixture();
+        await f.note("Salary bands.md", SALARY);
+        await turnOn(f.org);
+        const g = gate();
+        const slow: EmbedderFactory = (spec) => {
+          const inner = standIn(spec);
+          return {
+            ...inner,
+            embed: async (texts: string[]) => {
+              g.entered();
+              await g.opened;
+              return inner.embed(texts);
+            },
+          };
+        };
+        const running = worker({ factory: slow }).runOnce();
+        await g.inside;
+        const hold = await pool.connect();
+        try {
+          await hold.query("BEGIN");
+          await hold.query("SELECT 1 FROM embedding_settings WHERE org_id = $1 FOR UPDATE", [f.org]);
+          g.open();
+          await blockedOn("embedding_settings");
+          // The write's transaction began before this: its lease runs out while it waits.
+          await pool.query("UPDATE embedding_jobs SET lease_expires_at = clock_timestamp() WHERE org_id = $1", [f.org]);
+          await hold.query("COMMIT");
+        } finally {
+          hold.release();
+        }
+        expect(await running).toBe("lost_lease");
+        expect((await chunksOf(f.vault)).every((c) => c.embedding === null && c.embedding_state === "pending")).toBe(true);
+      });
+
+      it("a lease that runs out while the release waits on the settings lock writes no backoff", async () => {
+        const f = await fixture();
+        await f.note("Salary bands.md", SALARY);
+        await turnOn(f.org);
+        const refusing: EmbedderFactory = (spec) => ({
+          ...standIn(spec),
+          embed: async () => {
+            throw new EmbedderError("unauthorized", 401);
+          },
+        });
+        const hold = await pool.connect();
+        let locked!: () => void;
+        const isLocked = new Promise<void>((r) => (locked = r));
+        // Right after the worker records the error, a settings change takes the row, so the release waits for it.
+        const db = {
+          connect: () => pool.connect(),
+          query: async (text: string, values?: unknown[]) => {
+            const out = await pool.query(text, values);
+            if (text.includes("SET last_error = $3")) {
+              await hold.query("BEGIN");
+              await hold.query("SELECT 1 FROM embedding_settings WHERE org_id = $1 FOR UPDATE", [f.org]);
+              locked();
+            }
+            return out;
+          },
+        } as unknown as NonNullable<EmbeddingWorkerOptions["db"]>;
+        let running: Promise<unknown>;
+        try {
+          running = worker({ factory: refusing, db }).runOnce();
+          await isLocked;
+          await blockedOn("embedding_settings");
+          await pool.query("UPDATE embedding_jobs SET lease_expires_at = clock_timestamp() WHERE org_id = $1", [f.org]);
+          await hold.query("COMMIT");
+        } finally {
+          hold.release();
+        }
+        await running!;
+        expect(await job(f.org)).toEqual({ due: true, backoff_count: 0, lease_owner: null, last_error: null });
+      });
+
+      it("a model approved between a refusal and its mark leaves the page to be decided again, not blocked under the new rules", async () => {
+        const f = await managedOpenAi();
+        const rec = recording();
+        await betweenDecisionAndUse(
+          () => worker({ factory: rec.factory, maxBatches: 1 }).runOnce(),
+          () => pool.query("INSERT INTO egress_allowlist (org_id, kind, name) VALUES ($1, 'model', 'acme-embed')", [f.org]),
+        );
+        expect((await chunksOf(f.vault, f.doc)).some((c) => c.embedding_state === "egress_blocked")).toBe(false);
+        await worker({ factory: rec.factory }).drain();
+        expect((await chunksOf(f.vault, f.doc)).every((c) => c.embedding_state === "embedded")).toBe(true);
+      });
+
+      it("a model withdrawn between the approval and the send never receives the page", async () => {
+        const f = await managedOpenAi();
+        await pool.query("INSERT INTO egress_allowlist (org_id, kind, name) VALUES ($1, 'model', 'acme-embed')", [f.org]);
+        const rec = recording();
+        await betweenDecisionAndUse(
+          () => worker({ factory: rec.factory, maxBatches: 3 }).runOnce(),
+          () => pool.query("DELETE FROM egress_allowlist WHERE org_id = $1", [f.org]),
+        );
+        expect(rec.sent.some((t) => t.includes("salary bands"))).toBe(false);
+        expect((await chunksOf(f.vault, f.doc)).every((c) => c.embedding_state === "egress_blocked" && c.embedding === null)).toBe(true);
+      });
+
+      /** The worker's database, calling `after(text)` once each statement it sends has answered. */
+      function hookedDb(after: (text: string) => Promise<void>) {
+        const run = async (send: () => Promise<unknown>, text: string) => {
+          const out = await send();
+          await after(text);
+          return out;
+        };
+        return {
+          query: (text: string, values?: unknown[]) => run(() => pool.query(text, values), text),
+          connect: async () => {
+            const c = await pool.connect();
+            return {
+              query: (text: string, values?: unknown[]) => run(() => c.query(text, values), text),
+              release: (err?: Error) => c.release(err),
+            };
+          },
+        } as unknown as NonNullable<EmbeddingWorkerOptions["db"]>;
+      }
+
+      it("the egress policy key tells a space that follows the allowlist from one that lists only \"*\"", async () => {
+        const f = await managedOpenAi();
+        const keyWith = async (models: string[] | null) => {
+          await pool.query("UPDATE managed_folders SET allowed_models = $2 WHERE folder_id = $1", [f.hr, models]);
+          return readEmbeddingPolicyKey(f.org);
+        };
+        const keys = [await keyWith(null), await keyWith(["*"]), await keyWith([]), await keyWith(["a,b"]), await keyWith(["a", "b"])];
+        expect(new Set(keys).size).toBe(keys.length);
+        await keyWith(null);
+        const allowlistKey = async (names: string[]) => {
+          await pool.query("DELETE FROM egress_allowlist WHERE org_id = $1", [f.org]);
+          for (const n of names) await pool.query("INSERT INTO egress_allowlist (org_id, kind, name) VALUES ($1, 'model', $2)", [f.org, n]);
+          return readEmbeddingPolicyKey(f.org);
+        };
+        expect(await allowlistKey(["a,b"])).not.toBe(await allowlistKey(["a", "b"]));
+      });
+
+      it("a space narrowed from following the allowlist to only \"*\" before the send never receives the page", async () => {
+        const f = await managedOpenAi();
+        await pool.query("INSERT INTO egress_allowlist (org_id, kind, name) VALUES ($1, 'model', 'acme-embed')", [f.org]);
+        const rec = recording();
+        await betweenDecisionAndUse(
+          () => worker({ factory: rec.factory, maxBatches: 3 }).runOnce(),
+          () => pool.query("UPDATE managed_folders SET allowed_models = ARRAY['*'] WHERE folder_id = $1", [f.hr]),
+        );
+        expect(rec.sent.some((t) => t.includes("salary bands"))).toBe(false);
+        expect((await chunksOf(f.vault, f.doc)).every((c) => c.embedding_state === "egress_blocked")).toBe(true);
+      });
+
+      it("a model refused, then approved for the decision, then withdrawn again (ABA) never receives the page", async () => {
+        const f = await managedOpenAi();
+        let phase = 0;
+        // Refused when the key is read, approved by the time the decision reads the allowlist,
+        // withdrawn again once its audit row is written: the rules end as they began.
+        const db = hookedDb(async (text) => {
+          if (phase === 0 && text.includes(" AS key")) {
+            phase = 1;
+            await pool.query("INSERT INTO egress_allowlist (org_id, kind, name) VALUES ($1, 'model', 'acme-embed')", [f.org]);
+          } else if (phase === 1 && text.includes("INSERT INTO egress_audit")) {
+            phase = 2;
+            await pool.query("DELETE FROM egress_allowlist WHERE org_id = $1", [f.org]);
+          }
+        });
+        const rec = recording();
+        await worker({ factory: rec.factory, db, maxBatches: 3 }).runOnce();
+        expect(phase).toBe(2);
+        expect(rec.sent.some((t) => t.includes("salary bands"))).toBe(false);
+        expect((await chunksOf(f.vault, f.doc)).every((c) => c.embedding_state === "egress_blocked")).toBe(true);
+      });
+
+      it("a lease that runs out while the release waits on the job row writes no backoff", async () => {
+        const f = await fixture();
+        await f.note("Salary bands.md", SALARY);
+        await turnOn(f.org);
+        const refusing: EmbedderFactory = (spec) => ({
+          ...standIn(spec),
+          embed: async () => {
+            throw new EmbedderError("unauthorized", 401);
+          },
+        });
+        const hold = await pool.connect();
+        let locked!: () => void;
+        const isLocked = new Promise<void>((r) => (locked = r));
+        const db = hookedDb(async (text) => {
+          if (!text.includes("SET last_error = $3")) return;
+          await hold.query("BEGIN");
+          await hold.query("SELECT 1 FROM embedding_jobs WHERE org_id = $1 FOR UPDATE", [f.org]);
+          locked();
+        });
+        let running: Promise<unknown>;
+        try {
+          running = worker({ factory: refusing, db }).runOnce();
+          await isLocked;
+          await blockedOn("embedding_jobs");
+          await hold.query("UPDATE embedding_jobs SET lease_expires_at = clock_timestamp() WHERE org_id = $1", [f.org]);
+          await hold.query("COMMIT");
+        } finally {
+          hold.release();
+        }
+        await running!;
+        expect(await job(f.org)).toEqual({ due: true, backoff_count: 0, lease_owner: null, last_error: null });
+      });
+
+      it("a lease that runs out while the claim's insert waits is taken over by that claim", async () => {
+        const f = await fixture();
+        await f.note("Salary bands.md", SALARY);
+        await turnOn(f.org);
+        await pool.query(
+          "UPDATE embedding_jobs SET lease_owner = 'another-instance', lease_expires_at = clock_timestamp() + interval '150 milliseconds' WHERE org_id = $1",
+          [f.org],
+        );
+        let waited = false;
+        const db = hookedDb(async (text) => {
+          if (waited || !text.includes("ON CONFLICT (org_id) DO NOTHING")) return;
+          waited = true;
+          await new Promise((r) => setTimeout(r, 400));
+        });
+        expect(await worker({ db }).runOnce()).toBe("embedded");
+        expect((await chunksOf(f.vault)).every((c) => c.embedding_state === "embedded")).toBe(true);
+      });
+
+      const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+      it("a heartbeat that waits on the job row past the lease's end does not bring the lease back", async () => {
+        const f = await fixture();
+        await turnOn(f.org);
+        const w = worker();
+        await pool.query(
+          "UPDATE embedding_jobs SET lease_owner = $2, lease_expires_at = clock_timestamp() + interval '300 milliseconds' WHERE org_id = $1",
+          [f.org, w.id],
+        );
+        // A chunk write's FOR SHARE on the job row, held until the lease has run out.
+        const hold = await pool.connect();
+        let renewing: Promise<boolean>;
+        try {
+          await hold.query("BEGIN");
+          await hold.query("SELECT 1 FROM embedding_jobs WHERE org_id = $1 FOR SHARE", [f.org]);
+          renewing = w.renew(f.org);
+          await blockedOn("embedding_jobs");
+          await pause(500);
+          await hold.query("COMMIT");
+        } finally {
+          hold.release();
+        }
+        expect(await renewing!).toBe(false);
+        const lease = await pool.query("SELECT lease_expires_at <= clock_timestamp() AS expired FROM embedding_jobs WHERE org_id = $1", [f.org]);
+        expect(lease.rows[0].expired).toBe(true);
+      });
+
+      it("a chunk the indexer holds until the lease has run out never gets the stale vector", async () => {
+        const f = await fixture();
+        await f.note("Salary bands.md", SALARY);
+        await turnOn(f.org);
+        const g = gate();
+        const slow: EmbedderFactory = (spec) => {
+          const inner = standIn(spec);
+          return {
+            ...inner,
+            embed: async (texts: string[]) => {
+              g.entered();
+              await g.opened;
+              return inner.embed(texts);
+            },
+          };
+        };
+        const running = worker({ factory: slow }).runOnce();
+        await g.inside;
+        await pool.query("UPDATE embedding_jobs SET lease_expires_at = clock_timestamp() + interval '300 milliseconds' WHERE org_id = $1", [f.org]);
+        // The indexer rewriting the same chunks (same text), holding them past the lease's end.
+        const hold = await pool.connect();
+        try {
+          await hold.query("BEGIN");
+          await hold.query("SELECT 1 FROM note_chunks WHERE vault_id = $1 FOR UPDATE", [f.vault]);
+          g.open();
+          await pause(600);
+          await hold.query("COMMIT");
+        } finally {
+          hold.release();
+        }
+        await running;
+        expect((await chunksOf(f.vault)).every((c) => c.embedding === null && c.embedding_state === "pending")).toBe(true);
+      });
+
+      it("two settings changes at once each answer with their own settings", async () => {
+        const f = await fixture();
+        await turnOn(f.org);
+        let committed!: () => void;
+        const aCommitted = new Promise<void>((r) => (committed = r));
+        let resume!: () => void;
+        const aResumes = new Promise<void>((r) => (resume = r));
+        // A's connection pauses right after its COMMIT, so B commits before A answers.
+        const paused = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+        paused.on("connect", (client) => {
+          const query = client.query.bind(client) as (...args: unknown[]) => Promise<unknown>;
+          (client as unknown as { query: unknown }).query = async (...args: unknown[]) => {
+            const out = await query(...args);
+            if (args[0] === "COMMIT") {
+              committed();
+              await aResumes;
+            }
+            return out;
+          };
+        });
+        try {
+          const a = updateEmbeddingSettings(f.org, { model: "Xenova/bge-small-en-v1.5" }, "a", { db: paused });
+          await aCommitted;
+          const b = await updateEmbeddingSettings(f.org, { model: "Xenova/all-MiniLM-L6-v2" }, "b");
+          resume();
+          expect((await a).view).toMatchObject({ model: "Xenova/bge-small-en-v1.5", fingerprint: BGE_FP });
+          expect(b.view).toMatchObject({ model: "Xenova/all-MiniLM-L6-v2", fingerprint: LOCAL_FP });
+        } finally {
+          await paused.end();
+        }
+      });
     });
   });
 
