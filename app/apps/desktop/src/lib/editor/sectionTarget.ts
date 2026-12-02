@@ -157,7 +157,15 @@ export function locateSection(text: string, target: SectionTarget): SectionSpot 
   if (target.blockId) {
     const i = blocks.findIndex((x) => x.id === target.blockId);
     if (i >= 0 && blocks[i].kind === "heading") return atHeading(i, lightRun(i + 1));
-    if (i >= 0) return { scrollTo: blocks[i].startOffset, lit: quote ? lightRun(i) : { from: blocks[i].startOffset, to: blocks[i].endOffset } };
+    if (i >= 0) {
+      if (!quote) return { scrollTo: blocks[i].startOffset, lit: { from: blocks[i].startOffset, to: blocks[i].endOffset } };
+      // The id names a block of the passage, not its first one: the server cuts the
+      // excerpt from the passage's start, so search the whole section the block is in.
+      let start = i;
+      while (start > 0 && blocks[start - 1].kind !== "heading") start--;
+      const lit = lightRun(start);
+      return { scrollTo: lit ? lit.from : blocks[i].startOffset, lit };
+    }
   }
   const trail = headingTrail(target.headingPath);
   if (trail.length > 0) {

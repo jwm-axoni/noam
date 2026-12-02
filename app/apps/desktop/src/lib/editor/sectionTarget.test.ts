@@ -163,3 +163,14 @@ describe("locateSection, review round 2: whole tokens and whole sections", () =>
     expect(spot).toEqual({ scrollTo: from, lit: { from, to: from + line.length } });
   });
 });
+
+describe("locateSection, a block id inside its passage", () => {
+  it("lights the whole passage when the server named a later paragraph's ^id but cut the excerpt from the first", () => {
+    const text = "# Guide\n\n## Equipment\n\nEveryone gets a laptop.\n\nReturn it when you leave. ^returns\n";
+    // What the server's chunker and excerpt give for this page (checked against `chunkMarkdown`).
+    const spot = locateSection(text, { headingPath: "Guide › Equipment", blockId: "returns", excerpt: passageExcerpt("Everyone gets a laptop.\n\nReturn it when you leave.") });
+    const from = text.indexOf("Everyone");
+    const to = text.indexOf(" ^returns") + " ^returns".length;
+    expect(spot?.lit).toEqual({ from, to });
+  });
+});
