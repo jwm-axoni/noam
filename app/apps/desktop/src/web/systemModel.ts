@@ -6,19 +6,25 @@
 
 import type { SystemAccess, SystemOverview, SystemProblem, SystemProblemLevel } from "../lib/api";
 
-export type SystemTab = "overview" | "problems" | "audit" | "monitoring";
+export type SystemTab = "overview" | "problems" | "audit" | "monitoring" | "search";
 
 export const SYSTEM_TABS: readonly { id: SystemTab; label: string; short?: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "problems", label: "Problems" },
   { id: "audit", label: "Audit log" },
   { id: "monitoring", label: "Connect monitoring", short: "Monitoring" },
+  // Meaning search (issue #201, picked option B + option A's progress bar, docs/design/meaning-search/).
+  { id: "search", label: "Search index", short: "Search" },
 ];
 
-/** The tabs this admin gets: an admin of one tenant on a shared server sees only the workspace's audit log. */
+/**
+ * The tabs this admin gets. An admin of one tenant on a shared server sees the
+ * workspace's audit log and its Search index (the provider is the workspace's
+ * own choice; the server-wide counts inside it stay hidden).
+ */
 export function tabsFor(access: Pick<SystemAccess, "serverWide"> | null): readonly { id: SystemTab; label: string; short?: string }[] {
   if (!access) return [];
-  return access.serverWide ? SYSTEM_TABS : SYSTEM_TABS.filter((t) => t.id === "audit");
+  return access.serverWide ? SYSTEM_TABS : SYSTEM_TABS.filter((t) => t.id === "audit" || t.id === "search");
 }
 
 /** `?tab=` → a tab, else Overview (or Audit log when that is all there is). */

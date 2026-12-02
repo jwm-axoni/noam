@@ -151,7 +151,7 @@ try {
   const rows = await page.locator("aside").first().innerText();
   check("System sits in the settings list, before Billing", /Features[\s\S]*System[\s\S]*Billing/.test(rows));
   check("…the page says what it is", (await page.locator(".web-system h1").innerText()) === "System" && (await page.locator(".web-system .web-features-lede").innerText()).includes("Admins only"));
-  check("…four tabs, Overview open", (await page.getByRole("tab").allInnerTexts()).join("|") === "Overview|Problems|Audit log|Connect monitoring" && (await page.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")) === "true");
+  check("…five tabs, Overview open", (await page.getByRole("tab").allInnerTexts()).join("|") === "Overview|Problems|Audit log|Connect monitoring|Search index" && (await page.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")) === "true");
 
   // ── Overview ───────────────────────────────────────────────────────────────
   const banner = page.locator(".web-system-banner");
@@ -272,7 +272,7 @@ try {
   checkLayoutOnScreenshots(apage, problems, "admin ");
   await apage.goto(`${base}?tab=overview`, { waitUntil: "load" });
   await apage.locator(".web-system-audit tbody tr").first().waitFor({ timeout: 20000 });
-  check("another admin gets only the Audit log", (await apage.getByRole("tab").allInnerTexts()).join("|") === "Audit log");
+  check("another admin gets only the Audit log and the Search index", (await apage.getByRole("tab").allInnerTexts()).join("|") === "Audit log|Search index");
   check("…with the reason", /SYSTEM_ADMIN_EMAILS/.test(await apage.locator(".web-system-note").innerText()));
   check("…and the server refuses its health", (await apage.request.get(`${ORIGIN}/api/orgs/${org.id}/system/overview`)).status() === 403);
   await apage.screenshot({ path: join(SHOTS, "built-optB-3-audit-only-admin-1280.png") });

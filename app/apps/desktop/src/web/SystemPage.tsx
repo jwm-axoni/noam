@@ -1,7 +1,8 @@
 // Settings › System (picked option B "one System row with tabs", mockups +
 // parity list in docs/design/system-health/). Owners and admins see the
-// workspace's audit log; the server's health, problems and monitoring set-up
-// need `serverWide` too (`GET …/system/access`: a verified email in
+// workspace's audit log and the Search index's provider (`SearchIndexTab.tsx`,
+// issue #201); the server's health, problems, monitoring set-up and index
+// counts need `serverWide` too (`GET …/system/access`: a verified email in
 // SYSTEM_ADMIN_EMAILS, or a server holding this one workspace). Every number
 // and word comes from the server; the decisions are in the pure `systemModel.ts`.
 
@@ -18,6 +19,7 @@ import type {
   SystemProblemLevel,
 } from "../lib/api";
 import { AdminTop, Drawer, OnceToken } from "./AdminBits";
+import { SearchIndexTab } from "./SearchIndexTab";
 import {
   ALERT_PCTS,
   AUDIT_DAYS,
@@ -111,9 +113,12 @@ export function SystemPage({
   orgId,
   initialSearch = "",
   onTabChange,
+  vaultNames = {},
 }: {
   api: ApiClient;
   orgId: string;
+  /** The workspace's collections by id, for the Search index table. */
+  vaultNames?: Readonly<Record<string, string>>;
   /** The page's `?tab=`, read once. */
   initialSearch?: string;
   /** Keep the tab in the address (replace, not push). */
@@ -135,7 +140,7 @@ export function SystemPage({
       <div className="web-features-main">
         <AdminTop page="System" />
         <h1>System</h1>
-        <p className="web-features-lede">Server health, problems and admin changes. Admins only.</p>
+        <p className="web-features-lede">Server health, problems, admin changes and the search index. Admins only.</p>
         {accessLoad.status !== "ready" ? (
           <Status load={accessLoad} />
         ) : (
@@ -166,11 +171,13 @@ export function SystemPage({
               ))}
             </div>
             <div id="web-system-panel" role="tabpanel" aria-labelledby={`web-system-tab-${tab}`} className="web-system-panel">
-              {note && <p className="web-features-info web-system-note">{note}</p>}
+              {/* The Search index says for itself what a workspace admin can't see there. */}
+              {note && tab !== "search" && <p className="web-features-info web-system-note">{note}</p>}
               {tab === "overview" && <OverviewTab api={api} orgId={orgId} onSeeProblems={() => pick("problems")} />}
               {tab === "problems" && <ProblemsTab api={api} orgId={orgId} />}
               {tab === "audit" && <AuditTab api={api} orgId={orgId} />}
               {tab === "monitoring" && <MonitoringTab api={api} orgId={orgId} />}
+              {tab === "search" && <SearchIndexTab api={api} orgId={orgId} vaultNames={vaultNames} />}
             </div>
           </>
         )}

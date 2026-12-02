@@ -36,9 +36,10 @@ const storage = (over: Partial<SystemOverview["storage"]> = {}): SystemOverview[
 });
 
 describe("tabs", () => {
-  it("a server admin gets all four, a tenant admin only the audit log", () => {
-    expect(tabsFor({ serverWide: true }).map((t) => t.label)).toEqual(["Overview", "Problems", "Audit log", "Connect monitoring"]);
-    expect(tabsFor({ serverWide: false }).map((t) => t.id)).toEqual(["audit"]);
+  it("a server admin gets all five, a tenant admin the audit log and the search index", () => {
+    expect(tabsFor({ serverWide: true }).map((t) => t.label)).toEqual(["Overview", "Problems", "Audit log", "Connect monitoring", "Search index"]);
+    expect(tabsFor({ serverWide: true }).find((t) => t.id === "search")?.short).toBe("Search");
+    expect(tabsFor({ serverWide: false }).map((t) => t.id)).toEqual(["audit", "search"]);
     expect(tabsFor(null)).toEqual([]);
   });
 
@@ -47,6 +48,7 @@ describe("tabs", () => {
     expect(parseSystemTab("", { serverWide: true })).toBe("overview");
     expect(parseSystemTab("?tab=overview", { serverWide: false })).toBe("audit");
     expect(parseSystemTab("?tab=nope", { serverWide: true })).toBe("overview");
+    expect(parseSystemTab("?tab=search", { serverWide: false })).toBe("search");
   });
 
   it("explains a missing server view", () => {

@@ -904,6 +904,105 @@ export interface SystemAlerts {
   recipients: number;
 }
 
+// ---- Settings › System › Search index (server `http/routes/embeddings.ts` + the passage index) ----
+
+export type EmbeddingAdapter = "none" | "local" | "openai";
+
+/** `GET/PUT /api/orgs/:orgId/embeddings/settings`. Never the key itself: `hasApiKey`. */
+export interface EmbeddingSettings {
+  enabled: boolean;
+  adapter: EmbeddingAdapter;
+  model: string | null;
+  baseUrl: string | null;
+  hasApiKey: boolean;
+  apiKeyUnreadable: boolean;
+  dim: number | null;
+  fingerprint: string | null;
+  isExternal: boolean;
+  vectorsPurgeAfter: string | null;
+  pgvectorAvailable: boolean;
+  reembedRequired: boolean;
+  lastError: string | null;
+  updatedAt: string | null;
+  localModels: { model: string; dim: number; label: string }[];
+  localModelSupported: boolean;
+  /** Absent on a server older than the setup screen. */
+  purgeGraceHours?: number;
+}
+
+/** What a PUT may say: an absent field is kept, `apiKey: null` removes the key. */
+export interface EmbeddingSettingsPatch {
+  enabled?: boolean;
+  adapter?: EmbeddingAdapter;
+  model?: string | null;
+  baseUrl?: string | null;
+  apiKey?: string | null;
+  /** `null` asks the server to learn the endpoint's vector size again. */
+  dim?: number | null;
+}
+
+export type SemanticReason = "disabled" | "no_embedder" | "dimension_unknown" | "pgvector_unavailable" | "reembed_in_progress";
+
+/** `GET /api/orgs/:orgId/embeddings/status` (server admins only). Counts and codes, never text. */
+export interface EmbeddingStatus {
+  enabled: boolean;
+  provider: { adapter: string; model: string | null; dim: number | null; fingerprint: string | null; isExternal: boolean };
+  pgvectorAvailable: boolean;
+  semanticReady: boolean;
+  semanticReason: SemanticReason | null;
+  reembedRequired: boolean;
+  vectorsPurgeAfter: string | null;
+  chunks: { total: number; embedded: number; pending: number; egressBlocked: number; failed: number; retrying: number };
+  progress: number;
+  worker: {
+    leaseHeld: boolean;
+    leaseExpiresAt: string | null;
+    lastRunAt: string | null;
+    nextRunAt: string | null;
+    embeddedTotal: number;
+    lastError: string | null;
+  };
+  lastError: string | null;
+  lastErrorAt: string | null;
+}
+
+export type PassageBackfillStatus = "pending" | "running" | "done" | "failed";
+
+export interface PassageIndexVault {
+  vaultId: string;
+  notes: number;
+  liveChunked: number;
+  approvedNotes: number;
+  approvedChunked: number;
+  chunks: number;
+  embeddedChunks: number;
+  backfill: {
+    status: PassageBackfillStatus;
+    total: number;
+    processed: number;
+    chunked: number;
+    failed: number;
+    lastError: string | null;
+    startedAt: string | null;
+    finishedAt: string | null;
+    updatedAt: string;
+  } | null;
+}
+
+/** `GET /api/orgs/:orgId/system/passage-index` (server admins only). */
+export interface PassageIndexStatus {
+  chunkerVersion: number;
+  notes: number;
+  liveChunked: number;
+  pending: number;
+  approvedNotes: number;
+  approvedChunked: number;
+  chunks: number;
+  embeddedChunks: number;
+  status: "current" | "pending" | "running" | "failed";
+  vaults: PassageIndexVault[];
+}
+
 export interface NoteBacklink {
   id: string;
   path: string;
@@ -2000,6 +2099,26 @@ export class ApiClient {
 
   async setSystemAlerts(orgId: string, enabled: boolean, storagePct: number): Promise<SystemAlerts> {
     return (await this.request<SystemAlerts>("PUT", this.systemPath(orgId, "alerts"), { body: { enabled, storagePct } })).data;
+  }
+  // ---- Settings › System › Search index -----------------------------------
+  async embeddingSettings(orgId: string): Promise<EmbeddingSettings> {
+    return (await this.request<EmbeddingSettings>("GET", `/api/orgs/${encodeURIComponent(orgId)}/embeddings/settings`)).data;
+  }
+
+  async setEmbeddingSettings(orgId: string, patch: EmbeddingSettingsPatch): Promise<EmbeddingSettings> {
+    return (await this.request<EmbeddingSettings>("PUT", `/api/orgs/${encodeURIComponent(orgId)}/embeddings/settings`, { body: patch })).data;
+  }
+
+  async embeddingStatus(orgId: string): Promise<EmbeddingStatus> {
+    return (await this.request<EmbeddingStatus>("GET", `/api/orgs/${encodeURIComponent(orgId)}/embeddings/status`)).data;
+  }
+
+  async passageIndex(orgId: string): Promise<PassageIndexStatus> {
+    return (await this.request<PassageIndexStatus>("GET", this.systemPath(orgId, "passage-index"))).data;
+  }
+
+  async startPassageBackfill(orgId: string): Promise<{ queued: number; status: PassageIndexStatus }> {
+    return (await this.request<{ queued: number; status: PassageIndexStatus }>("POST", this.systemPath(orgId, "passage-index/backfill"))).data;
   }
 
   /** The readable notes whose wikilinks resolve to this one (server stand-in for the desktop index). */

@@ -2524,6 +2524,7 @@ function WebWorkspace({
                     orgId={vault.organizationId}
                     initialSearch={webHost.readLocation().search}
                     onTabChange={(tab) => navigate(`${settingsHref(vaultKey(vault), "system")}?tab=${tab}`, true)}
+                    vaultNames={Object.fromEntries((vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => [v.id, v.name]))}
                   />
                 ) : settingsTab === "service" ? (
                   <ServicePage key={vault.organizationId} api={api} orgId={vault.organizationId} vaultIds={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => v.id)} />
