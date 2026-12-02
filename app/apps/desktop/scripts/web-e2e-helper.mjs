@@ -361,7 +361,7 @@ try {
   check("the floating mascot wears it at once", JSON.stringify(await mascotOf(pill)) === JSON.stringify({ color: "violet", accessory: "headphones", front: "#6558f5", part: "headphones" }), JSON.stringify(await mascotOf(pill)));
   await pill.hover();
   await page.waitForTimeout(250);
-  check("the bubble names it", (await page.locator(".web-page-ask-bubble").textContent()) === "Ask Biscuit anythingCtrl J");
+  check("the bubble names it", (await page.locator(".web-page-ask-bubble").textContent()) === `Ask Biscuit anything${process.platform === "darwin" ? "⌘J" : "Ctrl J"}`);
   await page.screenshot({ path: join(SHOTS, "04-saved-pill-1280.png") });
   await pill.click();
   await card.waitFor();

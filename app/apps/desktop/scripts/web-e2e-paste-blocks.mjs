@@ -233,7 +233,7 @@ try {
     caret: "Packing list for the trip".length,
     before: async (p) => {
       await p.evaluate(() => navigator.clipboard.writeText("- Passport\n- Charger\n- Adapter"));
-      await p.keyboard.press("Control+V");
+      await p.keyboard.press("ControlOrMeta+V");
     },
     want: "Packing list for the trip\n\n- Passport\n- Charger\n- Adapter",
     shot: "1-plain-list-after-text",
@@ -328,10 +328,12 @@ try {
     caret: 5,
     before: async (p) => {
       await p.evaluate(() => navigator.clipboard.writeText("- raw\n- text"));
-      await p.keyboard.press("Control+Shift+V");
+      await p.keyboard.press("ControlOrMeta+Shift+V");
     },
     want: "Note:- raw\n- text",
   });
+  // A paste within 400 ms of Mod-Shift-V counts as that keypress's late echo (paste.ts PLAIN_PASTE_WINDOW_MS).
+  await page.waitForTimeout(500);
   await runCase(page, {
     name: "a one-line '- ' paste mid-line stays inline",
     start: "Temperature ",

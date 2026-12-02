@@ -154,6 +154,17 @@ async function waitForText(page, docId, ok, what, ms = 15000) {
   check(what, false, text.slice(0, 300));
 }
 const frontmatter = (text) => (/^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "").split("\n");
+/** The demo's covered pages are verified, so they open locked (and the unlock holds for that page only):
+ *  unlock one the way a person does, through Edit and the confirm's "Edit page". */
+async function unlockVerified(p, name) {
+  const editBtn = p.getByRole("button", { name: "Edit", exact: true });
+  await editBtn.waitFor({ timeout: 20000 });
+  check(`"${name}" is verified: it opens read-only, with Edit in the top bar`, (await p.locator(".cm-content[contenteditable='true']").count()) === 0);
+  await editBtn.click();
+  await p.locator(".web-verify-edit-pop").getByRole("button", { name: "Edit page" }).click();
+  await p.getByRole("button", { name: "Done", exact: true }).waitFor({ timeout: 5000 });
+  await p.locator(".cm-content[contenteditable='true']").waitFor({ timeout: 10000 });
+}
 
 try {
   await waitForHealth();
@@ -179,6 +190,7 @@ try {
   // ── An image cover, as seeded ───────────────────────────────────────────────
   await page.goto(noteUrl(week), { waitUntil: "load" });
   await page.locator(".web-cover img").waitFor({ timeout: 20000 });
+  await unlockVerified(page, "Your first week");
   await page.waitForFunction(() => document.querySelector(".web-cover img")?.complete && document.querySelector(".web-cover img").naturalWidth > 0, null, { timeout: 15000 });
   const geo = await page.evaluate(() => {
     const note = document.querySelector(".web-note").getBoundingClientRect();
@@ -213,8 +225,8 @@ try {
   await picker.getByText("Used in this workspace").waitFor({ timeout: 10000 });
   const groups = await picker.locator(".web-cover-group").evaluateAll((els) => els.map((g) => [g.querySelector("h3").textContent, g.querySelectorAll("button").length]));
   check(
-    "Gallery: 8 colors, 6 gradients, 4 patterns, then the vault's 3 covers",
-    JSON.stringify(groups) === JSON.stringify([["Colors", 8], ["Gradients", 6], ["Patterns", 4], ["Used in this workspace", 3]]),
+    `Gallery: 8 colors, 6 gradients, 4 patterns, then the vault's covers (at most 4 of its ${seededCovers.rowCount})`,
+    JSON.stringify(groups) === JSON.stringify([["Colors", 8], ["Gradients", 6], ["Patterns", 4], ["Used in this workspace", Math.min(seededCovers.rowCount, 4)]]),
     JSON.stringify(groups),
   );
   check("the current cover is marked", (await picker.locator(".web-cover-group").nth(3).locator('[aria-pressed="true"]').count()) === 1);
@@ -337,7 +349,7 @@ try {
   await waitForText(page, week, (t) => t.includes('noam_cover: "preset:sea"'), "Add cover adds one");
   await page.keyboard.press("Escape");
   await page.locator(".cm-content").click();
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await banner.waitFor({ state: "detached", timeout: 10000 });
   await waitForText(page, week, (t) => !t.includes("noam_cover"), "Ctrl+Z takes a cover change back (Yjs undo)");
   await page.waitForTimeout(300);
@@ -357,6 +369,7 @@ try {
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto(noteUrl(website), { waitUntil: "load" });
   await page.locator(".web-cover img").waitFor({ timeout: 20000 });
+  await unlockVerified(page, "Website redesign");
   await banner.hover();
   await page.getByRole("button", { name: "Change cover" }).click();
   await picker.waitFor();
@@ -371,6 +384,7 @@ try {
   checkLayoutOnScreenshots(phone, problems, "phone ");
   await phone.goto(noteUrl(website), { waitUntil: "load" });
   await phone.locator(".web-cover img").waitFor({ timeout: 20000 });
+  await unlockVerified(phone, "Website redesign");
   await phone.waitForTimeout(600);
   const pgeo = await phone.evaluate(() => [document.querySelector(".web-cover").getBoundingClientRect().width, document.querySelector(".web-note").getBoundingClientRect().width]);
   check("at 390 px the banner spans the screen", Math.abs(pgeo[0] - pgeo[1]) < 1, JSON.stringify(pgeo));

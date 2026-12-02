@@ -61,6 +61,8 @@ const DATABASE_URL = process.env.DATABASE_URL || "postgres://context:context@loc
 const PORT = Number(process.env.WEB_E2E_PORT || 4410);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const SHOTS = process.env.WEB_E2E_SHOTS || join(tmpdir(), "noam-web-e2e-page-ask");
+// The hint the product shows for this platform (pageAskModel.ts pageAskShortcutHint).
+const ASK_KEY_HINT = process.platform === "darwin" ? "⌘J" : "Ctrl J";
 const WEB_APP_DIR = join(desktopDir, "dist-web");
 const OWNER = { email: "demo-owner@example.invalid", password: "demopass1234" };
 const MODEL = "claude-sonnet-5-5";
@@ -312,6 +314,13 @@ try {
   // ── Second visit: the pill, and the card's "3 edits" ──────────────────────
   const secondOpen = readResponse(page, remote, "open");
   await page.goto(noteUrl, { waitUntil: "load" });
+  // The demo's "Remote work" is verified, so it opens locked: unlock it the way a person does.
+  const editBtn = page.getByRole("button", { name: "Edit", exact: true });
+  await editBtn.waitFor({ timeout: 20000 });
+  check("the verified page opens read-only, with Edit in the top bar", (await page.locator(".cm-content[contenteditable='true']").count()) === 0);
+  await editBtn.click();
+  await page.locator(".web-verify-edit-pop").getByRole("button", { name: "Edit page" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).waitFor({ timeout: 5000 });
   const editor = page.locator(".cm-content[contenteditable='true']");
   await editor.waitFor({ timeout: 20000 });
   await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent?.includes("Core hours are 11:00"), null, { timeout: 15000 });
@@ -373,7 +382,7 @@ try {
   check("hovering the mascot wakes its front card", true);
   await page.waitForTimeout(250);
   const hoverBubble = await bubbleState();
-  check("hovering shows the bubble: Ask Peekaboo anything, with the shortcut", hoverBubble.opacity === 1 && hoverBubble.text === "Ask Peekaboo anythingCtrl J" && hoverBubble.kbd === "Ctrl J", JSON.stringify(hoverBubble));
+  check("hovering shows the bubble: Ask Peekaboo anything, with the shortcut", hoverBubble.opacity === 1 && hoverBubble.text === `Ask Peekaboo anything${ASK_KEY_HINT}` && hoverBubble.kbd === ASK_KEY_HINT, JSON.stringify(hoverBubble));
   check("…beside the mascot, on screen", hoverBubble.right <= pillBox.x + 1 && hoverBubble.x >= 0 && hoverBubble.bottom <= pillBox.y + pillBox.height && hoverBubble.y >= pillBox.y - 20, JSON.stringify({ hoverBubble, pillBox }));
   // It grows on hover so it reads as clickable: the mascot, not its hit area,
   // and up and to the left, still clear of the bubble and the screen edge.
@@ -477,7 +486,7 @@ try {
   check("Apply writes the checklist into the page", applied.includes("Keep 11:00 to 15:00 free") && applied.includes("Buy a monitor and chair with the stipend"), applied.slice(0, 200));
   await page.screenshot({ path: join(SHOTS, "card-checklist-applied-1280.png") });
   await editor.click();
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await page.waitForTimeout(300);
   const undone = await page.evaluate(() => document.querySelector(".cm-content")?.textContent ?? "");
   check("one undo takes the whole Apply back", undone.includes("Core hours are 11:00 to 15:00") && !undone.includes("Buy a monitor"));
