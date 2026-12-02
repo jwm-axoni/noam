@@ -42,13 +42,57 @@ export async function pgvectorAvailable(db: Queryable = defaultPool): Promise<bo
 export function resetPgvectorCache(): void {
   cached = null;
   ensured.clear();
+  iterative = null;
+  ready.clear();
+}
+
+let iterative: { at: number; ok: boolean } | null = null;
+
+/**
+ * Does this pgvector filter DURING an HNSW scan (`hnsw.iterative_scan`,
+ * 0.8+)? Without it an index scan stops at `ef_search` rows and a filter
+ * applied after it can silently return fewer: those servers use exact scans.
+ */
+export async function iterativeScanSupported(db: Queryable = defaultPool): Promise<boolean> {
+  if (!(await pgvectorAvailable(db))) return false;
+  if (iterative && Date.now() - iterative.at < TTL_MS) return iterative.ok;
+  let ok = false;
+  try {
+    const { rows } = await db.query<{ v: string | null }>("SELECT extversion AS v FROM pg_extension WHERE extname = 'vector'");
+    const [major, minor] = (rows[0]?.v ?? "0.0").split(".").map((x) => Number.parseInt(x, 10) || 0);
+    ok = major > 0 || minor >= 8;
+  } catch {
+    ok = false;
+  }
+  iterative = { at: Date.now(), ok };
+  return ok;
+}
+
+const ready = new Map<string, { at: number; ok: boolean }>();
+
+/**
+ * Is this embedder's HNSW index built and valid? Read-only (never builds: the
+ * worker does, `ensureVectorIndex`) and cached briefly, so a query picks an
+ * index scan only when there is an index to scan.
+ */
+export async function vectorIndexReady(fingerprint: string, db: Queryable = defaultPool): Promise<boolean> {
+  const hit = ready.get(fingerprint);
+  if (hit && Date.now() - hit.at < TTL_MS) return hit.ok;
+  let ok = false;
+  try {
+    ok = (await indexValid(db, vectorIndexName(fingerprint))) === true;
+  } catch {
+    ok = false;
+  }
+  ready.set(fingerprint, { at: Date.now(), ok });
+  return ok;
 }
 
 /** HNSW on halfvec takes at most 4000 dimensions. */
 export const MAX_INDEXED_DIM = 4000;
 
 /** A fingerprint is `<adapter>:<model>:<dim>`, all from validated settings; quoted as a SQL literal anyway. */
-function literal(s: string): string {
+export function literal(s: string): string {
   return `'${s.replace(/'/g, "''")}'`;
 }
 

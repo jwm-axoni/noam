@@ -37,11 +37,15 @@ Each question goes through the real HTTP app as an ordinary member:
 
 | Entry point | Route |
 | --- | --- |
-| Web | `GET /api/vaults/:id/search` |
-| MCP | `POST /api/mcp` `search_notes`, signed in over OAuth |
-| Ask | `POST /api/orgs/:orgId/ask`; the sources are what `ask_audit` records as sent |
-| Chunks | keyword-only `searchChunks` over the passage index (#200, no route yet): the asker's readable and published-only sets, approved-first, pages ranked by their best chunk |
-| Vectors | vector-only `searchChunkVectors` over the same chunks (#201, no route yet): same sets and rules, nearest by the workspace's embedder; left out without pgvector |
+| Web | `GET /api/vaults/:id/search` (hybrid since #202: keyword + vector passages fused with the note-level match) |
+| MCP | `POST /api/mcp` `search_notes`, signed in over OAuth (hybrid since #202, approved-first) |
+| Ask | `POST /api/orgs/:orgId/ask`; the sources are what `ask_audit` records as sent (its retrieval is `search_notes`) |
+| Chunks | keyword-only `searchChunks` over the passage index (#200): one half of the hybrid ranking, on its own |
+| Vectors | vector-only `searchChunkVectors` over the same chunks (#201): the other half, on its own; left out without pgvector |
+
+Web, MCP and the Ask all rank through `src/index/hybrid-search.ts`; every entry
+point embeds its query with the same embedder the chunks were filled with
+(`setQueryEmbedderFactory`).
 
 Reported: recall@5, recall@10 (the share of a question's facts with a page in the
 top k, so one page of a two-page answer is 0.5), MRR@10, p50 and p95 latency, and

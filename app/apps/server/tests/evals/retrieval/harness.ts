@@ -14,14 +14,14 @@ import type { EntryPoint, GoldKind, GoldQuestion } from "./gold.js";
  * real HTTP app (`createApp`, in process), so the gate, the readable set and
  * every filter in between run exactly as they do in production:
  *
- *   web   `GET /api/vaults/:id/search?q=&limit=10`   (Postgres full-text)
- *   mcp   `POST /api/mcp` tools/call `search_notes`  (hashed-vector + keyword boost)
+ *   web   `GET /api/vaults/:id/search?q=&limit=10`   (hybrid, `index/hybrid-search.ts`)
+ *   mcp   `POST /api/mcp` tools/call `search_notes`  (hybrid, approved-first)
  *   ask   `POST /api/orgs/:orgId/ask`                (search_notes k=6, then read_note)
- *   chunks  keyword search over the passage index (#200, no HTTP route yet):
+ *   chunks  keyword-only search over the passage index (#200, one half of the hybrid):
  *           the asker's readable set and published-only set, hidden kinds
  *           dropped as the web search drops them, approved-first, ranked by
  *           each page's best chunk
- *   vectors meaning search over the same chunks (#201, no route yet): the
+ *   vectors vector-only search over the same chunks (#201, the other half): the
  *           same readable sets and rules, nearest by the workspace's
  *           embedder (`embedder.ts` in this folder picks which)
  *

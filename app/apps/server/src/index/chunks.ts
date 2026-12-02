@@ -45,13 +45,21 @@ export function liveTitleOf(note: { title: string | null; rel_path: string }): s
 /**
  * The approved reading's title: the file name the page had when it was
  * approved (`publishedRelPath`), so a published-only reader never learns a
- * rename made since, as on the knowledge base routes.
+ * rename made since, as on the knowledge base routes. An approval older than
+ * `note_approvals.rel_path` gets NO title: the live one may be an unpublished
+ * rename, and the chunks' heading paths are what search shows and matches.
  */
+/** {@link approvedTitleOf} in SQL, over a `note_approvals` row aliased `a` (Postgres text holds no NUL). */
+export function approvedTitleSql(a = "a"): string {
+  return `CASE WHEN ${a}.rel_path IS NULL THEN ''
+               ELSE regexp_replace(regexp_replace(${a}.rel_path, '^.*/', ''), '\\.[^.]+$', '') END`;
+}
+
 export function approvedTitleOf(
   note: { title: string | null; rel_path: string },
   approvalRelPath: string | null,
 ): string {
-  if (!approvalRelPath) return liveTitleOf(note);
+  if (!approvalRelPath) return "";
   return pgText(stem(publishedRelPath(note.rel_path, approvalRelPath)));
 }
 

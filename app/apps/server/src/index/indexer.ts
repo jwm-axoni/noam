@@ -4,7 +4,7 @@ import { pgText } from "../db/text.js";
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { loadDocState } from "../yjs/persistence.js";
-import { cosineSimilarity, embed, tokenize } from "./embedder.js";
+import { embed } from "./embedder.js";
 import { purgeNoteChunks, syncApprovedReading, syncReading } from "./chunks.js";
 import {
   parseKnowledgeCatalog,
@@ -596,138 +596,6 @@ export async function purgeNoteIndex(
     );
     for (const row of rows) await indexDocOnce(row.id, db);
   }
-}
-
-// ── search ──────────────────────────────────────────────────────────────────
-
-/**
- * One ranked search hit. This shape is the API contract of BOTH
- * `GET /api/vaults/:vaultId/search` and the MCP `search_notes` tool — don't
- * change it without changing them together.
- */
-export interface NoteSearchHit {
-  docId: string;
-  title: string;
-  relPath: string;
-  score: number;
-}
-
-/**
- * How many note_index rows to score per round trip. Only a doc id, a 256-float
- * vector and a small integer cross the wire per row (~2-3 KB), so a batch peaks
- * around 1 MB regardless of vault size. Note BODIES never leave Postgres.
- */
-const SEARCH_BATCH = 500;
-
-/**
- * Rank the notes of one vault against a query, keeping peak memory bounded.
- *
- * Ranking is unchanged from the original inline implementations in
- * http/routes/graph.ts and mcp/service.ts: `cosineSimilarity(embed(q), vector)`
- * plus a keyword boost of `0.1 * (matched distinct query tokens / total)`, then
- * sort by score descending and take the top `k`.
- *
- * What changed is HOW: those versions selected `ni.content` AND `ni.vector` for
- * every row in the vault with no LIMIT, so one search materialized every note
- * body and every embedding on the heap before slicing to k <= 100. Here:
- *
- *   1. the keyword-match count is computed in SQL (`position(token IN
- *      lower(title || ' ' || content))`), so bodies stay in the database;
- *   2. rows are walked in keyset-paginated batches ordered by doc_id, and only
- *      a `{docId, score}` pair is retained per note;
- *   3. titles and rel_paths are fetched afterwards for the <= k winners only.
- *
- * `readableDocIds` is pushed into the query rather than filtered afterwards, so
- * notes the caller may not read are never scored (they'd be a content oracle).
- *
- * Note on `lower()`: query tokens are ASCII by construction (`tokenize` yields
- * `[a-z0-9_]+`), and Postgres `lower()` matches JS `toLowerCase()` on ASCII, so
- * substring matching is equivalent for every realistic input. Exotic Unicode
- * that case-folds INTO ASCII (e.g. U+212A KELVIN SIGN) is the only place the two
- * could disagree, and only in the small keyword-boost term.
- */
-export async function searchNoteIndex(opts: {
-  vaultId: string;
-  query: string;
-  /** Max hits to return. Callers clamp this (search route <= 100, MCP <= 50). */
-  k: number;
-  /** Doc ids the caller may read — the candidate set. */
-  readableDocIds: Iterable<string>;
-  db?: Queryable;
-}): Promise<NoteSearchHit[]> {
-  const db = opts.db ?? defaultPool;
-  if (opts.k <= 0) return [];
-  const docIds = Array.from(opts.readableDocIds);
-  if (docIds.length === 0) return [];
-
-  const qVec = embed(opts.query);
-  const qTokens = Array.from(new Set(tokenize(opts.query)));
-
-  // Phase 1: score every candidate, retaining only id + score per note.
-  const scored: Array<{ docId: string; score: number }> = [];
-  let after = "";
-  for (;;) {
-    const { rows } = await db.query<{
-      doc_id: string;
-      vector: number[] | null;
-      matched: number;
-    }>(
-      `SELECT ni.doc_id,
-              ni.vector,
-              (
-                SELECT count(*) FROM unnest($4::text[]) AS t(tok)
-                 WHERE position(t.tok IN lower(coalesce(ni.title, '') || ' ' || ni.content)) > 0
-              )::int AS matched
-         FROM note_index ni
-         JOIN notes n ON n.id = ni.doc_id AND n.deleted_at IS NULL
-        WHERE ni.vault_id = $1
-          AND ni.doc_id = ANY($2::text[])
-          AND ni.doc_id > $3
-        ORDER BY ni.doc_id
-        LIMIT $5`,
-      [opts.vaultId, docIds, after, qTokens, SEARCH_BATCH],
-    );
-    if (rows.length === 0) break;
-    for (const r of rows) {
-      const sim = r.vector ? cosineSimilarity(qVec, r.vector) : 0;
-      const boost = qTokens.length > 0 ? 0.1 * (r.matched / qTokens.length) : 0;
-      scored.push({ docId: r.doc_id, score: sim + boost });
-    }
-    after = rows[rows.length - 1].doc_id;
-    if (rows.length < SEARCH_BATCH) break;
-  }
-
-  // Stable sort over doc_id-ordered input, so equal scores keep a deterministic
-  // order (the previous version left ties at the database's arbitrary order).
-  const top = scored.sort((a, b) => b.score - a.score).slice(0, opts.k);
-  if (top.length === 0) return [];
-
-  // Phase 2: fetch the display fields for the winners only.
-  const { rows: metaRows } = await db.query<{
-    doc_id: string;
-    title: string | null;
-    rel_path: string;
-  }>(
-    `SELECT ni.doc_id, ni.title, n.rel_path
-       FROM note_index ni
-       JOIN notes n ON n.id = ni.doc_id AND n.deleted_at IS NULL
-      WHERE ni.doc_id = ANY($1::text[])`,
-    [top.map((t) => t.docId)],
-  );
-  const meta = new Map(metaRows.map((r) => [r.doc_id, r]));
-
-  const hits: NoteSearchHit[] = [];
-  for (const t of top) {
-    const m = meta.get(t.docId);
-    if (!m) continue; // deleted between the two phases
-    hits.push({
-      docId: t.docId,
-      title: m.title ?? relPathStem(m.rel_path),
-      relPath: m.rel_path,
-      score: t.score,
-    });
-  }
-  return hits;
 }
 
 /** Filename stem of a rel_path, used as a fallback title. */

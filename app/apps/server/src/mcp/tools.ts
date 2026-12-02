@@ -367,7 +367,7 @@ const BASE_TOOLS: McpTool[] = [
   {
     name: "search_notes",
     description:
-      "Keyword search over the notes you can access in a vault. Ranking is word overlap (a local hashed word-count vector plus a keyword boost), not semantic: it matches words, not meaning, so try synonyms. Returns ranked docIds.",
+      "Search the notes you can access in a vault. Ranking fuses keyword (BM25) and, when the workspace has meaning search on, vector similarity over each page's passages, one result per page. Pages with an approval are matched in their approved words. Each result has the page's docId, title, relPath and its best passages (`passages`: headingPath, blockId, text, the `revision` of the text it was cut from, and `reading` live or approved); the best passage's headingPath, blockId and revision are repeated on the result, for citing a section or calling edit_block. `access: \"published\"` pages are read only as their verified text: read them with read_approved_note.",
     inputSchema: {
       type: "object",
       properties: {

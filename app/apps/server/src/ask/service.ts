@@ -38,11 +38,13 @@ import { AskProviderError, type AskModelMessage, type AskProvider } from "./prov
  * an OAuth MCP session of theirs gets) and `channel: "ask"` with the
  * configured model as its destination:
  *
- *   - retrieval is `searchNotes`: the caller's readable set
- *     (`mcpReadableDocsInVault`), minus managed notes the model is not
- *     approved for (`mcpFilterReadable`), minus stale notes under
- *     `ai_stale_mode: hidden` (`hiddenStaleDocs`), with what it returned
- *     recorded as egress (`mcpRecordReturned`);
+ *   - retrieval is `searchNotes` (hybrid keyword + vector ranking,
+ *     `index/hybrid-search.ts`): the caller's readable set
+ *     (`mcpReadableDocsInVault`) and published-only set, minus managed notes
+ *     the model is not approved for (`mcpFilterReadable`), minus stale notes
+ *     under `ai_stale_mode: hidden` (`hiddenStaleDocs`), with what it returned
+ *     recorded as egress (`mcpRecordReturned`). A page the caller reads only as
+ *     published is read with `readApprovedNote` alone;
  *   - each note's text is `readNote` (permission, `mcpReadEgress` inside
  *     `egressGate`, `stale_hidden`, `approved_text_flag`), APPROVED-FIRST: when
  *     the live text has moved past its approval, `readApprovedNote` supplies the
@@ -749,10 +751,16 @@ export async function runAsk(
     );
 
     // 2. Retrieval, as the caller, through search_notes' gates.
-    let hits: Array<{ docId: string }>;
+    let hits: Array<{ docId: string; access?: "live" | "published" }>;
     try {
-      hits = (await reads.searchNotes(ctx, input.vaultId, input.question, limits.retrievalK)) as Array<{
+      // The open note goes along as the question's context: a selection chip
+      // puts its text and name in the question, so it must not reach an
+      // external embedder its space does not allow.
+      hits = (await reads.searchNotes(ctx, input.vaultId, input.question, limits.retrievalK, {
+        contextDocIds: input.docId ? [input.docId] : [],
+      })) as Array<{
         docId: string;
+        access?: "live" | "published";
       }>;
     } catch (err) {
       if (err instanceof McpToolError) throw toAskError(err, "vault");
@@ -765,6 +773,33 @@ export async function runAsk(
     for (const hit of hits) {
       if (budget <= 0) break;
       if (sources.some((s) => s.docId === hit.docId)) continue;
+      if (hit.access === "published") {
+        // Read only as published (a knowledge base page for a published-only
+        // reader): its verified text through read_approved_note, never read_note,
+        // and nothing of its draft (no freshness, no live revision).
+        let a: Awaited<ReturnType<typeof readApprovedNote>>;
+        try {
+          a = await reads.readApprovedNote(ctx, hit.docId);
+        } catch (err) {
+          if (err instanceof McpToolError) continue;
+          throw err;
+        }
+        if (a.status !== "approved") continue;
+        const t = take(a.content, limits.maxDocChars);
+        if (t.text.length === 0) continue;
+        sources.push({
+          key: `S${sources.length + 1}`,
+          docId: a.docId,
+          title: a.title,
+          relPath: a.relPath,
+          revision: a.revision,
+          approved: true,
+          stale: false,
+          open: false,
+          ...t,
+        });
+        continue;
+      }
       let read: NoteRead;
       try {
         read = await reads.readNote(ctx, hit.docId);

@@ -1,7 +1,7 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { listPublishedReadableDocsInVault, listReadableDocsInVault } from "../permissions/vault-docs.js";
-import type { ChunkReading } from "./chunks.js";
+import { approvedTitleSql, type ChunkReading } from "./chunks.js";
 
 /**
  * Keyword search over the passage index (migration 062), readable set FIRST.
@@ -21,7 +21,7 @@ import type { ChunkReading } from "./chunks.js";
  * Only chunks of those notes, in that reading, of live notes in this vault are
  * ever scored, so a chunk the caller may not read is never matched, counted
  * or returned. Works with `embedding IS NULL` everywhere: nothing here reads
- * an embedding (hybrid ranking is #202).
+ * an embedding (`hybrid-search.ts` fuses this with vectors).
  *
  * Ranking is BM25 over the chunk's `search_tsv` ('simple' config: heading
  * path + text), with the query's words OR'd so a natural-language question
@@ -36,7 +36,8 @@ import type { ChunkReading } from "./chunks.js";
 
 type Queryable = Pick<pg.Pool, "query">;
 
-export const CHUNK_SEARCH_MAX_K = 200;
+/** Most chunks one search returns: `HYBRID_MAX_PAGES` pages × 3 passages. */
+export const CHUNK_SEARCH_MAX_K = 3000;
 const K1 = 1.2;
 const B = 0.75;
 
@@ -73,23 +74,42 @@ export async function queryLexemes(query: string, db: Queryable = defaultPool): 
   return kept.length > 0 ? kept : all;
 }
 
-export async function searchChunks(opts: {
+export interface ChunkSearchOptions {
   vaultId: string;
   query: string;
+  /** Most chunks returned. */
   k: number;
   live: Iterable<string>;
   approved?: Iterable<string>;
   approvedFirst?: boolean;
+  /**
+   * Most chunks per page, applied BEFORE `k`: a long page with many matching
+   * passages takes at most this many of the `k`, so the rest go to other pages.
+   */
+  perPage?: number;
   db?: Queryable;
-}): Promise<ChunkSearchHit[]> {
+}
+
+export async function searchChunks(opts: ChunkSearchOptions): Promise<ChunkSearchHit[]> {
+  return (await searchChunksRanked(opts)).hits;
+}
+
+/**
+ * {@link searchChunks}, plus every page that matched at all (`matchedDocs`,
+ * however many there are past `k`), so a caller can count matches exactly.
+ */
+export async function searchChunksRanked(
+  opts: ChunkSearchOptions,
+): Promise<{ hits: ChunkSearchHit[]; matchedDocs: string[] }> {
   const db = opts.db ?? defaultPool;
   const k = Math.min(Math.max(0, Math.floor(opts.k)), CHUNK_SEARCH_MAX_K);
   const approvedOnly = [...new Set(opts.approved ?? [])];
   const approvedSet = new Set(approvedOnly);
   const live = [...new Set(opts.live)].filter((id) => !approvedSet.has(id));
-  if (k === 0 || live.length + approvedOnly.length === 0) return [];
+  if (k === 0 || live.length + approvedOnly.length === 0) return { hits: [], matchedDocs: [] };
   const terms = await queryLexemes(opts.query, db);
-  if (terms.length === 0) return [];
+  if (terms.length === 0) return { hits: [], matchedDocs: [] };
+  const perPage = opts.perPage && opts.perPage > 0 ? Math.floor(opts.perPage) : 2_147_483_647;
   const tsquery = terms.map((t) => `'${t}'`).join(" | ");
 
   const { rows } = await db.query<{
@@ -102,10 +122,25 @@ export async function searchChunks(opts: {
     text: string;
     revision: string;
     score: number;
+    matched: string[] | null;
   }>(
     `WITH docs AS (
        SELECT d.id AS doc_id, d.approved_only,
-              (SELECT a.revision FROM note_approvals a WHERE a.doc_id = d.id ORDER BY a.id DESC LIMIT 1)
+              -- A published-only reader's approved reading counts only once its
+              -- chunks carry the approved name (\`approvedTitleOf\`): chunks cut
+              -- before that rule (an approval with no recorded name, under the
+              -- LIVE title) wait for the backfill, so a draft rename is never
+              -- matched or shown through their heading paths.
+              CASE WHEN d.approved_only THEN EXISTS (
+                SELECT 1 FROM note_chunk_state s
+                 WHERE s.doc_id = d.id AND s.reading = 'approved'
+                   AND s.title = (SELECT ${approvedTitleSql("a")} FROM note_approvals a
+                                   WHERE a.doc_id = d.id ORDER BY a.id DESC LIMIT 1)
+              ) END AS title_ok,
+              -- Only where a reading can use it: a live page outside approvedFirst never does.
+              CASE WHEN d.approved_only OR $5 THEN
+                (SELECT a.revision FROM note_approvals a WHERE a.doc_id = d.id ORDER BY a.id DESC LIMIT 1)
+              END
                 AS approved_rev
          FROM (SELECT id, false AS approved_only FROM unnest($2::text[]) AS l(id)
                UNION ALL
@@ -123,7 +158,7 @@ export async function searchChunks(opts: {
                 AS reading,
               approved_rev
          FROM docs
-        WHERE NOT approved_only OR approved_rev IS NOT NULL
+        WHERE NOT approved_only OR (approved_rev IS NOT NULL AND title_ok)
      ),
      stats AS (
        SELECT count(*)::float8 AS n, coalesce(avg(c.term_count), 1)::float8 AS avgdl
@@ -153,16 +188,26 @@ export async function searchChunks(opts: {
                   / (tf.tf + $7::float8 * (1 - $8::float8 + $8::float8 * tf.dl / greatest(stats.avgdl, 1)))) AS score
          FROM tf JOIN df USING (lexeme) CROSS JOIN stats
         GROUP BY tf.doc_id, tf.reading, tf.chunk_id
+     ),
+     -- The per-page cap, before the LIMIT: each page's best chunks only.
+     ranked AS (
+       SELECT s.doc_id, s.reading, s.chunk_id, s.score,
+              row_number() OVER (PARTITION BY s.doc_id ORDER BY s.score DESC, s.chunk_id) AS rn
+         FROM scored s
      )
-     SELECT s.doc_id, s.reading, s.chunk_id, c.ordinal, c.heading_path, c.block_id, c.text, c.revision,
-            s.score::float8 AS score
-       FROM scored s
-       JOIN note_chunks c ON c.doc_id = s.doc_id AND c.reading = s.reading AND c.chunk_id = s.chunk_id
-      ORDER BY s.score DESC, s.doc_id, c.ordinal
+     SELECT r.doc_id, r.reading, r.chunk_id, c.ordinal, c.heading_path, c.block_id, c.text, c.revision,
+            r.score::float8 AS score,
+            -- Every matched page, once, on the first row only.
+            CASE WHEN row_number() OVER (ORDER BY r.score DESC, r.doc_id, c.ordinal) = 1
+                 THEN (SELECT array_agg(DISTINCT doc_id) FROM scored) END AS matched
+       FROM ranked r
+       JOIN note_chunks c ON c.doc_id = r.doc_id AND c.reading = r.reading AND c.chunk_id = r.chunk_id
+      WHERE r.rn <= $10
+      ORDER BY r.score DESC, r.doc_id, c.ordinal
       LIMIT $9`,
-    [opts.vaultId, live, approvedOnly, tsquery, opts.approvedFirst === true, terms, K1, B, k],
+    [opts.vaultId, live, approvedOnly, tsquery, opts.approvedFirst === true, terms, K1, B, k, perPage],
   );
-  return rows.map((r) => ({
+  return { matchedDocs: rows[0]?.matched ?? [], hits: rows.map((r) => ({
     docId: r.doc_id,
     reading: r.reading,
     chunkId: r.chunk_id,
@@ -172,7 +217,7 @@ export async function searchChunks(opts: {
     text: r.text,
     revision: r.revision,
     score: Number(r.score),
-  }));
+  })) };
 }
 
 /** Doc ids in the order of their best chunk. */
