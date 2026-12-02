@@ -3,7 +3,7 @@ import { pool } from "../../db/pool.js";
 import { orgRole, vaultOrg } from "../../permissions/lookup.js";
 import { listReadableDocsInVault } from "../../permissions/vault-docs.js";
 import { getSession } from "../session.js";
-import { searchNoteIndex } from "../../index/indexer.js";
+import { hybridSearch, noteTextRanks, pageFaces } from "../../index/hybrid-search.js";
 
 /**
  * Read-only views over the note index (spec: links + vectors).
@@ -103,8 +103,10 @@ graphRoutes.get("/vaults/:vaultId/graph", async (c) => {
   return c.json({ nodes, links });
 });
 
-// Search: cosine similarity between embed(q) and each note's stored vector,
-// plus a small keyword-match boost. Sorted by score desc, capped at k.
+// Legacy search (`?k=` callers): the shared hybrid ranking
+// (`index/hybrid-search.ts`) over the caller's readable set, in its old
+// `{ results: [{ docId, title, relPath, score }] }` shape. The web's own search
+// is `routes/search.ts`.
 graphRoutes.get("/vaults/:vaultId/search", async (c) => {
   const session = await getSession(c);
   if (!session) return c.json({ error: "Authentication required" }, 401);
@@ -118,21 +120,21 @@ graphRoutes.get("/vaults/:vaultId/search", async (c) => {
   const kRaw = Number.parseInt(c.req.query("k") ?? "10", 10);
   const k = Number.isNaN(kRaw) || kRaw <= 0 ? 10 : Math.min(kRaw, 100);
 
-  // Restrict the candidate set to readable notes: the score is computed over
-  // note content, so scoring unreadable notes would be a content oracle.
-  // Mirrors the MCP search tool. Owner/admin + Open vaults see everything.
+  // Only readable notes are ever scored: scoring unreadable ones would be a
+  // content oracle.
   const readable = await listReadableDocsInVault(session.userId, vaultId);
-
-  // Scoring lives in index/indexer.ts, which walks the vault in keyset batches
-  // and keeps only {docId, score} per note — note bodies and embedding vectors
-  // are no longer all pulled into the heap just to slice off the top k.
-  // Identical ranking + response shape.
-  const results = await searchNoteIndex({
+  const { pages } = await hybridSearch({
+    orgId: (await vaultOrg(vaultId)) ?? "",
     vaultId,
     query: q,
     k,
-    readableDocIds: readable,
+    live: readable,
+    pageLists: [await noteTextRanks({ vaultId, query: q, docIds: readable, k: 50 })],
   });
-
+  const faces = await pageFaces(pages);
+  const results = pages.flatMap((p) => {
+    const face = faces.get(p.docId);
+    return face ? [{ docId: p.docId, title: face.title, relPath: face.relPath, score: p.score }] : [];
+  });
   return c.json({ results });
 });

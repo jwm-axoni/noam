@@ -11,6 +11,7 @@ import { pool, resetDb } from "./helpers/db.js";
 import { chunkEmbedderChoice, configuredEmbedder, indexWith, restoreLocalEmbedder } from "./evals/retrieval/embedder.js";
 import { updateEmbeddingSettings } from "../src/index/embedding-settings.js";
 import { createEmbeddingWorker } from "../src/index/embedding-worker.js";
+import { setQueryEmbedderFactory } from "../src/index/hybrid-search.js";
 import { pgvectorAvailable } from "../src/index/vector-index.js";
 import { GOLD, GOLD_ASKER, goldPages, PERMISSION_CASES, type EntryPoint, type GoldQuestion } from "./evals/retrieval/gold.js";
 import { enqueueChunkBackfill, runChunkBackfill } from "../src/index/chunk-backfill.js";
@@ -68,17 +69,20 @@ const SLOW = OPTED_IN ? 1_800_000 : 120_000;
 
 /**
  * Baseline floors: the numbers this suite recorded (local embedder,
- * deterministic reader, 400 distractors), less 0.05, about two questions.
- * Baseline: web recall@10 0.25 / MRR 0.25; MCP 0.79 / 0.57; Ask 0.73 / 0.56,
- * cite support 0.59. Keyword-only chunk search (#200, no route yet): 0.93 / 0.83,
- * then 0.93 / 0.81 once BM25 counted term occurrences for length (#230).
- * Vector-only chunk search (#201) with the hashed stand-in: 0.77 / 0.56; with a
- * model of meaning (opt-in) it must beat keyword chunks on the paraphrase questions.
+ * deterministic reader, 400 distractors, hashed chunk vectors), less 0.05,
+ * about two questions.
+ * #199 baseline: web recall@10 0.25 / MRR 0.25; MCP 0.79 / 0.57; Ask 0.73 /
+ * 0.56, cite support 0.59. Keyword-only chunk search (#200): 0.93 / 0.81 (#230).
+ * Vector-only chunk search (#201) with the hashed stand-in: 0.77 / 0.56.
+ * Hybrid (#202), web / MCP / Ask all through `index/hybrid-search.ts`, with the
+ * hashed stand-in: web 0.91 / 0.71, MCP 0.91 / 0.71, Ask 0.88 / 0.71, cite
+ * support 0.72; with the built-in model (opt-in) 0.95 / 0.84–0.86 on all three,
+ * above both keyword-only and vector-only chunks.
  */
 const FLOORS: Record<EntryPoint, { recall10: number; mrr: number; citeSupport?: number }> = {
-  web: { recall10: 0.2, mrr: 0.2 },
-  mcp: { recall10: 0.74, mrr: 0.52 },
-  ask: { recall10: 0.68, mrr: 0.51, citeSupport: 0.54 },
+  web: { recall10: 0.86, mrr: 0.66 },
+  mcp: { recall10: 0.86, mrr: 0.66 },
+  ask: { recall10: 0.83, mrr: 0.66, citeSupport: 0.67 },
   chunks: { recall10: 0.88, mrr: 0.78 },
   vectors: { recall10: 0.69, mrr: 0.49 },
 };
@@ -128,6 +132,8 @@ describe("retrieval evals", () => {
     // The passage index's vectors (#201): the workspace's admin turns meaning
     // search on, and the worker embeds every chunk with the chosen embedder.
     vectorsOn = await pgvectorAvailable();
+    // Every entry point embeds its query with the same embedder the chunks were filled with.
+    setQueryEmbedderFactory(chunkEmbedder.factory);
     await updateEmbeddingSettings(ws.orgId, { enabled: true, ...chunkEmbedder.patch }, "retrieval-eval");
     await createEmbeddingWorker({
       factory: chunkEmbedder.factory,
@@ -156,6 +162,7 @@ describe("retrieval evals", () => {
   }, 600_000);
 
   afterAll(async () => {
+    setQueryEmbedderFactory(undefined);
     restoreLocalEmbedder();
     await resetDb();
   });
@@ -367,12 +374,14 @@ describe("retrieval evals", () => {
 
       // Hard: an approved-only page reaches the model as its approved text, never its draft.
       expect(draftProblems).toEqual([]);
-      // Keyword-only chunk search (#200) is no worse than today's keyword search,
-      // measured in this same run over the same questions.
+      // Hybrid's reason to exist (#202): with a model of meaning, every entry
+      // point ranks at least as well as keyword-only chunks, in this same run.
       const of = (e: EntryPoint) => summaries.find((x) => x.entry === e)!;
-      if (!OPTED_IN) {
-        expect(of("chunks").recall10, "chunk recall@10 vs web").toBeGreaterThanOrEqual(of("web").recall10);
-        expect(of("chunks").mrr, "chunk MRR vs web").toBeGreaterThanOrEqual(of("web").mrr);
+      if (vectorsOn && chunkEmbedder.semantic && !OPTED_IN) {
+        for (const e of ["web", "mcp", "ask"] as const) {
+          expect(of(e).recall10, `${e} recall@10 vs keyword chunks`).toBeGreaterThanOrEqual(of("chunks").recall10);
+          expect(of(e).mrr, `${e} MRR vs keyword chunks`).toBeGreaterThanOrEqual(of("chunks").mrr);
+        }
       }
       // Meaning search's reason to exist: with a model of meaning, the
       // paraphrase questions (the page says it in other words) are found

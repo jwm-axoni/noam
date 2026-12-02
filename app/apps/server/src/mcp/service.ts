@@ -46,7 +46,8 @@ import {
   resolveFolderParent,
   resolveParentFolder,
 } from "../registry/tree-ops.js";
-import { purgeNoteIndex, searchNoteIndex } from "../index/indexer.js";
+import { purgeNoteIndex } from "../index/indexer.js";
+import { hybridSearch, noteTextRanks, pageFaces } from "../index/hybrid-search.js";
 import {
   createKnowledgeQuery,
   KnowledgeQueryError,
@@ -2393,6 +2394,50 @@ export async function deleteNote(ctx: McpContext, docId: string) {
 
 // ── search ────────────────────────────────────────────────────────────────
 
+/** Longest passage text a search result carries (an agent reads the rest with read_note / read_approved_note). */
+export const SEARCH_PASSAGE_CHARS = 600;
+
+/**
+ * The pages a credential may SEARCH in one vault, and how: `live` = what it
+ * reads live (`mcpReadableDocsInVault`), `approved` = what it may read only as
+ * published (a knowledge base page for a published-only reader or any agent:
+ * `mcpPublishedReadableDocsInVault` minus `live`). Both go through the same
+ * model filter (a service token's managed docs) and lose `hiddenStaleDocs`
+ * (stale under `hidden`, overdue in a knowledge base that hides them,
+ * obsolete) and hidden kinds (index pages, folder companions).
+ */
+export async function mcpSearchReadings(
+  auth: McpAuth,
+  vaultId: string,
+  tool: string,
+): Promise<{ live: Set<string>; approved: Set<string> }> {
+  const live = await mcpFilterReadable(auth, vaultId, await mcpReadableDocsInVault(auth, vaultId), tool);
+  const publishedAll = await mcpPublishedReadableDocsInVault(auth, vaultId);
+  const publishedOnly = new Set([...publishedAll].filter((id) => !live.has(id)));
+  const approved = publishedOnly.size > 0 ? await mcpFilterReadable(auth, vaultId, publishedOnly, tool) : publishedOnly;
+  const drop = await hiddenStaleDocs(auth.organizationId, vaultId);
+  for (const id of await hiddenNotesAmong([...live, ...approved], vaultId)) drop.add(id);
+  for (const id of drop) {
+    live.delete(id);
+    approved.delete(id);
+  }
+  return { live, approved };
+}
+
+function cutPassage(text: string): string {
+  return text.length <= SEARCH_PASSAGE_CHARS ? text : `${text.slice(0, SEARCH_PASSAGE_CHARS).trimEnd()}…`;
+}
+
+/**
+ * `search_notes`: hybrid retrieval (`index/hybrid-search.ts`) over the pages
+ * this credential may search (`mcpSearchReadings`), approved-first, so a page
+ * with an approval is matched and quoted in its approved words. Each result is
+ * one page with its best passages (`headingPath`, `blockId`, `revision` of the
+ * text the passage was cut from, `reading`), so an agent can cite a section or
+ * `edit_block` it; the best passage's fields are repeated on the result. A
+ * page read only as published (`access: "published"`) shows its approved name
+ * and text and no freshness, and is read with `read_approved_note`.
+ */
 export async function searchNotes(
   ctx: McpContext,
   vaultId: string,
@@ -2401,33 +2446,52 @@ export async function searchNotes(
 ) {
   await requireVaultInScope(ctx.auth, vaultId);
   const limit = Number.isFinite(k) && k > 0 ? Math.min(Math.trunc(k), 50) : 10;
-
-  // Two changes, neither of which alters the result shape or the ranking:
-  //
-  //  - the candidate set comes from `listReadableDocsInVault` (ONE query) rather
-  //    than an O(N) sequential `effectivePermission` loop. That function is the
-  //    documented readable-set dual of the resolver — same owner/admin, creator,
-  //    folder/file/vault-grant and membership rules; `locked` only caps edit
-  //    down to view, so it can't change which notes are readable. It also
-  //    subsumes the old `isAdmin` short-circuit.
-  //  - scoring runs in index/indexer.ts, which walks note_index in keyset
-  //    batches and never pulls note bodies onto the heap. The old version
-  //    selected `ni.content` + `ni.vector` for every row in the vault with no
-  //    LIMIT and then pinned that whole array across the permission loop.
-  // For an agent token the set is further intersected with its scopes.
-  const readable = await mcpFilterReadable(
-    ctx.auth,
+  const { live, approved } = await mcpSearchReadings(ctx.auth, vaultId, "search_notes");
+  const result = await hybridSearch({
+    orgId: ctx.auth.organizationId,
     vaultId,
-    await mcpReadableDocsInVault(ctx.auth, vaultId),
-    "search_notes",
+    query,
+    k: limit,
+    live,
+    approved,
+    approvedFirst: true,
+    // Pages whose passages are not written yet still match on the note index.
+    pageLists: [await noteTextRanks({ vaultId, query, docIds: live, k: 50 })],
+  });
+  const pages = result.pages;
+  await mcpRecordReturned(ctx.auth, pages.map((p) => p.docId), "search_notes");
+  const faces = await pageFaces(pages);
+  const gov = await aiGovernance(
+    ctx.auth.organizationId,
+    pages.filter((p) => p.access === "live").map((p) => p.docId),
   );
-  // ai_stale_mode 'hidden': stale notes are not candidates at all.
-  for (const id of await hiddenStaleDocs(ctx.auth.organizationId, vaultId)) readable.delete(id);
-  const hits = await searchNoteIndex({ vaultId, query, k: limit, readableDocIds: readable });
-  await mcpRecordReturned(ctx.auth, hits.map((h) => h.docId), "search_notes");
-  const gov = await aiGovernance(ctx.auth.organizationId, hits.map((h) => h.docId));
-  if (!gov) return hits;
-  return hits.map((h) => ({ ...h, freshness: gov.freshness(h.docId) }));
+  const out = [];
+  for (const p of pages) {
+    const face = faces.get(p.docId);
+    if (!face) continue; // deleted since the search
+    const best = p.passages[0];
+    out.push({
+      docId: p.docId,
+      title: face.title,
+      relPath: face.relPath,
+      score: p.score,
+      access: p.access,
+      reading: p.reading,
+      headingPath: best?.headingPath ?? null,
+      blockId: best?.blockId ?? null,
+      revision: best?.revision ?? null,
+      passages: p.passages.map((x) => ({
+        headingPath: x.headingPath,
+        blockId: x.blockId,
+        text: cutPassage(x.text),
+        revision: x.revision,
+        reading: x.reading,
+      })),
+      // A published-only reader gets no freshness: it would describe the draft.
+      ...(gov && p.access === "live" ? { freshness: gov.freshness(p.docId) } : {}),
+    });
+  }
+  return out;
 }
 
 /**

@@ -21,7 +21,7 @@ import type { ChunkReading } from "./chunks.js";
  * Only chunks of those notes, in that reading, of live notes in this vault are
  * ever scored, so a chunk the caller may not read is never matched, counted
  * or returned. Works with `embedding IS NULL` everywhere: nothing here reads
- * an embedding (hybrid ranking is #202).
+ * an embedding (`hybrid-search.ts` fuses this with vectors).
  *
  * Ranking is BM25 over the chunk's `search_tsv` ('simple' config: heading
  * path + text), with the query's words OR'd so a natural-language question
@@ -105,7 +105,10 @@ export async function searchChunks(opts: {
   }>(
     `WITH docs AS (
        SELECT d.id AS doc_id, d.approved_only,
-              (SELECT a.revision FROM note_approvals a WHERE a.doc_id = d.id ORDER BY a.id DESC LIMIT 1)
+              -- Only where a reading can use it: a live page outside approvedFirst never does.
+              CASE WHEN d.approved_only OR $5 THEN
+                (SELECT a.revision FROM note_approvals a WHERE a.doc_id = d.id ORDER BY a.id DESC LIMIT 1)
+              END
                 AS approved_rev
          FROM (SELECT id, false AS approved_only FROM unnest($2::text[]) AS l(id)
                UNION ALL

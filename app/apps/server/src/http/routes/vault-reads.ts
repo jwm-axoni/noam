@@ -63,7 +63,7 @@ const MAX_NAME = 1024;
 export { FRONTMATTER_CHARS, scanChunks };
 
 export type VaultGate =
-  | { ok: true; userId: string; vaultId: string; readable: string[] }
+  | { ok: true; userId: string; vaultId: string; orgId: string; readable: string[] }
   | { ok: false; res: Response };
 
 /** 401 / 404 unknown vault / 403 non-member, then the readable set. */
@@ -77,7 +77,7 @@ export async function gate(c: Context): Promise<VaultGate> {
     return { ok: false, res: c.json({ error: "Not a member of this workspace" }, 403) };
   }
   const readable = [...(await listReadableDocsInVault(session.userId, vaultId))];
-  return { ok: true, userId: session.userId, vaultId, readable };
+  return { ok: true, userId: session.userId, vaultId, orgId: org, readable };
 }
 
 /** `?limit=` clamped to [1, max]; absent or unparsable → default. */

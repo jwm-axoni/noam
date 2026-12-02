@@ -1309,14 +1309,25 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   icon, type }] }` for the ids in the caller's readable set only (any other id is simply not answered), which
   is what the web's relationship cards draw. Proofs: `tests/relationships.test.ts`.
   `http/routes/search.ts` — `GET /api/vaults/:vaultId/search?q=&cursor=&limit=` (member; default 20, max 50;
-  q ≤ 200, blank 400 `query_required`): full-text over the readable set minus hidden kinds and deleted notes, on
-  `note_index.search_tsv` (migration 042, a stored `to_tsvector('simple', title || left(body, 100k))`) via
-  `websearch_to_tsquery`, plus a title/path substring match and a body substring fallback for word-less queries;
-  ranked, keyset-paged, exact `total`; `{ items: [{ docId, relPath, snippet: { text, matches }, approval,
-  freshness }], nextCursor, total }`, snippets plain text (no frontmatter) with UTF-16 offsets. A `?k=` call with
-  no `limit`/`cursor` still reaches the old semantic search in `graph.ts`. `GET /api/vaults/:vaultId/personal-space`
+  q ≤ 200, blank 400 `query_required`): over the readable set plus the published-only set (knowledge base pages
+  a reader reads only as published), minus hidden kinds and deleted notes, ranked by the shared **hybrid
+  retrieval** (`index/hybrid-search.ts`, #202): Reciprocal Rank Fusion of one rank per page from BM25 over
+  `note_chunks`, vector similarity over `note_chunks` (only while the workspace's meaning search is ready; else
+  skipped, never an error) and the note-level match on `note_index.search_tsv` (migration 042) via
+  `websearch_to_tsquery`, a title/path substring match and a body substring fallback for word-less queries (live
+  pages only); a title hit still ranks first. Published-only pages are matched ONLY through their current
+  approval's chunks and shown with the approved text and name, approval `approved`, no freshness. Keyset-paged
+  over the fused order (first 1000 pages), `total` = every page any list matched; `{ items: [{ docId, relPath,
+  snippet: { text, matches }, approval, freshness, passage }], nextCursor, total }`, snippets plain text (no
+  frontmatter) with UTF-16 offsets. MCP `search_notes` and the Ask's retrieval run the same ranking
+  (approved-first, `mcp/service.ts mcpSearchReadings` for their sets; results carry `passages` with
+  `headingPath`, `blockId`, `revision`, `reading`, and `access: "published"` pages are read with
+  `read_approved_note`). The vector side scans exactly up to `EXACT_SCAN_MAX_DOCS` (1000) candidate pages and
+  above that uses the embedder's HNSW index with pgvector ≥ 0.8's iterative scan, over-fetched and intersected
+  with the candidates (exact again if it comes up short). A `?k=` call with no `limit`/`cursor` reaches the
+  legacy `{ results }` search in `graph.ts`, on the same ranking. `GET /api/vaults/:vaultId/personal-space`
   returns `{ folderId, path }` or 404 `no_personal_space` and never creates (`findPersonalSpace`). Proofs:
-  `tests/search-api.test.ts`.
+  `tests/search-api.test.ts`, `tests/hybrid-search.test.ts`; latency `pnpm run bench:hybrid` (opt-in).
   **Saved filters** (migration 052; `filters/`, `http/routes/filters.ts`; the web's Filters group and window
   are its UI). `saved_filters` holds a person's own filters per (vault, user): a name (1–60, unique per person
   case-insensitively) and 1–8 rules `{ field, op, value }`, all of which a page must meet. Fields `type`, `team`,

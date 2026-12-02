@@ -3,7 +3,7 @@ import { pool as defaultPool } from "../db/pool.js";
 import type { ChunkSearchHit } from "./chunk-search.js";
 import { defaultEmbedderFactory, readSettingsRow, specOf, type EmbedderFactory } from "./embedding-settings.js";
 import { semanticBlocker, type SemanticReason } from "./embedding-status.js";
-import { vectorExpr, vectorLiteral } from "./vector-index.js";
+import { iterativeScanSupported, literal, vectorExpr, vectorIndexReady, vectorLiteral } from "./vector-index.js";
 
 /**
  * Meaning search over the passage index (issue #201): the chunks nearest a
@@ -15,14 +15,84 @@ import { vectorExpr, vectorLiteral } from "./vector-index.js";
  * `semanticReady` (on, pgvector installed, re-embed finished): before that the
  * answer is `{ hits: [], off: <reason> }` and keyword search carries on alone.
  *
+ * Two ways to find the nearest chunks (issue #202), both filtered to the
+ * caller's candidates in SQL and again here, so a chunk outside them is never
+ * returned however near it is:
+ *
+ *   exact  every candidate chunk is compared. Used while the candidate set is
+ *          small (≤ {@link EXACT_SCAN_MAX_DOCS} pages), and whenever an index
+ *          scan cannot be trusted to fill the answer.
+ *   ann    the embedder's HNSW index (`vector-index.ts`) with pgvector's
+ *          iterative scan (0.8+, `hnsw.iterative_scan = relaxed_order`): the
+ *          scan keeps going until enough chunks of THIS vault pass, over-
+ *          fetching in proportion to how much of the vault the caller reads,
+ *          then the result is intersected with the candidates. If that comes
+ *          up short of `k` while more chunks may exist, the exact scan answers.
+ *
  * The query is embedded with the same embedder; an external one receives the
  * query text (never a page's). Vectors are never returned, only the chunk and
- * its similarity. Ranking with keyword scores together is #202.
+ * its similarity.
  */
 
 type Queryable = Pick<pg.Pool, "query">;
+type MaybePool = Queryable & Partial<Pick<pg.Pool, "connect">>;
 
 export const VECTOR_SEARCH_MAX_K = 200;
+/** Above this many candidate pages, an index scan (when there is one) replaces the exact scan. */
+export const EXACT_SCAN_MAX_DOCS = 1000;
+/** The most chunks one ANN scan returns before the candidate filter. */
+export const ANN_MAX_FETCH = 4000;
+
+export type VectorStrategy = "exact" | "ann";
+
+interface Row {
+  doc_id: string;
+  reading: "live" | "approved";
+  chunk_id: string;
+  ordinal: number;
+  heading_path: string;
+  block_id: string | null;
+  text: string;
+  revision: string;
+  score: number;
+  fetched?: number;
+}
+
+const CAND = `
+     docs AS (
+       SELECT d.id AS doc_id, d.approved_only,
+              -- Only where a reading can use it: a live page outside approvedFirst never does.
+              CASE WHEN d.approved_only OR $4 THEN
+                (SELECT a.revision FROM note_approvals a WHERE a.doc_id = d.id ORDER BY a.id DESC LIMIT 1)
+              END
+                AS approved_rev
+         FROM (SELECT id, false AS approved_only FROM unnest($2::text[]) AS l(id)
+               UNION ALL
+               SELECT id, true FROM unnest($3::text[]) AS a(id)) d
+         JOIN notes n ON n.id = d.id AND n.vault_id = $1 AND n.deleted_at IS NULL
+         %RESTRICT%
+     ),
+     cand AS (
+       SELECT doc_id,
+              CASE WHEN approved_only OR ($4 AND approved_rev IS NOT NULL) THEN 'approved' ELSE 'live' END AS reading,
+              approved_rev
+         FROM docs
+        WHERE NOT approved_only OR approved_rev IS NOT NULL
+     )`;
+
+function toHit(r: Row): ChunkSearchHit {
+  return {
+    docId: r.doc_id,
+    reading: r.reading,
+    chunkId: r.chunk_id,
+    ordinal: r.ordinal,
+    headingPath: r.heading_path,
+    blockId: r.block_id,
+    text: r.text,
+    revision: r.revision,
+    score: Number(r.score),
+  };
+}
 
 export async function searchChunkVectors(opts: {
   orgId: string;
@@ -34,8 +104,12 @@ export async function searchChunkVectors(opts: {
   approvedFirst?: boolean;
   /** Builds the query embedder from the workspace settings (tests inject the worker's stand-in). */
   factory?: EmbedderFactory;
-  db?: Queryable;
-}): Promise<{ hits: ChunkSearchHit[]; off: SemanticReason | null }> {
+  /** `auto` (default): exact for small candidate sets, the index for large ones. */
+  strategy?: "auto" | VectorStrategy;
+  /** Tests: the `auto` threshold. */
+  exactScanMaxDocs?: number;
+  db?: MaybePool;
+}): Promise<{ hits: ChunkSearchHit[]; off: SemanticReason | null; strategy?: VectorStrategy }> {
   const db = opts.db ?? defaultPool;
   const row = await readSettingsRow(opts.orgId, db);
   const off = await semanticBlocker(row, db);
@@ -52,39 +126,37 @@ export async function searchChunkVectors(opts: {
   if (embedder.id !== row.fingerprint) return { hits: [], off: "no_embedder" };
   const [q] = await embedder.embed([opts.query.slice(0, 2_000)]);
   const dim = row.dim!;
-  const expr = vectorExpr(dim, "c");
+  const fingerprint = row.fingerprint!;
+  const qv = vectorLiteral(q);
+  const candidates = live.length + approvedOnly.length;
+  const allowed = new Set([...live, ...approvedOnly]);
+  const keep = (hits: ChunkSearchHit[]) => hits.filter((h) => allowed.has(h.docId));
 
-  const { rows } = await db.query<{
-    doc_id: string;
-    reading: "live" | "approved";
-    chunk_id: string;
-    ordinal: number;
-    heading_path: string;
-    block_id: string | null;
-    text: string;
-    revision: string;
-    score: number;
-  }>(
-    `WITH docs AS (
-       SELECT d.id AS doc_id, d.approved_only,
-              (SELECT a.revision FROM note_approvals a WHERE a.doc_id = d.id ORDER BY a.id DESC LIMIT 1)
-                AS approved_rev
-         FROM (SELECT id, false AS approved_only FROM unnest($2::text[]) AS l(id)
-               UNION ALL
-               SELECT id, true FROM unnest($3::text[]) AS a(id)) d
-         JOIN notes n ON n.id = d.id AND n.vault_id = $1 AND n.deleted_at IS NULL
-     ),
-     cand AS (
-       SELECT doc_id,
-              CASE WHEN approved_only OR ($4 AND approved_rev IS NOT NULL) THEN 'approved' ELSE 'live' END AS reading,
-              approved_rev
-         FROM docs
-        WHERE NOT approved_only OR approved_rev IS NOT NULL
-     ),
-     -- EXACT over the candidates, never the HNSW index: an index scan finds
-     -- its ef_search nearest chunks of the WHOLE fingerprint first and filters
-     -- after, so readable chunks past them would silently go missing.
-     -- MATERIALIZED keeps the ORDER BY … LIMIT from being pushed into it.
+  const wantAnn =
+    opts.strategy === "ann" ||
+    ((opts.strategy ?? "auto") === "auto" && candidates > (opts.exactScanMaxDocs ?? EXACT_SCAN_MAX_DOCS));
+  if (wantAnn && db.connect && (await iterativeScanSupported(db)) && (await vectorIndexReady(fingerprint, db))) {
+    const ann = await annSearch(db as Queryable & Pick<pg.Pool, "connect">, {
+      vaultId: opts.vaultId,
+      live,
+      approvedOnly,
+      approvedFirst: opts.approvedFirst === true,
+      qv,
+      dim,
+      fingerprint,
+      k,
+      candidates,
+    });
+    if (ann) return { off: null, strategy: "ann", hits: keep(ann) };
+  }
+
+  const expr = vectorExpr(dim, "c");
+  const { rows } = await db.query<Row>(
+    `WITH ${CAND.replace("%RESTRICT%", "")},
+     -- EXACT over the candidates, never the HNSW index: an index scan without
+     -- an iterative filter finds its ef_search nearest chunks of the WHOLE
+     -- fingerprint first and filters after, so readable chunks past them would
+     -- silently go missing. MATERIALIZED keeps the ORDER BY … LIMIT out of it.
      scored AS MATERIALIZED (
        SELECT c.doc_id, c.reading, c.chunk_id, c.ordinal, c.heading_path, c.block_id, c.text, c.revision,
               (${expr} <=> $5::halfvec(${dim}))::float8 AS dist
@@ -96,20 +168,76 @@ export async function searchChunkVectors(opts: {
        FROM scored
       ORDER BY dist, doc_id, ordinal
       LIMIT $7`,
-    [opts.vaultId, live, approvedOnly, opts.approvedFirst === true, vectorLiteral(q), row.fingerprint, k],
+    [opts.vaultId, live, approvedOnly, opts.approvedFirst === true, qv, fingerprint, k],
   );
-  return {
-    off: null,
-    hits: rows.map((r) => ({
-      docId: r.doc_id,
-      reading: r.reading,
-      chunkId: r.chunk_id,
-      ordinal: r.ordinal,
-      headingPath: r.heading_path,
-      blockId: r.block_id,
-      text: r.text,
-      revision: r.revision,
-      score: Number(r.score),
-    })),
-  };
+  return { off: null, strategy: "exact", hits: keep(rows.map(toHit)) };
+}
+
+/**
+ * The index scan. Returns null when it cannot vouch for a full answer (it
+ * came up short while the scan may have stopped early), so the caller falls
+ * back to the exact scan.
+ */
+async function annSearch(
+  db: Queryable & Pick<pg.Pool, "connect">,
+  o: {
+    vaultId: string;
+    live: string[];
+    approvedOnly: string[];
+    approvedFirst: boolean;
+    qv: string;
+    dim: number;
+    fingerprint: string;
+    k: number;
+    candidates: number;
+  },
+): Promise<ChunkSearchHit[] | null> {
+  const { rows: count } = await db.query<{ n: number }>(
+    "SELECT count(*)::int AS n FROM notes WHERE vault_id = $1 AND deleted_at IS NULL",
+    [o.vaultId],
+  );
+  const vaultNotes = Math.max(count[0]?.n ?? 0, o.candidates);
+  // Over-fetch by how little of the vault the caller reads (×2 for the
+  // approved-first readings the index also holds), within one scan's budget.
+  const fetch = Math.min(ANN_MAX_FETCH, Math.max(o.k * 4, Math.ceil((o.k * 2 * vaultNotes) / o.candidates)));
+  const expr = vectorExpr(o.dim, "c");
+  const client = await db.connect();
+  let rows: Row[];
+  try {
+    await client.query("BEGIN");
+    // Filter during the scan; relaxed order, re-sorted below by exact distance.
+    await client.query("SET LOCAL hnsw.iterative_scan = relaxed_order");
+    await client.query(`SET LOCAL hnsw.ef_search = ${Math.min(1000, Math.max(100, fetch))}`);
+    ({ rows } = await client.query<Row>(
+      `WITH nn AS MATERIALIZED (
+         -- The fingerprint is a literal so the planner can match the embedder's
+         -- partial index (WHERE embedder_id = '<fingerprint>').
+         SELECT c.doc_id, c.reading, c.chunk_id, c.revision,
+                (${expr} <=> $5::halfvec(${o.dim}))::float8 AS dist
+           FROM note_chunks c
+          WHERE c.embedder_id = ${literal(o.fingerprint)} AND c.vault_id = $1 AND c.embedding_state = 'embedded'
+          ORDER BY ${expr} <=> $5::halfvec(${o.dim})
+          LIMIT $6
+       ),
+       ${CAND.replace("%RESTRICT%", "WHERE d.id IN (SELECT doc_id FROM nn)")}
+       SELECT nn.doc_id, nn.reading, nn.chunk_id, c.ordinal, c.heading_path, c.block_id, c.text, nn.revision,
+              (1 - nn.dist)::float8 AS score, (SELECT count(*)::int FROM nn) AS fetched
+         FROM nn
+         JOIN cand ON cand.doc_id = nn.doc_id AND cand.reading = nn.reading
+         JOIN note_chunks c ON c.doc_id = nn.doc_id AND c.reading = nn.reading AND c.chunk_id = nn.chunk_id
+        WHERE nn.reading = 'live' OR nn.revision = cand.approved_rev
+        ORDER BY nn.dist, nn.doc_id, c.ordinal
+        LIMIT $7`,
+      [o.vaultId, o.live, o.approvedOnly, o.approvedFirst, o.qv, fetch, o.k],
+    ));
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+  // Short, and the scan filled its budget (or said nothing): more may exist.
+  if (rows.length < o.k && (rows.length === 0 || (rows[0].fetched ?? 0) >= fetch)) return null;
+  return rows.map(toHit);
 }

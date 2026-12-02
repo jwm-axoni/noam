@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { pool } from "../../db/pool.js";
+import { HYBRID_MAX_PAGES, hybridSearch } from "../../index/hybrid-search.js";
+import { publishedRelPath } from "../../knowledge/base.js";
+import { listPublishedReadableDocsInVault } from "../../permissions/vault-docs.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { EXCERPT_CONCURRENCY, excerptOf, mapLimit } from "../../portal/excerpt.js";
 import { hiddenNotesAmong } from "../../registry/note-kinds.js";
@@ -9,52 +12,56 @@ import { approvalState } from "./sidebar-lists.js";
 import { gate as vaultGate, TITLE_SQL } from "./vault-reads.js";
 
 /**
- * Full-text note search for the web client:
+ * Note search for the web client:
  *
  *   GET /api/vaults/:vaultId/search?q=&cursor=&limit=   vault member
  *     → { items: [{ docId, relPath, snippet: { text, matches: [[start, end], …] },
- *                   approval, freshness }], nextCursor, total }
+ *                   approval, freshness, passage: { headingPath, blockId, reading } | null }],
+ *         nextCursor, total }
  *
  * Gate and readable set exactly like `/notes-list` (`vault-reads.ts gate`: 401 /
- * 404 unknown vault / 403 non-member, then `listReadableDocsInVault`), minus
+ * 404 unknown vault / 403 non-member, then `listReadableDocsInVault`), plus the
+ * pages the caller may read only as PUBLISHED (`listPublishedReadableDocsInVault`
+ * minus that set: knowledge base pages for a published-only reader), minus
  * hidden kinds (`registry/note-kinds.ts`) and deleted notes. Every match, the
- * total, every snippet and every rank is computed over that set only, so a note
- * the caller cannot read never shows up — not as a row, in the count, or as
- * snippet text.
+ * total, every snippet and every rank is computed over those sets only, so a
+ * note the caller cannot read never shows up — not as a row, in the count, or
+ * as snippet text.
  *
- * ONE index: the server's derived `note_index` (written by `index/indexer.ts`),
- * through its stored `search_tsv` column (migration 042: `to_tsvector('simple',
- * title || body)`). A note matches when ANY of:
- *   - its body/title matches `websearch_to_tsquery('simple', q)` (quoted
- *     phrases, `-not`, `or`; whole words, no stemming, any language);
- *   - its title or path contains `q` as a case-insensitive substring (so a
- *     half-typed word still finds a note by name);
- *   - `q` has no searchable word at all (punctuation only, e.g. `C++` → `c`
- *     still has one, but `++` has none): its body contains `q` as a substring.
- * Rank = `ts_rank_cd(…, 32)` (normalised into [0, 1)) + 1 for a title hit, or
- * 0.5 for a path-only hit (+ 0.1 for the substring fallback), bucketed to an
- * integer (×1e6) so the keyset compares exactly; ties by last edit, then id.
+ * Ranking is the shared hybrid retrieval (`index/hybrid-search.ts`, issue
+ * #202), fusing, by Reciprocal Rank Fusion, one rank per page from:
+ *   - keyword passages: BM25 over `note_chunks`;
+ *   - meaning passages: vector similarity over `note_chunks`, when the
+ *     workspace's meaning search is ready (else skipped, never an error);
+ *   - the note-level match over LIVE pages, on the derived `note_index`
+ *     (`search_tsv`, migration 042): `websearch_to_tsquery('simple', q)`
+ *     (quoted phrases, `-not`, `or`; whole words), OR a title/path substring
+ *     (a half-typed word finds a note by name), OR, when `q` has no searchable
+ *     word at all (`++`), a body substring.
+ * A title hit adds 1 and a path hit 0.5, so it ranks first as before. Live
+ * pages are searched in their live words (this is a HUMAN read, like
+ * `/notes-list`: `ai_stale_mode` governs AI reads only, so snippets come from
+ * the live text and stale notes are listed, with `freshness` saying so).
+ * Published-only pages are searched ONLY through their current approval's
+ * passages and shown with their approved text and approved name, approval
+ * `approved` and no freshness: nothing of the draft reaches that reader.
  *
- * `total` is exact: ordering by rank already ranks every match, so the count
- * costs nothing extra (the candidate set is the readable set, which the gate
- * has already materialised; `/notes-list` totals the same way).
+ * `total` counts every page any list matched. Ties order by last edit, then
+ * id; the keyset cursor is over that fused order (score bucket ×1e9, last
+ * edit, id) and reaches the first {@link HYBRID_MAX_PAGES} pages.
  *
- * The snippet is PLAIN TEXT cut from the indexed body (frontmatter, markup and
+ * The snippet is PLAIN TEXT cut from the page's text (frontmatter, markup and
  * code stripped as `portal/excerpt.ts` does), about {@link SNIPPET_CHARS}
  * characters around the first highlighted term; `matches` are [start, end)
  * offsets in UTF-16 code units (JS string indices) into `text`. A note that
- * matched only by title/path (or only inside its frontmatter) gets the start of
- * its body with no matches. A note with no index row yet is read through
+ * matched only by title/path, meaning or frontmatter gets the start of its
+ * body with no matches. A live note with no index row yet is read through
  * `peekContent`, at most NEEDS_REVIEW_PEEK_CAP per page, like `/notes-list`.
+ * `passage` names the best matching passage, when one matched.
  *
- * Governance: like `/notes-list`, this is a HUMAN read — `ai_stale_mode`
- * (approved_text_flag / hidden) governs AI reads only (`governance/ai.ts`), so
- * snippets are cut from the live indexed text and stale notes are listed, with
- * `freshness` saying so.
- *
- * Legacy: the semantic search that used to own this path (`graph.ts`,
- * `{ results }`, `?k=`) still answers a request that sends `k` and neither
- * `limit` nor `cursor`.
+ * Legacy: the search that used to own this path (`graph.ts`, `{ results }`,
+ * `?k=`) still answers a request that sends `k` and neither `limit` nor
+ * `cursor`, over the same hybrid ranking.
  */
 
 export const SEARCH_DEFAULT_LIMIT = 20;
@@ -223,16 +230,21 @@ export interface SearchDeps {
   docWriter: Pick<DocWriter, "peekContent">;
 }
 
-interface SearchRow {
-  id: string | null;
+interface MatchRow {
+  id: string;
+  rank: number;
+  name: string;
+}
+
+interface DetailRow {
+  id: string;
   rel_path: string;
-  score: string;
-  at_us: string;
   freshness: string | null;
   approval_revision: string | null;
+  approved_content: string | null;
+  approved_rel_path: string | null;
   live_revision: string | null;
   content: string | null;
-  total: number;
 }
 
 const LIKE_ESCAPE = `ESCAPE '\\'`;
@@ -276,94 +288,153 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
     }
 
     let ids = g.readable;
-    if (ids.length > 0) {
-      const hidden = await hiddenNotesAmong(ids, g.vaultId);
-      if (hidden.size > 0) ids = ids.filter((id) => !hidden.has(id));
+    const liveSet = new Set(ids);
+    let published = [...(await listPublishedReadableDocsInVault(g.userId, g.vaultId))].filter((id) => !liveSet.has(id));
+    if (ids.length + published.length > 0) {
+      const hidden = await hiddenNotesAmong([...ids, ...published], g.vaultId);
+      if (hidden.size > 0) {
+        ids = ids.filter((id) => !hidden.has(id));
+        published = published.filter((id) => !hidden.has(id));
+      }
     }
-    if (ids.length === 0) return c.json({ items: [], nextCursor: null, total: 0 });
+    if (ids.length + published.length === 0) return c.json({ items: [], nextCursor: null, total: 0 });
 
+    // 1. The note-level match over LIVE pages (note_index is live text):
+    //    words, title/path substring, the substring fallback. Every match,
+    //    ranked; `name` = the title/path bonus.
     const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
-    const params: unknown[] = [g.vaultId, ids, q, like, limit + 1];
-    if (cursor) params.push(cursor.s, cursor.t, cursor.d);
-    const keyset = cursor ? "WHERE (h.score, h.at_us, h.id) < ($6::bigint, $7::bigint, $8::text)" : "";
-    const order = "h.score DESC, h.at_us DESC, h.id DESC";
     const body = `left(ni.content, ${BODY_WINDOW})`;
     const hasWords = "numnode(q.tsq) > 0";
-    const { rows } = await pool.query<SearchRow>(
+    const { rows: matched } = ids.length === 0 ? { rows: [] as MatchRow[] } : await pool.query<MatchRow>(
       `WITH q AS (SELECT websearch_to_tsquery('simple', $3) AS tsq),
        cand AS (
          SELECT n.id, n.rel_path, n.vault_id, ${TITLE_SQL} AS title,
                 COALESCE(n.last_edited_at, n.updated_at) AS at
            FROM notes n
           WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
-       ),
-       hits AS (
-         SELECT (c.id COLLATE "C") AS id, c.rel_path, c.vault_id,
-                (floor(extract(epoch FROM c.at) * 1000000))::bigint AS at_us,
-                round((
-                  CASE WHEN ${hasWords} AND ni.search_tsv @@ q.tsq THEN ts_rank_cd(ni.search_tsv, q.tsq, 32) ELSE 0 END
-                  + CASE WHEN NOT ${hasWords} AND ${body} ILIKE $4 ${LIKE_ESCAPE} THEN 0.1 ELSE 0 END
-                  + CASE WHEN c.title ILIKE $4 ${LIKE_ESCAPE} THEN 1
-                         WHEN c.rel_path ILIKE $4 ${LIKE_ESCAPE} THEN 0.5 ELSE 0 END
-                )::numeric * 1000000)::bigint AS score
-           FROM cand c CROSS JOIN q
-           LEFT JOIN note_index ni ON ni.doc_id = c.id AND ni.vault_id = c.vault_id
-          WHERE (${hasWords} AND ni.search_tsv @@ q.tsq)
-             OR (NOT ${hasWords} AND ${body} ILIKE $4 ${LIKE_ESCAPE})
-             OR c.title ILIKE $4 ${LIKE_ESCAPE}
-             OR c.rel_path ILIKE $4 ${LIKE_ESCAPE}
-       ),
-       page AS (
-         SELECT h.* FROM hits h ${keyset} ORDER BY ${order} LIMIT $5
        )
-       SELECT t.total, p.id, p.rel_path, p.score::text AS score, p.at_us::text AS at_us,
-              CASE WHEN pol.org_id IS NOT NULL THEN f.state END AS freshness,
-              ap.revision AS approval_revision,
-              ks.source_revision AS live_revision,
-              ${body} AS content
-         FROM (SELECT count(*)::int AS total FROM hits) t
-         LEFT JOIN page p ON true
-         LEFT JOIN vaults v ON v.id = p.vault_id
-         LEFT JOIN governance_policies pol ON pol.org_id = v.organization_id
-         LEFT JOIN note_freshness f ON f.doc_id = p.id
-         LEFT JOIN note_knowledge_state ks ON ks.doc_id = p.id
-         LEFT JOIN note_index ni ON ni.doc_id = p.id AND ni.vault_id = p.vault_id
-         LEFT JOIN LATERAL (
-           SELECT a.revision FROM note_approvals a WHERE a.doc_id = p.id ORDER BY a.id DESC LIMIT 1
-         ) ap ON true
-        ORDER BY p.score DESC, p.at_us DESC, p.id DESC`,
-      params,
+       SELECT (c.id COLLATE "C") AS id,
+              CASE WHEN ${hasWords} AND ni.search_tsv @@ q.tsq THEN ts_rank_cd(ni.search_tsv, q.tsq, 32) ELSE 0 END
+                + CASE WHEN NOT ${hasWords} AND ${body} ILIKE $4 ${LIKE_ESCAPE} THEN 0.1 ELSE 0 END AS rank,
+              CASE WHEN c.title ILIKE $4 ${LIKE_ESCAPE} THEN 1
+                   WHEN c.rel_path ILIKE $4 ${LIKE_ESCAPE} THEN 0.5 ELSE 0 END AS name
+         FROM cand c CROSS JOIN q
+         LEFT JOIN note_index ni ON ni.doc_id = c.id AND ni.vault_id = c.vault_id
+        WHERE (${hasWords} AND ni.search_tsv @@ q.tsq)
+           OR (NOT ${hasWords} AND ${body} ILIKE $4 ${LIKE_ESCAPE})
+           OR c.title ILIKE $4 ${LIKE_ESCAPE}
+           OR c.rel_path ILIKE $4 ${LIKE_ESCAPE}
+        ORDER BY 2 DESC, c.at DESC, c.id DESC`,
+      [g.vaultId, ids, q, like],
     );
-    // One row carries the total even when the page is empty (a cursor past the end).
-    const total = rows[0]?.total ?? 0;
-    const hits = rows.filter((r): r is SearchRow & { id: string } => r.id !== null);
-    const page = hits.slice(0, limit);
 
-    // Un-indexed notes (they can only have matched by title/path): snippet and
-    // live revision from their CRDT, capped per page like /notes-list.
-    const toPeek = page.filter((r) => r.content === null).slice(0, NEEDS_REVIEW_PEEK_CAP);
-    const lives = await mapLimit(toPeek, EXCERPT_CONCURRENCY, (r) => deps.docWriter.peekContent(g.vaultId, r.id));
-    const peeked = new Map(toPeek.map((r, i) => [r.id, lives[i]]));
+    // 2. Hybrid passages (keyword + vector over note_chunks), live pages in
+    //    their live words, published-only pages in their approved words, fused
+    //    with the note-level list; a title (path) hit ranks first, as before.
+    const result = await hybridSearch({
+      orgId: g.orgId,
+      vaultId: g.vaultId,
+      query: q,
+      k: HYBRID_MAX_PAGES,
+      live: ids,
+      approved: published,
+      pageLists: [matched.map((m) => m.id)],
+      boost: new Map(matched.filter((m) => Number(m.name) > 0).map((m) => [m.id, Number(m.name)])),
+    });
+    const ranked = result.pages;
+    const total = result.total;
+    if (ranked.length === 0) return c.json({ items: [], nextCursor: null, total });
 
-    const items = page.map((r) => {
-      const peek = peeked.get(r.id) ?? null;
+    // 3. Keyset over the fused order: (score bucket, last edit, id), all desc.
+    const { rows: times } = await pool.query<{ id: string; at_us: string }>(
+      `SELECT id, (floor(extract(epoch FROM COALESCE(last_edited_at, updated_at)) * 1000000))::bigint::text AS at_us
+         FROM notes WHERE id = ANY($1::text[])`,
+      [ranked.map((p) => p.docId)],
+    );
+    const atOf = new Map(times.map((t) => [t.id, t.at_us]));
+    const keyed = ranked
+      .filter((p) => atOf.has(p.docId))
+      .map((p) => ({ page: p, s: BigInt(Math.round(p.score * 1e9)), t: BigInt(atOf.get(p.docId)!), d: p.docId }))
+      .sort((x, y) => (x.s !== y.s ? (x.s > y.s ? -1 : 1) : x.t !== y.t ? (x.t > y.t ? -1 : 1) : x.d > y.d ? -1 : x.d < y.d ? 1 : 0));
+    const after = cursor
+      ? keyed.filter((r) => {
+          const cs = BigInt(cursor.s);
+          const ct = BigInt(cursor.t);
+          return r.s < cs || (r.s === cs && (r.t < ct || (r.t === ct && r.d < cursor.d)));
+        })
+      : keyed;
+    const page = after.slice(0, limit);
+    if (page.length === 0) return c.json({ items: [], nextCursor: null, total });
+
+    // 4. What each row shows: live pages from the indexed live text, published-
+    //    only pages from their approved text and approved name, never the draft.
+    const pageIds = page.map((r) => r.d);
+    const { rows: details } = await pool.query<DetailRow>(
+      `SELECT n.id, n.rel_path,
+              CASE WHEN pol.org_id IS NOT NULL THEN f.state END AS freshness,
+              ap.revision AS approval_revision, ap.content AS approved_content, ap.rel_path AS approved_rel_path,
+              ks.source_revision AS live_revision,
+              left(ni.content, ${BODY_WINDOW}) AS content
+         FROM notes n
+         JOIN vaults v ON v.id = n.vault_id
+         LEFT JOIN governance_policies pol ON pol.org_id = v.organization_id
+         LEFT JOIN note_freshness f ON f.doc_id = n.id
+         LEFT JOIN note_knowledge_state ks ON ks.doc_id = n.id
+         LEFT JOIN note_index ni ON ni.doc_id = n.id AND ni.vault_id = n.vault_id
+         LEFT JOIN LATERAL (
+           SELECT a.revision, a.content, a.rel_path FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
+         ) ap ON true
+        WHERE n.id = ANY($1::text[])`,
+      [pageIds],
+    );
+    const detail = new Map(details.map((r) => [r.id, r]));
+
+    // Un-indexed live notes (they can only have matched by title/path or a
+    // passage): snippet and live revision from their CRDT, capped per page.
+    const toPeek = page
+      .filter((r) => r.page.access === "live" && detail.get(r.d)?.content == null)
+      .slice(0, NEEDS_REVIEW_PEEK_CAP);
+    const lives = await mapLimit(toPeek, EXCERPT_CONCURRENCY, (r) => deps.docWriter.peekContent(g.vaultId, r.d));
+    const peeked = new Map(toPeek.map((r, i) => [r.d, lives[i]]));
+
+    const items = page.flatMap(({ page: p, d }) => {
+      const r = detail.get(d);
+      if (!r) return [];
+      const best = p.passages[0];
+      const passage = best ? { headingPath: best.headingPath, blockId: best.blockId, reading: best.reading } : null;
+      if (p.access === "published") {
+        return [
+          {
+            docId: d,
+            relPath: r.approved_rel_path ? publishedRelPath(r.rel_path, r.approved_rel_path) : r.rel_path,
+            snippet: buildSnippet(plainTextOf((r.approved_content ?? "").slice(0, BODY_WINDOW)), q),
+            approval: "approved" as const,
+            // Freshness describes the draft, which this reader cannot see.
+            freshness: null,
+            passage,
+          },
+        ];
+      }
+      const peek = peeked.get(d) ?? null;
       const text = r.content ?? (peek === null ? null : peek.slice(0, BODY_WINDOW));
       const liveRevision = r.live_revision ?? (peek === null ? null : revisionOf(peek));
-      return {
-        docId: r.id,
-        relPath: r.rel_path,
-        snippet: buildSnippet(text === null ? "" : plainTextOf(text), q),
-        approval: approvalState(r.approval_revision, liveRevision),
-        freshness: r.freshness,
-      };
+      return [
+        {
+          docId: d,
+          relPath: r.rel_path,
+          snippet: buildSnippet(text === null ? "" : plainTextOf(text), q),
+          approval: approvalState(r.approval_revision, liveRevision),
+          freshness: r.freshness,
+          passage,
+        },
+      ];
     });
-    const last = page.at(-1);
+    const last = page.at(-1)!;
     const nextCursor =
-      hits.length > limit && last
-        ? encodeSearchCursor({ h: queryFingerprint(q), s: last.score, t: last.at_us, d: last.id })
+      after.length > limit
+        ? encodeSearchCursor({ h: queryFingerprint(q), s: last.s.toString(), t: last.t.toString(), d: last.d })
         : null;
     return c.json({ items, nextCursor, total });
-
   });
 
   return routes;

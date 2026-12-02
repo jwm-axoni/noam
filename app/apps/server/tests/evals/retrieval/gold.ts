@@ -13,8 +13,8 @@
  * Every gold question is asked by {@link GOLD_ASKER}, an ordinary member.
  * Pages that member reads only as published (the People, Deal desk and
  * Sales Engineering knowledge bases, whose drafts the `team` default keeps
- * to their teams) are left out: today no search reaches published-only
- * pages, and that is a permission question, measured separately below.
+ * to their teams) are left out: published-only reach (#202) is a permission
+ * question, measured separately below and in `tests/hybrid-search.test.ts`.
  */
 
 export type GoldKind = "exact" | "paraphrase" | "multi" | "linked" | "approved";
