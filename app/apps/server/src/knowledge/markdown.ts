@@ -276,24 +276,60 @@ interface Entry {
 }
 
 function entries(markdown: string): Entry[] {
+  return scanEntries(markdown).entries;
+}
+
+/**
+ * Whether one value reads as exactly one scalar: not an inline mapping, a
+ * nested list, an anchor, alias, tag or block-scalar indicator (`scalar`
+ * refuses those), and no quote left open.
+ */
+function representable(raw: string): boolean {
+  const token = stripComment(raw).trim();
+  if (token === "") return true;
+  const open = token[0] === '"' || token[0] === "'";
+  if (open && (token.length < 2 || token.at(-1) !== token[0])) return false;
+  return scalar(token) !== null;
+}
+
+/**
+ * The frontmatter's entries, and whether every line of it was read as one:
+ * `modelled` is false when a line was passed over (an indented line that is no
+ * block-list item, such as a nested mapping or a block scalar's body, or a line
+ * that is no `key: value`), or a value is not exactly one scalar
+ * ({@link representable}: an inline mapping, a nested list, an anchor). Blank and
+ * comment lines are fine. Only {@link frontmatterEntriesStrict} reads it.
+ */
+function scanEntries(markdown: string): { entries: Entry[]; modelled: boolean } {
   const lines = frontmatterLines(markdown);
   const out: Entry[] = [];
   const seen = new Set<string>();
+  let modelled = true;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    if (line.trim() === "" || line.trimStart().startsWith("#") || /^\s/.test(line)) continue;
+    if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
+    if (/^\s/.test(line)) {
+      modelled = false;
+      continue;
+    }
     const match = /^("(?:\\.|[^"])*"|'(?:''|[^'])*'|[^:]+):\s*(.*)$/.exec(line);
-    if (!match) continue;
+    if (!match) {
+      modelled = false;
+      continue;
+    }
     const key = unquote(match[1]!.trim());
     if (!key || seen.has(key)) continue;
     seen.add(key);
     const tail = stripComment(match[2]!.trim());
     const flow = splitFlowList(tail);
     if (flow) {
+      // A flow item must be one plain or quoted scalar: `[a: b]` is a mapping, `[[x]]` a nested list.
+      if (!flow.every((v) => representable(v) && !YAML_MAPPING_ITEM.test(v.trim()) && !/^[[{]/.test(v.trim()))) modelled = false;
       out.push({ key, values: flow, list: true });
       continue;
     }
     if (tail !== "") {
+      if (!representable(tail)) modelled = false;
       out.push({ key, values: [tail], list: false });
       continue;
     }
@@ -301,12 +337,14 @@ function entries(markdown: string): Entry[] {
     while (i + 1 < lines.length) {
       const item = blockItem(lines[i + 1]!);
       if (item === null) break;
-      block.push(stripComment(item).trim());
+      const value = stripComment(item).trim();
+      if (!representable(value) || YAML_MAPPING_ITEM.test(value) || /^-(?:\s|$)/.test(value)) modelled = false;
+      block.push(value);
       i++;
     }
     out.push(block.length > 0 ? { key, values: block, list: true } : { key, values: [""], list: false });
   }
-  return out;
+  return { entries: out, modelled };
 }
 
 export function parseKnowledgeMarkdown(
@@ -403,7 +441,21 @@ const YAML_NULL = /^(?:~|null|Null|NULL)$/;
  * by catalog id and drops `noam_*`.
  */
 export function frontmatterEntries(markdown: string): Array<{ key: string; values: string[] }> {
-  return entries(markdown).map(({ key, values }) => ({
+  return entryValues(entries(markdown));
+}
+
+/**
+ * {@link frontmatterEntries}, or null when the frontmatter holds anything this
+ * parser does not model (a nested mapping, a block scalar, a line that is no
+ * key): for a caller that must not guess at what such a block says.
+ */
+export function frontmatterEntriesStrict(markdown: string): Array<{ key: string; values: string[] }> | null {
+  const scan = scanEntries(markdown);
+  return scan.modelled ? entryValues(scan.entries) : null;
+}
+
+function entryValues(list: Entry[]): Array<{ key: string; values: string[] }> {
+  return list.map(({ key, values }) => ({
     key,
     values: values.flatMap((raw) => {
       // An UNQUOTED YAML null (`null`/`Null`/`NULL`/`~`, or empty) is not a

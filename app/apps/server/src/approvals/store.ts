@@ -91,6 +91,21 @@ export async function currentApprovalRevision(
   return rows[0]?.revision ?? null;
 }
 
+/**
+ * The current approval's revision and stored name (`rel_path`, NULL for a
+ * legacy approval), from the same one-row probe as {@link currentApprovalRevision}.
+ */
+export async function currentApprovalHead(
+  docId: string,
+  db: Queryable = defaultPool,
+): Promise<{ revision: string; relPath: string | null } | null> {
+  const { rows } = await db.query<{ revision: string; rel_path: string | null }>(
+    `SELECT revision, rel_path FROM note_approvals WHERE doc_id = $1 ORDER BY id DESC LIMIT 1`,
+    [docId],
+  );
+  return rows[0] ? { revision: rows[0].revision, relPath: rows[0].rel_path } : null;
+}
+
 /** The current approval without its text: what a status display needs. */
 export type NoteApprovalSummary = Omit<NoteApproval, "content">;
 

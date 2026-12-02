@@ -54,7 +54,7 @@ import {
   passage as knowledgePassages,
   type KnowledgeQuery,
 } from "../knowledge/query.js";
-import { currentApproval, currentApprovalRevision } from "../approvals/store.js";
+import { currentApproval, currentApprovalHead, currentApprovalRevision } from "../approvals/store.js";
 import { listKnowledgeBases, publishedRelPath } from "../knowledge/base.js";
 import { reviewAction } from "../knowledge/review.js";
 import { aiGovernance, hiddenStaleDocs } from "../governance/ai.js";
@@ -930,18 +930,29 @@ export async function readNote(ctx: McpContext, docId: string) {
   const liveRevision = revisionOf(live);
   let content = live;
   let servedText: "live" | "approved" = "live";
+  let servedName: { title: string; relPath: string } | null = null;
   if (gov?.mode === "approved_text_flag" && gov.isStale(docId)) {
     const approval = await currentApproval(docId);
     if (approval) {
       content = approval.content;
       servedText = "approved";
+      // The name that goes with the served approved text (as `read_approved_note` gives it).
+      servedName = publishedFace(note.rel_path, approval.relPath, approval.content);
     }
   }
   // The revision of the text RETURNED: a write against served approved text
   // fails as stale unless the live note still is that text.
   const revision = revisionOf(content);
-  // Revision only: the approved text itself is `read_approved_note`'s to fetch.
-  const approvedRevision = await currentApprovalRevision(docId);
+  // Revision and stored name only: the approved text itself is `read_approved_note`'s to fetch.
+  const head = await currentApprovalHead(docId);
+  const approvedRevision = head?.revision ?? null;
+  // Live text that IS the approved text goes by the approval's name: a rename
+  // since approval (same body) is a draft name. A legacy approval with no stored
+  // name keeps the live name.
+  if (!servedName && head?.relPath && head.revision === revision) {
+    const face = publishedFace(note.rel_path, head.relPath, null);
+    if (face.relPath !== note.rel_path) servedName = face;
+  }
   const lock = await readVerifiedLock(docId);
   return {
     docId,
@@ -968,6 +979,7 @@ export async function readNote(ctx: McpContext, docId: string) {
     locked: lock?.locked ?? false,
     ...(lock?.locked ? { reviewer: lock.reviewer } : {}),
     ...(gov ? { freshness, servedText, liveRevision } : {}),
+    ...(servedName ? { approvedTitle: servedName.title, approvedRelPath: servedName.relPath } : {}),
   };
 }
 
@@ -1019,6 +1031,9 @@ export async function readApprovedNote(ctx: McpContext, docId: string) {
     if (publishedOnly) throw new McpToolError("You do not have access to this note", { code: "forbidden" });
     return { ...base, status: "none" as const, liveRevision };
   }
+  // The name that goes with the approved text (the published-only reader's
+  // `title`/`relPath` above): a caller serving this text names it by it.
+  const approvedName = face ?? publishedFace(note.rel_path, approval.relPath, approval.content);
   const published = {
     ...base,
     status: "approved" as const,
@@ -1026,6 +1041,8 @@ export async function readApprovedNote(ctx: McpContext, docId: string) {
     revision: approval.revision,
     approvedAt: approval.approvedAt,
     approvedBy: approval.approvedBy,
+    approvedTitle: approvedName.title,
+    approvedRelPath: approvedName.relPath,
   };
   // A published-only reader learns nothing about the draft, not even its hash.
   if (publishedOnly) return { ...published, knowledgeBase: true };
@@ -2460,6 +2477,8 @@ export async function searchNotes(
     contextDocIds?: string[];
     /** Linked pages that may come on top of `k` (the Ask: its few sources stay direct hits). */
     linkedBeyondK?: number;
+    /** What the vector side embeds instead of `query` (the Ask's question, under a rewritten query); null = keywords only. */
+    embedText?: string | null;
   } = {},
 ) {
   await requireVaultInScope(ctx.auth, vaultId);
@@ -2474,6 +2493,7 @@ export async function searchNotes(
     approved,
     approvedFirst: true,
     mayEmbedQuery: mayEmbedQueryFor(ctx.auth, opts.contextDocIds ?? []),
+    embedText: opts.embedText,
     // Pages whose passages are not written yet still match on the note index.
     pageLists: [await noteTextRanks({ vaultId, query, docIds: live, k: 50 })],
     // One hop along links and relationships, then the capped ranking signals (#203).

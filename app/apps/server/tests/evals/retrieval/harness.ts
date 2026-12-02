@@ -38,9 +38,19 @@ export interface Run {
   ms: number;
   /** The raw response body, for leak checks. */
   body: unknown;
-  /** Ask only: cited doc ids, and the text each cited source carried. */
+  /** Ask only: cited doc ids, and the text each cited source carried (all of it, as before #204). */
   cited?: string[];
   citedText?: string[];
+  /** Ask only: the text of the passages each citation names (the whole source when it names none). */
+  citedPassageText?: string[];
+  /** Ask only: the heading path of every cited passage. */
+  citedHeadings?: string[];
+  /** Ask only: the answer's text. */
+  answer?: string;
+  /** Ask only: characters sent to the model (system prompt and messages). */
+  promptChars?: number;
+  /** Ask only: note text sent, as `ask_audit.context_chars` records it. */
+  noteChars?: number;
   /** Ask only: the text the model was given for each source sent, by doc id. */
   sentText?: Record<string, string>;
   /** Ask only: everything the model was sent. */
@@ -135,26 +145,64 @@ export async function mcpSearch(app: Fetcher, bearer: string, vaultId: string, q
 /** Wraps a provider and keeps every request, so a run can read back what the model was sent. */
 export class RecordingProvider implements AskProvider {
   requests: AskModelRequest[] = [];
+  /** The raw reply to each request, in order (the ids the model cited are read from it). */
+  replies: string[] = [];
   constructor(readonly inner: AskProvider) {}
   get model(): string {
     return this.inner.model;
   }
   async complete(req: AskModelRequest) {
     this.requests.push(req);
-    return this.inner.complete(req);
+    const reply = await this.inner.complete(req);
+    this.replies[this.requests.length - 1] = reply.text;
+    return reply;
   }
 }
 
-interface PromptSource {
+/**
+ * The text a source's citation stands for, by the ids the model cited: a passage
+ * id is that passage alone (never the other passages under the same heading), a
+ * source id its best passage, or the whole source when it was sent whole.
+ */
+export function citedPassageTextOf(s: PromptSource, citedIds: string[]): string {
+  const parts = citedIds.flatMap((id) => {
+    const [key] = id.split(".");
+    if (key !== s.key) return [];
+    if (key === id) return s.passages.length ? [s.passages[0].text] : [s.text];
+    return s.passages.filter((p) => p.key === id).map((p) => p.text);
+  });
+  return [...new Set(parts)].join("\n\n");
+}
+
+interface PromptPassage {
   key: string;
-  title: string;
+  heading: string;
   text: string;
 }
+
+export interface PromptSource {
+  key: string;
+  title: string;
+  /** Its note text: its properties and passages without their tags, or the whole note. */
+  text: string;
+  /** Its frontmatter properties, when it was sent as passages. */
+  properties: string;
+  passages: PromptPassage[];
+}
+
+const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 /** The sources and question of an Ask prompt (`ask/service.ts renderMessage`). */
 export function parsePrompt(content: string): { sources: PromptSource[]; question: string } {
   const sources = [...content.matchAll(/<source-([0-9a-f]+) id="(S\d+)" title="([^"]*)"[^>]*>\n([\s\S]*?)\n<\/source-\1>/g)].map(
-    (m) => ({ key: m[2], title: m[3], text: m[4] }),
+    (m) => {
+      const passages = [...m[4].matchAll(/<passage-([0-9a-f]+) id="(S\d+\.\d+)" heading="([^"]*)"[^>]*>\n([\s\S]*?)\n<\/passage-\1>/g)].map(
+        (p) => ({ key: p[2], heading: unescape(p[3]), text: p[4] }),
+      );
+      const properties = /<properties-([0-9a-f]+)>\n([\s\S]*?)\n<\/properties-\1>/.exec(m[4])?.[2] ?? "";
+      const text = passages.length ? [properties, ...passages.map((p) => p.text)].filter(Boolean).join("\n\n") : m[4];
+      return { key: m[2], title: m[3], text, properties, passages };
+    },
   );
   const q = /<question-([0-9a-f]+)>\n([\s\S]*?)\n<\/question-\1>/.exec(content);
   return { sources, question: q?.[2] ?? "" };
@@ -167,35 +215,64 @@ const STOP = new Set(
 );
 const words = (s: string) => (s.toLowerCase().match(/[a-z0-9$%]+(?:[.,][0-9]+)*/g) ?? []).filter((w) => !STOP.has(w));
 
+/** A question's parts: "How do I book a flight, and what is the card limit?" is two. */
+function clausesOf(question: string): string[] {
+  const parts = question
+    .split(/\?|,\s*and\s+|\s+and\s+(?=(?:how|what|when|who|where|which|why|do|does|is|are|can|by)\b)/i)
+    .map((p) => p.trim())
+    .filter((p) => words(p).length >= 2);
+  return parts.length ? parts : [question];
+}
+
 /**
- * A deterministic stand-in for the model: it answers with the source line
- * that shares the most words with the question and cites that source (and a
- * second one scoring at least 80% as well). It knows nothing of the gold set;
- * like a model, it sees only the prompt the server built.
+ * A deterministic stand-in for the model: for each part of the question
+ * (`clausesOf`) it takes the source line that shares the most words with it,
+ * answers with those lines and cites their sources (for a one-part question,
+ * also a second source scoring at least 80% as well). It cites the passage
+ * that holds the line when the page was sent as passages.
+ *
+ * It knows nothing of the gold set; like a model, it sees only the prompt the
+ * server built.
  */
 export function extractiveReader(model: string): AskProvider {
   return {
     model,
     async complete(req) {
       const { sources, question } = parsePrompt(req.messages.at(-1)?.content ?? "");
-      const q = new Set(words(question));
-      const scored = sources
-        .map((s) => {
-          let best = 0;
-          let line = "";
-          for (const l of s.text.split("\n")) {
-            const hit = new Set(words(l).filter((w) => q.has(w))).size;
-            if (hit > best) [best, line] = [hit, l];
-          }
-          const titleHit = new Set(words(s.title).filter((w) => q.has(w))).size;
-          return { key: s.key, score: best + 0.5 * titleHit, line };
-        })
-        .filter((s) => s.score > 0)
-        .sort((a, b) => b.score - a.score);
-      const top = scored[0];
-      const cited = top ? scored.filter((s, i) => i === 0 || (i === 1 && s.score >= 0.8 * top.score)).map((s) => s.key) : [];
-      const answer = top ? top.line.trim() : "The notes do not say.";
-      return { text: JSON.stringify({ answer, cited, suggestions: [] }), usage: { inputTokens: 0, outputTokens: 0 } };
+      const best = (part: string) => {
+        const q = new Set(words(part));
+        const scored = sources
+          .map((s) => {
+            let score = 0;
+            let line = "";
+            let key = s.key;
+            const parts = s.passages.length ? [{ key: s.key, text: s.properties }, ...s.passages] : [{ key: s.key, text: s.text }];
+            for (const p of parts) {
+              for (const l of p.text.split("\n")) {
+                const hit = new Set(words(l).filter((w) => q.has(w))).size;
+                if (hit > score) [score, line, key] = [hit, l, p.key];
+              }
+            }
+            const titleHit = new Set(words(s.title).filter((w) => q.has(w))).size;
+            return { key, score: score + 0.5 * titleHit, line };
+          })
+          .filter((s) => s.score > 0)
+          .sort((a, b) => b.score - a.score);
+        return { scored };
+      };
+      const parts = clausesOf(question);
+      const picks = parts.map(best);
+      const lines: string[] = [];
+      const cited: string[] = [];
+      for (const { scored } of picks) {
+        const top = scored[0];
+        if (!top) continue;
+        if (!lines.includes(top.line.trim())) lines.push(top.line.trim());
+        cited.push(top.key);
+        if (parts.length === 1 && scored[1] && scored[1].score >= 0.8 * top.score) cited.push(scored[1].key);
+      }
+      const answer = lines.length ? lines.join(" ") : "The notes do not say.";
+      return { text: JSON.stringify({ answer, cited: [...new Set(cited)], suggestions: [] }), usage: { inputTokens: 0, outputTokens: 0 } };
     },
   };
 }
@@ -206,6 +283,7 @@ export async function ask(
   sessionToken: string,
   user: { userId: string; orgId: string; vaultId: string },
   question: string,
+  history?: Array<{ role: "user" | "assistant"; content: string }>,
 ): Promise<Run> {
   const before = provider.requests.length;
   const { value, ms } = await timed(async () => {
@@ -213,35 +291,56 @@ export async function ask(
       new Request(`http://local/api/orgs/${user.orgId}/ask`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${sessionToken}` },
-        body: JSON.stringify({ question, vaultId: user.vaultId }),
+        body: JSON.stringify({ question, vaultId: user.vaultId, ...(history ? { history } : {}) }),
       }),
     );
     return { status: res.status, body: (await res.json()) as any };
   });
   if (value.status !== 200) throw new Error(`ask ${value.status}: ${JSON.stringify(value.body)}`);
   // What was sent, in order, as the Ask recorded it (S1, S2, … are this order).
-  const { rows } = await pool.query<{ doc_ids: string[] }>(
-    "SELECT doc_ids FROM ask_audit WHERE user_id = $1 AND org_id = $2 ORDER BY id DESC LIMIT 1",
+  const { rows } = await pool.query<{ doc_ids: string[]; context_chars: number }>(
+    "SELECT doc_ids, context_chars FROM ask_audit WHERE user_id = $1 AND org_id = $2 ORDER BY id DESC LIMIT 1",
     [user.userId, user.orgId],
   );
   const sent = rows[0]?.doc_ids ?? [];
-  const req = provider.requests.slice(before).at(-1);
+  const reqs = provider.requests.slice(before);
+  const req = reqs.at(-1);
   const prompt = req ? JSON.stringify(req) : "";
-  const textByDoc = new Map<string, string>();
+  const byDoc = new Map<string, PromptSource>();
   if (req) {
     for (const s of parsePrompt(req.messages.at(-1)?.content ?? "").sources) {
       const doc = sent[Number(s.key.slice(1)) - 1];
-      if (doc) textByDoc.set(doc, s.text);
+      if (doc) byDoc.set(doc, s);
     }
   }
-  const cited = ((value.body.citations ?? []) as Array<{ docId: string }>).map((c) => c.docId);
+  const citations = (value.body.citations ?? []) as Array<{ docId: string; passages?: Array<{ headingPath: string }> }>;
+  const cited = citations.map((c) => c.docId);
+  // What a citation points at, by the ids the model cited (as the server reads
+  // them): a passage id is that passage alone, a source id its best passage, or
+  // the whole source when it was sent whole. Never every passage under a heading.
+  let citedIds: string[] = [];
+  try {
+    const reply = JSON.parse(provider.replies[provider.requests.length - 1] ?? "{}") as { cited?: unknown };
+    if (Array.isArray(reply.cited)) citedIds = reply.cited.filter((x): x is string => typeof x === "string");
+  } catch {
+    /* no reply to read: nothing cited */
+  }
+  const citedPassageText = cited.map((docId) => {
+    const s = byDoc.get(docId);
+    return s ? citedPassageTextOf(s, citedIds) : "";
+  });
   return {
     ranked: sent,
     ms,
     body: value.body,
     cited,
-    citedText: cited.map((d) => textByDoc.get(d) ?? ""),
-    sentText: Object.fromEntries(textByDoc),
+    citedText: cited.map((d) => byDoc.get(d)?.text ?? ""),
+    citedPassageText,
+    citedHeadings: citations.flatMap((c) => (c.passages ?? []).map((p) => p.headingPath)),
+    answer: String(value.body.answer ?? ""),
+    noteChars: rows[0]?.context_chars ?? 0,
+    promptChars: reqs.reduce((n, r) => n + r.system.length + r.messages.reduce((a, m) => a + m.content.length, 0), 0),
+    sentText: Object.fromEntries([...byDoc].map(([d, s]) => [d, s.text])),
     prompt,
   };
 }
@@ -374,6 +473,19 @@ export function citeSupport(question: GoldQuestion, citedText: string[]): number
   return stated.length / question.facts.length;
 }
 
+/** Share of a question's facts the answer's own text states. */
+export function answerRecall(question: GoldQuestion, answer: string): number {
+  const a = answer.toLowerCase();
+  return question.facts.filter((f) => f.answer.some((x) => a.includes(x.toLowerCase()))).length / question.facts.length;
+}
+
+/** For a question with a `section`: 1 when a cited passage is that section (its heading path ends in it), else 0. */
+export function sectionCited(question: GoldQuestion, headings: string[]): number | null {
+  if (!question.section) return null;
+  const want = question.section.toLowerCase();
+  return headings.some((h) => h.toLowerCase().split(" › ").at(-1) === want) ? 1 : 0;
+}
+
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 
 /** Nearest-rank percentile. */
@@ -395,6 +507,16 @@ export interface Summary {
   citePrecision?: number;
   /** Ask only. Asks where a cited source's text holds the answer. */
   citeSupport?: number;
+  /** Ask only. As cite support, over the cited passages' text only (the section the citation names). */
+  passageSupport?: number;
+  /** Ask only. Share of each question's facts the answer itself states. */
+  answerRecall?: number;
+  /** Ask only, over questions with a section: share whose citations name that section. */
+  sectionCited?: number;
+  /** Ask only. Median characters sent to the model per ask. */
+  promptChars?: number;
+  /** Ask only. Median note text sent per ask. */
+  noteChars?: number;
 }
 
 export function summarize(entry: EntryPoint, rows: Scored[], expectedOf: (q: GoldQuestion) => string[]): Summary {
@@ -417,6 +539,11 @@ export function summarize(entry: EntryPoint, rows: Scored[], expectedOf: (q: Gol
     }
     s.citePrecision = cited ? good / cited : 0;
     s.citeSupport = mean(rows.map((r) => citeSupport(r.question, r.run.citedText ?? [])));
+    s.passageSupport = mean(rows.map((r) => citeSupport(r.question, r.run.citedPassageText ?? [])));
+    s.answerRecall = mean(rows.map((r) => answerRecall(r.question, r.run.answer ?? "")));
+    s.sectionCited = mean(rows.map((r) => sectionCited(r.question, r.run.citedHeadings ?? [])).filter((x): x is number => x !== null));
+    s.promptChars = percentile(rows.map((r) => r.run.promptChars ?? 0), 50);
+    s.noteChars = percentile(rows.map((r) => r.run.noteChars ?? 0), 50);
   }
   return s;
 }
@@ -447,11 +574,14 @@ export function report(input: {
 }): string {
   const out: string[] = [];
   out.push(`### Retrieval eval (${input.corpus})`, "");
-  out.push("| Entry point | Questions | recall@5 | recall@10 | MRR@10 | Cite precision | Cite support | p50 ms | p95 ms |");
-  out.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+  out.push(
+    "| Entry point | Questions | recall@5 | recall@10 | MRR@10 | Cite precision | Cite support | Passage support | Answer recall | Section cited | Note chars p50 | Prompt chars p50 | p50 ms | p95 ms |",
+  );
+  out.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
   for (const s of input.summaries) {
     out.push(
-      `| ${ENTRY_LABEL[s.entry]} | ${s.n} | ${f2(s.recall5)} | ${f2(s.recall10)} | ${f2(s.mrr)} | ${f2(s.citePrecision)} | ${f2(s.citeSupport)} | ${ms(s.p50)} | ${ms(s.p95)} |`,
+      `| ${ENTRY_LABEL[s.entry]} | ${s.n} | ${f2(s.recall5)} | ${f2(s.recall10)} | ${f2(s.mrr)} | ${f2(s.citePrecision)} | ${f2(s.citeSupport)} | ` +
+        `${f2(s.passageSupport)} | ${f2(s.answerRecall)} | ${f2(s.sectionCited)} | ${s.noteChars === undefined ? "–" : Math.round(s.noteChars)} | ${s.promptChars === undefined ? "–" : Math.round(s.promptChars)} | ${ms(s.p50)} | ${ms(s.p95)} |`,
     );
   }
   out.push("");
@@ -486,7 +616,9 @@ export function report(input: {
   out.push(
     "Ask retrieval sends at most 6 sources plus up to 3 pages they link to, so its recall@10 is recall over every source sent. " +
       "Recall counts facts: a two-page answer with one page found scores 0.5. " +
-      "Cite precision = cited pages that are gold pages / all cited pages; cite support = share of each answer's facts that a cited source's text states. " +
+      "Cite precision = cited pages that are gold pages / all cited pages; cite support = share of each answer's facts that a cited source's text states " +
+      "(all of it); passage support = the same over the cited passages' text only; answer recall = share of each question's facts the answer itself states; " +
+      "section cited = share of the questions that name a section whose citations name that section; prompt chars = characters sent to the model per ask, every call. " +
       "Latency is in-process (no network), per request.",
   );
   return out.join("\n");

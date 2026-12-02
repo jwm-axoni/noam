@@ -211,6 +211,40 @@ describe("an index scan that comes up short", () => {
   });
 });
 
+describe("the text the vector side embeds (#204)", () => {
+  it("embeds embedText instead of the query, and nothing with null", async (ctx) => {
+    if (!pgv) ctx.skip("needs pgvector (without it no query is ever embedded)");
+    const f = await fixture();
+    await f.note("Heron.md", "# Heron\n\nThe heron stipend is paid monthly.\n");
+    await embedAll(f.org);
+    const sent: string[] = [];
+    const recording: EmbedderFactory = (spec) => {
+      const inner = standIn(spec);
+      return { ...inner, embed: async (texts: string[], o?: EmbedOptions) => (sent.push(...texts), inner.embed(texts, o)) };
+    };
+    const { live } = await chunkReadingsFor(f.member.userId, f.vault);
+    const run = (embedText?: string | null) =>
+      hybridSearch({ orgId: f.org, vaultId: f.vault, query: "heron stipend earlier question words", k: 5, live, factory: recording, embedText });
+    expect((await run()).vector).toBe("on");
+    expect(sent).toEqual(["heron stipend earlier question words"]);
+    sent.length = 0;
+    const own = await run("heron stipend");
+    expect(own.vector).toBe("on");
+    expect(sent).toEqual(["heron stipend"]);
+    sent.length = 0;
+    const none = await run(null);
+    expect(sent).toEqual([]);
+    // A text with no searchable word is never embedded, whatever the query
+    // around it holds (a rewritten "??" follow-up, round 2).
+    sent.length = 0;
+    const marks = await run("??");
+    expect(sent).toEqual([]);
+    expect(marks.vector).not.toBe("on");
+    // Keywords still rank it.
+    expect(none.pages.map((p) => p.docId)).toHaveLength(1);
+  });
+});
+
 describe("published-only knowledge base readers", () => {
   const PUBLISHED = "# Partner pricing\n\nSilver partners get a 12% margin on every renewal.\n";
   const DRAFT = "# Partner pricing\n\nSilver partners get a 15% margin on every renewal. Marmalade clause pending.\n";
@@ -326,6 +360,29 @@ describe("published-only knowledge base readers", () => {
     expect(sent).toContain("12%");
     for (const d of draftOnly) expect(sent).not.toContain(d);
     expect(sent + JSON.stringify(res.body)).not.toContain(f.never);
+  });
+
+  it("the Ask's passages, headings and page name are the approved ones, never a draft rename (#204)", async () => {
+    const f = await kb();
+    await pool.query("UPDATE notes SET rel_path = 'Knowledge base/Pricing/Secret rename.md', title = NULL WHERE id = $1", [f.page]);
+    // The draft also has a property and a block id of its own.
+    await docWriter.setContent(
+      f.vault,
+      f.page,
+      "---\nstatus: Draft-walrus\n---\n# Secret rename\n\n## Marmalade tiers\n\nSilver partners get a 15% margin on every renewal. ^draft-only-block\n",
+    );
+    await indexDoc(f.page);
+    provider.requests = [];
+    const res = await http(f.member, "POST", `/orgs/${f.org}/ask`, { question: "What margin do Silver partners get on a renewal?", vaultId: f.vault });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const sent = JSON.stringify(provider.requests);
+    expect(sent).toContain("12%");
+    expect(sent).toMatch(/heading=\\"Partner pricing\\"/);
+    const leaks = ["Secret rename", "Marmalade", "15%", "Draft-walrus", "status:", "draft-only-block"];
+    for (const leak of leaks) expect(sent + JSON.stringify(res.body)).not.toContain(leak);
+    // Cited by its source id, so no section (review round 2); its name is the approved one.
+    expect(res.body.citations.find((c: any) => c.docId === f.page)).toMatchObject({ title: "Partner pricing", headingPath: null, blockId: null, passages: [] });
+
   });
 });
 

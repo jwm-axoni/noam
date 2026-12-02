@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "@hocuspocus/server";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AskModelRequest, AskProvider } from "../src/ask/provider.js";
-import { defaultAskLimits, runAsk } from "../src/ask/service.js";
+import { ASK_PAGE_CHARS, defaultAskLimits, runAsk } from "../src/ask/service.js";
 import { searchNotes } from "../src/mcp/service.js";
 import { createApp } from "../src/http/app.js";
 import { rankHashOf } from "../src/http/routes/search.js";
@@ -1212,7 +1212,7 @@ describe("review round 3", () => {
 
   it("4: the Ask reads its six primary hits, in their own order, before a graph-promoted seventh", async () => {
     const f = await fixture();
-    const text = (n: string, len: number) => `# ${n}\n\n${"Primary words. ".repeat(Math.floor(len / 15))} end-${n}-marker\n`;
+    const text = (n: string, len: number) => `# ${n}\n\nstart-${n}-marker ${"Primary words. ".repeat(Math.floor(len / 15))} end-${n}-marker\n`;
     const primary = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => f.note(`P${i}.md`, text(`p${i}`, 7_000))));
     const promoted = await f.note("Promoted.md", text("promoted", 12_000));
     const before = provider.requests.length;
@@ -1222,13 +1222,39 @@ describe("review round 3", () => {
       searchNotes: (async () =>
         order.map((docId) => ({ docId, access: "live", ...(docId === promoted ? {} : { primaryRank: primary.indexOf(docId) }) }))) as unknown as typeof searchNotes,
     };
+    // Since #204 a page sends at most ASK_PAGE_CHARS of passages, so the budget is
+    // set to six pages' worth: the six primary hits must take all of it, in order.
     await runAsk(
-      { provider, docWriter, limits: { ...defaultAskLimits(), perMinute: 1000 }, reads },
+      { provider, docWriter, limits: { ...defaultAskLimits(), perMinute: 1000, maxContextChars: 6 * ASK_PAGE_CHARS }, reads },
       { userId: f.member.userId, orgId: f.org },
       { question: "primary words", vaultId: f.vault },
     );
-    const sent = JSON.stringify(provider.requests.slice(before));
-    for (const i of [1, 2, 3, 4, 5, 6]) expect(sent, `p${i} whole`).toContain(`end-p${i}-marker`);
+    expect(provider.requests.length).toBe(before + 1);
+    const { rows } = await pool.query<{ doc_ids: string[]; context_chars: number }>(
+      "SELECT doc_ids, context_chars FROM ask_audit WHERE user_id = $1 ORDER BY id DESC LIMIT 1",
+      [f.member.userId],
+    );
+    // The six primary hits first, in their own order; the promoted page only gets what they left.
+    expect(rows[0].doc_ids.slice(0, 6)).toEqual(primary);
+    expect(rows[0].doc_ids.slice(6).every((d) => d === promoted)).toBe(true);
+    expect(rows[0].context_chars).toBeGreaterThan(6 * (ASK_PAGE_CHARS - 600));
+    // What each source actually carried, read off the request: S1..S6 are the six
+    // primary pages in their own order, each with its full page share of its own text.
+    const msg = provider.requests.at(-1)!.messages.at(-1)!.content;
+    const n = /^Tag suffix for this message: ([0-9a-f]+)$/m.exec(msg)![1];
+    const sources = [...msg.matchAll(new RegExp(`<source-${n} id="(S\\d+)" title="([^"]*)"[^>]*>\\n([\\s\\S]*?)\\n</source-${n}>`, "g"))];
+    expect(sources.slice(0, 6).map((m) => [m[1], m[2]])).toEqual([1, 2, 3, 4, 5, 6].map((i) => [`S${i}`, `P${i}`]));
+    for (const [i, m] of sources.slice(0, 6).entries()) {
+      const texts = [...m[3].matchAll(new RegExp(`<passage-${n} [^>]*heading="([^"]*)"[^>]*>\\n([\\s\\S]*?)\\n</passage-${n}>`, "g"))];
+      expect(texts.length, `S${i + 1} has a passage`).toBeGreaterThan(0);
+      const chars = m[2].length + texts.reduce((a, t) => a + t[1].length + t[2].length, 0);
+      expect(chars, `S${i + 1} fills most of its page share`).toBeGreaterThan(ASK_PAGE_CHARS * 0.75);
+      expect(chars, `S${i + 1} stays inside its page share`).toBeLessThanOrEqual(ASK_PAGE_CHARS);
+      // Each page's own marker opens its text, and no other page's marker is in it.
+      expect(texts[0][2].startsWith(`start-p${i + 1}-marker`), `S${i + 1} is its own page's text`).toBe(true);
+      for (const j of [1, 2, 3, 4, 5, 6]) if (j !== i + 1) expect(m[3]).not.toContain(`start-p${j}-marker`);
+    }
+    expect(sources.slice(6).every((m) => m[2] === "Promoted")).toBe(true);
   });
 
   it("4: topK marks the primary hits with their own-relevance rank, and only them", async () => {

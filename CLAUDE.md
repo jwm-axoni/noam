@@ -1817,7 +1817,10 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   `GET /api/notes/:id/approval` (session; any reader, 403 on `none`) returns `{ status, approvedRevision,
   approvedAt, approvedBy, liveRevision, canApprove }` and the approved `content` only with `?content=1`. MCP `read_approved_note` (same gate, audit and read
   budget as `read_note`) returns that text, or `status: "none"` with no content, never the live text; it
-  reads `note_approvals` and the doc writer, never `note_index`. `read_note` adds
+  reads `note_approvals` and the doc writer, never `note_index`, and adds `approvedTitle` / `approvedRelPath`, the
+  name that goes with the approved text (`publishedFace`; the same as `title`/`relPath` for a published-only
+  reader); `read_note` adds them too when the text it serves is approved text under another name (an
+  `approved_text_flag` snapshot, or a page renamed since approval whose body still matches it). `read_note` adds
   `approval: { status: approved | draft | none, approvedRevision }` for the live text it returns, from
   the revision-only `currentApprovalRevision`. Desktop: the **Approval card** at the top of the
   Properties dock panel (`components/properties/ApprovalCard.tsx`; chip/meta/button decisions in the pure
@@ -2183,7 +2186,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   parent team; `teamGroupId` names any live team of the org to a member, as the team list does. Proofs: `tests/rename-review.test.ts`.
 - `ask/` + `http/routes/ask.ts` — **the web Ask** (migration 038; server only, the web app's right-rail
   Ask panel is its client): `POST /api/orgs/:orgId/ask { question, vaultId, docId?, selection?, history? }`
-  → `{ answer, model, citations: [{ docId, title, relPath, revision, approved }], suggestions?, suggestionsWithheld? }` and
+  → `{ answer, model, citations: [{ docId, title, relPath, revision, approved, headingPath, blockId, passages }], suggestions?, suggestionsWithheld? }` and
   `GET …/ask/status` → `{ configured, model, allowed }` (both session, any member; 403 `not_a_member`).
   "Three ways in give the same approved answers": `ask/service.ts` reads NOTHING itself. It builds an
   `McpAuth` for the caller (`kind: "user"`, their own grants, `channel: "ask"`, `model` = the configured
@@ -2192,7 +2195,38 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   `mcpReadEgress`, `stale_hidden`, `approved_text_flag`), APPROVED-FIRST — a `draft` note is sent as its
   `readApprovedNote` text and cited `approved: true` with the approval's revision, and a refusal of
   that read drops the note entirely (the draft never stands in) — and the open `docId` is `readNote`
-  too, whose refusal is the ask's (403 `no_access` / `stale_hidden` / `egress_blocked`). The open note
+  too, whose refusal is the ask's (403 `no_access` / `stale_hidden` / `egress_blocked`). **Passages
+  (#204):** a retrieved page goes as `<passage-<suffix> id="S2.1" heading="Page › Section" block="…">`
+  elements inside its source, cut by `@noam/contracts/chunks` from the text the read layer returned (so
+  approved-first, and for a published-only reader the approved text, name and headings only), NEVER
+  from the search index's passage text: the index only says which sections ranked (matched by text
+  prefix and block id), and they go first, then the page's other sections by the words they share with
+  the question while they fit `ASK_PAGE_CHARS` (4000) a page (its title, heading paths, block ids and
+  properties counted in), inside `ASK_MAX_CONTEXT_CHARS`; two sections that open with the same text are
+  told apart by the heading path search named (known gap: for a legacy approval with no stored name and
+  no H1 the two can name the page differently, and the first such section is sent). The open note is still sent whole, its title cut to what
+  the budget allows. A page served with its approved text (the approved text of a draft, an
+  `approved_text_flag` snapshot, or live text that still IS the approved text after a rename) goes by its
+  APPROVED name in the prompt, its heading paths and its citation (`read_approved_note` / `read_note`
+  `approvedTitle` + `approvedRelPath`, `publishedFace`; `read_note` reads the approval's stored path in the
+  same one-row probe as its revision, `currentApprovalHead`), never by a rename since; a legacy approval
+  with no stored name keeps the live name; on `main` before #204 the Ask sent the live title with approved text. A citation adds
+  `headingPath`, `blockId` and `passages` for the passage ids the model cited; a page cited by its source id
+  (a fact from its properties, or a page sent whole) carries `headingPath: null`, `blockId: null`,
+  `passages: []`. One citation per page, as before.
+  **Follow-ups** (`retrievalQuery`): a question that opens like a continuation, points back with a
+  pronoun or has three words or fewer is SEARCHED with the words of the person's own previous `history`
+  question added (never an answer turn); no model is asked, the model still gets the question as asked,
+  and the vector side embeds the question alone (`searchNotes`/`hybridSearch` `embedText`), so no text
+  goes anywhere it did not before; the vector side is gated on the text it embeds, so a follow-up with no
+  searchable word ("??") is never embedded, as on `main`. A retrieved page also sends its frontmatter as a
+  `<properties-<suffix>>` element of its own (also for a page with no passage), from the same read:
+  passages hold the body only. Keys and values are read by `knowledge/markdown.ts
+  frontmatterEntriesStrict` (quoted keys unquoted, so `"noam_cover"` is dropped like `noam_cover`),
+  `noam_*` keys left out, ≤ `ASK_PROPERTIES_CHARS` 600. All or nothing for what it checks: a frontmatter holding
+  an inline or nested mapping, a nested list, a mapping list item, a flow-list item that is not one plain or
+  quoted scalar (`[a: b]`, `[[x]]`), an anchor, alias, tag or block scalar, an unclosed quote or a line that
+  is no key sends no properties at all; any other value is read as plain text, not as full YAML. The open note
   is approved-first as well: a `draft` one answers from its approved text (`readApprovedNote`, whose
   refusal also refuses the ask) and its live text goes along ONLY as a separate `editing_draft`
   element the prompt says is not an answer source, the baseline suggestions are planned against.
@@ -2228,12 +2262,18 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   still honours `ANTHROPIC_CUSTOM_HEADERS` from the host env (extra request headers only; it cannot
   change the destination or the credential) — leave it unset unless a proxy needs it. Budget: per-user
   `ASK_REQUESTS_PER_MINUTE` counted over `ask_audit` (cross-instance) plus this process's in-flight
-  asks, `ASK_MAX_QUESTION_CHARS`, `ASK_MAX_CONTEXT_CHARS` (open note ≤ half; 12k per retrieved note),
-  12 history turns; a `selection` needs `docId`. `ask_audit` is append-only (UPDATE/DELETE/TRUNCATE
+  asks, `ASK_MAX_QUESTION_CHARS`, `ASK_MAX_CONTEXT_CHARS` (open note ≤ half; `ASK_PAGE_CHARS` per
+  retrieved page), 12 history turns. `ASK_MAX_CONTEXT_CHARS` bounds everything in the prompt that came
+  from the workspace's pages, as rendered: each source's title, every passage's heading path, block id
+  and text, properties, the open note and its editing draft, the change diff and a typed or page style.
+  It does NOT cover the fixed scaffolding (tag names and attributes, a few dozen characters per element),
+  the system prompt, the question and selection (`ASK_MAX_QUESTION_CHARS` each) or `history` (12 turns of
+  at most `ASK_MAX_QUESTION_CHARS`); a `selection` needs `docId`. `ask_audit` is append-only (UPDATE/DELETE/TRUNCATE
   refused; `resetDb` disables the TRUNCATE trigger like `egress_audit`'s): who, org, vault, open doc,
   the doc ids SENT, model, outcome `ok|refused|rate_limited|error` + reason, sizes and tokens — never the
   question, selection, history or answer. Known gaps: `history` is client-supplied and ungated (it is
-  the caller's own earlier answers); no streaming (JSON only); a 403 vs 404 on the open note tells a
+  the caller's own earlier answers); no streaming (JSON only); no reranking (not built, #204) and no
+  retrieval loop (#246); a 403 vs 404 on the open note tells a
   member whether an id exists in the vault (parity with MCP `read_note`); the per-user slot is a
   per-process promise chain (cross-instance it relies on the `ask_audit` count); retrieval does not
   avoid managed spaces off the open note's chain, so suggestions are often withheld in vaults with
@@ -2442,8 +2482,10 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   submit | send_back }` (`knowledge/review.ts`, no governance policy needed; "Verify and publish" is the
   existing approvals POST) and `POST /api/orgs/:orgId/kb-status { docIds }` (≤ 500). The sync-token mint
   answers a published-only page with 403 `published_only`. MCP: `list_knowledge_base`, `submit_for_review`.
-  Known gaps: readers' search and Ask do not reach published knowledge base pages yet (they are outside the
-  live readable set); moving a note INTO a knowledge base does not close a reader's open socket (it is
+  A published-only reader's web search, MCP `search_notes` and Ask reach published pages through their
+  current approval only (the hybrid retrieval's `approved` set since #202; the Ask reads them with
+  `read_approved_note` alone, `tests/hybrid-search.test.ts` "published-only knowledge base readers"); MCP
+  `query_knowledge` does not (live readable set only). Known gaps: moving a note INTO a knowledge base does not close a reader's open socket (it is
   re-resolved at the next connect, ≤ `SYNC_TOKEN_TTL_SECONDS`), and neither does removing a page's verifier or
   demoting an admin; the share panel still lists grants, not the published-only reading; draft writers are
   decided at the knowledge base's own folder, so someone with edit only on a subfolder reads published text
