@@ -423,3 +423,25 @@ describe.runIf(process.env.NOAM_EMBED_TEST_REAL === "1")("the real built-in mode
     expect(attempts).toEqual([]);
   });
 });
+
+describe("beforeSend runs right before the request leaves (#239)", () => {
+  it("never for a request refused locally, once before the first POST otherwise", async () => {
+    const events: string[] = [];
+    const endpoint = fakeEndpoint();
+    const tracked = (async (...args: Parameters<typeof fetch>) => {
+      events.push("post");
+      return endpoint.fetch(...args);
+    }) as typeof fetch;
+    const beforeSend = async () => {
+      events.push("beforeSend");
+    };
+    // The host resolves to a private address: refused before anything is sent.
+    const refused = openAi(tracked, { lookup: async () => [{ address: "10.0.0.7", family: 4 }] });
+    await expect(refused.embed(["page text"], { beforeSend })).rejects.toMatchObject({ code: "invalid_endpoint" });
+    expect(events).toEqual([]);
+    // Two requests (one text each): one beforeSend, ahead of the first POST.
+    const ok = openAi(tracked, { batchSize: 1 });
+    expect((await ok.embed(["one", "two"], { beforeSend })).length).toBe(2);
+    expect(events).toEqual(["beforeSend", "post", "post"]);
+  });
+});

@@ -258,7 +258,12 @@ function rulesOf(opts: Partial<EndpointRules>): EndpointRules {
 }
 
 /** One POST to `<baseUrl>/embeddings`, the vectors in input order, checked against `dim` (null = any one size). */
-async function request(opts: OpenAiEmbedderOptions, texts: string[], dim: number | null): Promise<number[][]> {
+async function request(
+  opts: OpenAiEmbedderOptions,
+  texts: string[],
+  dim: number | null,
+  beforeSend?: () => Promise<void>,
+): Promise<number[][]> {
   const rules = rulesOf(opts);
   if (endpointProblem(opts.baseUrl, rules)) throw new EmbedderError("invalid_endpoint");
   const url = new URL(`${opts.baseUrl.replace(/\/+$/, "")}/embeddings`);
@@ -266,6 +271,7 @@ async function request(opts: OpenAiEmbedderOptions, texts: string[], dim: number
   const post = opts.post ?? (opts.fetch ? fetchPost(opts.fetch) : pinnedPost);
   const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
   if (opts.apiKey) headers.authorization = `Bearer ${opts.apiKey}`;
+  await beforeSend?.();
   let res: PostResponse;
   try {
     res = await post({
@@ -322,10 +328,14 @@ export function createOpenAiEmbedder(opts: OpenAiEmbedderOptions): AsyncEmbedder
     dim: opts.dim,
     isExternal: true,
     maxBatchSize: batchSize,
-    async embed(texts) {
+    async embed(texts, embedOpts) {
       const out: number[][] = [];
+      // Once, before the first request that actually goes out.
+      let beforeSend = embedOpts?.beforeSend;
       for (let i = 0; i < texts.length; i += batchSize) {
-        out.push(...(await request(opts, texts.slice(i, i + batchSize), opts.dim)));
+        const first = beforeSend;
+        beforeSend = undefined;
+        out.push(...(await request(opts, texts.slice(i, i + batchSize), opts.dim, first)));
       }
       return out;
     },

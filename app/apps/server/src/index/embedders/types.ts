@@ -31,7 +31,18 @@ export interface AsyncEmbedder {
    * under it, so one check covers one request and no more.
    */
   readonly maxBatchSize?: number;
-  embed(texts: string[]): Promise<number[][]>;
+  embed(texts: string[], opts?: EmbedOptions): Promise<number[][]>;
+}
+
+export interface EmbedOptions {
+  /**
+   * Called once, right before the first request carrying the texts leaves the
+   * server: after every local check (endpoint, resolved addresses) passed, so
+   * a refusal before then never runs it. An adapter that sends nothing never
+   * calls it. What records an egress as having happened (`egress/policy.ts
+   * mcpQueryEmbedCheck`'s allowed rows) goes here.
+   */
+  beforeSend?: () => Promise<void>;
 }
 
 export type EmbedderErrorCode =

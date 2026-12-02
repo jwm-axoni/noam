@@ -75,53 +75,99 @@ export async function queryLexemes(query: string, db: Queryable = defaultPool): 
 }
 
 /**
- * The explicit web-search operators in a query, as `websearch_to_tsquery`
- * reads them: `-word` / `-"a phrase"` (preceded by a space or the start)
- * exclude, `"a phrase"` requires its words side by side (an unclosed quote
- * runs to the end). Everything else stays a natural-language question whose
- * words are OR'd (`positive`, the text the passage lists rank by), so only
- * what the person spelled out as an operator constrains the result. A bare
- * `or` between parts makes a phrase one alternative among others: then no
- * phrase is required (exclusions still hold).
+ * The explicit web-search operators in a query, read the way
+ * `websearch_to_tsquery` reads them, left to right:
+ *
+ *   `"a phrase"`  its words side by side; everything inside the quotes is the
+ *                 phrase, a `-` or `or` included (an unclosed quote runs to
+ *                 the end);
+ *   `-word`, `-"a phrase"`  (a `-` that starts a term) excluded;
+ *   `or`          (a bare word between terms) starts another alternative.
+ *
+ * Everything else stays a natural-language question whose words are OR'd
+ * (`positive`, the text the passage lists rank by), so only what the person
+ * spelled out as an operator constrains the result: a page must hold every
+ * phrase of at least ONE alternative (`requiredAny`), and an alternative with
+ * no phrase asks for nothing, so then no phrase is required at all. Exclusions
+ * hold for the whole query.
  */
 export interface QueryOperators {
   positive: string;
-  phrases: string[];
+  /** Alternatives, each a list of phrases that must all hold; empty = none required. */
+  requiredAny: string[][];
   excluded: string[];
 }
 
 export function queryOperators(query: string): QueryOperators {
   const excluded: string[] = [];
-  const rest = query.replace(/(^|\s)-(?:"([^"]*)"?|([^\s"]+))/g, (_m, lead: string, phrase?: string, word?: string) => {
-    const t = (phrase ?? word ?? "").trim();
-    if (t) excluded.push(t);
-    return `${lead} `;
-  });
-  const phrases = [...rest.matchAll(/"([^"]*)"?/g)].map((m) => m[1].trim()).filter((p) => p.length > 0);
-  const hasOr = /(^|\s)or(\s|$)/i.test(rest.replace(/"[^"]*"?/g, " "));
+  const branches: string[][] = [[]];
+  const positive: string[] = [];
+  const n = query.length;
+  let i = 0;
+  const isSpace = (c: string) => /\s/.test(c);
+  /** A quoted run from just after its opening quote; returns [text, next index]. */
+  const quoted = (from: number): [string, number] => {
+    const close = query.indexOf('"', from);
+    return close < 0 ? [query.slice(from), n] : [query.slice(from, close), close + 1];
+  };
+  /** A bare word: up to whitespace or a quote. */
+  const word = (from: number): [string, number] => {
+    let j = from;
+    while (j < n && !isSpace(query[j]) && query[j] !== '"') j++;
+    return [query.slice(from, j), j];
+  };
+  while (i < n) {
+    const c = query[i];
+    if (isSpace(c)) {
+      i++;
+    } else if (c === '"') {
+      const [text, next] = quoted(i + 1);
+      const t = text.trim();
+      if (t) {
+        branches[branches.length - 1].push(t);
+        positive.push(t);
+      }
+      i = next;
+    } else if (c === "-" && i + 1 < n && !isSpace(query[i + 1])) {
+      const [text, next] = query[i + 1] === '"' ? quoted(i + 2) : word(i + 1);
+      const t = text.trim();
+      if (t) excluded.push(t);
+      i = next;
+    } else {
+      const [w, next] = word(i);
+      if (w.toLowerCase() === "or") branches.push([]);
+      else positive.push(w);
+      i = next === i ? i + 1 : next;
+    }
+  }
+  const live = branches.filter((b) => b.length > 0);
   return {
-    positive: rest.replace(/"/g, " ").replace(/\s+/g, " ").trim(),
-    phrases: hasOr ? [] : phrases,
+    positive: positive.join(" ").replace(/"/g, " ").replace(/\s+/g, " ").trim(),
+    // An alternative that asks for no phrase satisfies the query on its own.
+    requiredAny: live.length === branches.length ? live : [],
     excluded,
   };
 }
 
 /**
- * The pages of `live` / `approved` (same readings as {@link searchChunksRanked})
- * that meet a query's explicit operators ({@link queryOperators}): some passage
- * of the page's reading holds each required phrase, and none holds an excluded
- * word or phrase. A live page with no passages yet is judged on its note-index
- * text instead. A phrase is matched within one passage (heading path + text),
- * never across two. Every list a search fuses is computed over these pages, so
- * `alpha -beta` never returns a page that says beta, by keyword, meaning or
- * name.
+ * The pages of `live` / `approved` (same readings and the same candidacy as
+ * {@link searchChunksRanked}) that meet a query's explicit operators
+ * ({@link queryOperators}): some passage of the page's reading holds each
+ * phrase of at least one alternative, and none holds an excluded word or
+ * phrase. A live page with no passages yet is judged on its note-index text
+ * instead. A phrase is matched within one passage (heading path + text), never
+ * across two. A published-only page counts only while the rankers would search
+ * it (an approval, and approved chunks cut under the approved name), so a
+ * legacy chunk carrying the draft's title can never decide it. Every list a
+ * search fuses is computed over these pages, so `alpha -beta` never returns a
+ * page that says beta, by keyword, meaning or name.
  */
 export async function pagesMeetingOperators(opts: {
   vaultId: string;
   live: string[];
   approved: string[];
   approvedFirst: boolean;
-  phrases: string[];
+  requiredAny: string[][];
   excluded: string[];
   db?: Queryable;
 }): Promise<Set<string>> {
@@ -132,9 +178,19 @@ export async function pagesMeetingOperators(opts: {
       ELSE EXISTS (SELECT 1 FROM note_chunks c
                     WHERE c.doc_id = r.id AND c.reading = r.reading AND c.vault_id = $1
                       AND (c.reading = 'live' OR c.revision = r.approved_rev) AND c.search_tsv @@ ${q}) END`;
+  const phrases = opts.requiredAny.flat();
+  const branchOf = opts.requiredAny.flatMap((b, i) => b.map(() => i));
   const { rows } = await db.query<{ id: string }>(
     `WITH d AS (
        SELECT x.id, x.approved_only,
+              -- The rankers' guard (\`searchChunksRanked\`): approved chunks count
+              -- for a published-only reader only once cut under the approved name.
+              CASE WHEN x.approved_only THEN EXISTS (
+                SELECT 1 FROM note_chunk_state s
+                 WHERE s.doc_id = x.id AND s.reading = 'approved'
+                   AND s.title = (SELECT ${approvedTitleSql("a")} FROM note_approvals a
+                                   WHERE a.doc_id = x.id ORDER BY a.id DESC LIMIT 1)
+              ) END AS title_ok,
               CASE WHEN x.approved_only OR $4 THEN
                 (SELECT a.revision FROM note_approvals a WHERE a.doc_id = x.id ORDER BY a.id DESC LIMIT 1)
               END AS approved_rev
@@ -149,13 +205,18 @@ export async function pagesMeetingOperators(opts: {
               (NOT d.approved_only AND d.approved_rev IS NULL AND NOT EXISTS (
                  SELECT 1 FROM note_chunk_state s WHERE s.doc_id = d.id AND s.reading = 'live')) AS by_index
          FROM d
+        WHERE NOT d.approved_only OR (d.approved_rev IS NOT NULL AND d.title_ok)
      ),
-     need AS (SELECT q FROM (SELECT phraseto_tsquery('simple', p) AS q FROM unnest($5::text[]) AS p) x WHERE numnode(q) > 0),
+     need AS (SELECT b, q FROM (SELECT b, phraseto_tsquery('simple', p) AS q
+                                 FROM unnest($5::text[], $7::int[]) AS x(p, b)) y WHERE numnode(q) > 0),
+     branches AS (SELECT DISTINCT b FROM unnest($7::int[]) AS z(b)),
      excl AS (SELECT q FROM (SELECT phraseto_tsquery('simple', p) AS q FROM unnest($6::text[]) AS p) x WHERE numnode(q) > 0)
      SELECT r.id FROM r
-      WHERE NOT EXISTS (SELECT 1 FROM need WHERE NOT (${match("need.q")}))
+      WHERE (NOT EXISTS (SELECT 1 FROM branches)
+             OR EXISTS (SELECT 1 FROM branches br
+                         WHERE NOT EXISTS (SELECT 1 FROM need WHERE need.b = br.b AND NOT (${match("need.q")}))))
         AND NOT EXISTS (SELECT 1 FROM excl WHERE ${match("excl.q")})`,
-    [opts.vaultId, opts.live, opts.approved, opts.approvedFirst, opts.phrases, opts.excluded],
+    [opts.vaultId, opts.live, opts.approved, opts.approvedFirst, phrases, opts.excluded, branchOf],
   );
   return new Set(rows.map((r) => r.id));
 }

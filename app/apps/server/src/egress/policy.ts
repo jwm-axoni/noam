@@ -1001,7 +1001,11 @@ async function touchListedTaint(auth: McpAuth, roots: string[], db: Queryable): 
  * page (`egressCheck`, `model:<model>`, action `embed`), and FAIL CLOSED on a
  * managed space that no longer exists: its folder is gone, so no rule of its
  * own can be checked, and what the run took from it may still be in the
- * query (refused `managed_space_gone`, audited). False = search by keyword.
+ * query (refused `managed_space_gone`, audited). Null = search by keyword.
+ * A refusal is audited at once; a yes is audited by the grant's `beforeSend`,
+ * which the embedder calls right before the query leaves the server, so a
+ * request that never went (the endpoint refused locally) writes no `allowed`
+ * row anywhere.
  *
  * An OAuth run is keyed by PERSON (`user:<id>`), so its taint can come from
  * another workspace the person belongs to. Each tainted space is judged by
@@ -1015,7 +1019,7 @@ export async function mcpQueryEmbedCheck(
   contextDocIds: string[],
   model: string,
   db: Queryable = defaultPool,
-): Promise<boolean> {
+): Promise<{ beforeSend: () => Promise<void> } | null> {
   // Owner of each space: its managed row, else its folder's vault, else (the
   // folder is gone) the workspace the run was in when it touched it.
   const { rows } = await db.query<{ managed_folder_id: string; gone: boolean; org_id: string }>(
@@ -1063,7 +1067,7 @@ export async function mcpQueryEmbedCheck(
       outcome: "refused",
       reason: "managed_taint_other_workspace",
     });
-    return false;
+    return null;
   }
 
   if (own.some((r) => r.gone)) {
@@ -1073,19 +1077,38 @@ export async function mcpQueryEmbedCheck(
       outcome: "refused",
       reason: "managed_space_gone",
     });
-    return false;
+    return null;
   }
+  // Decided here, audited below: a refusal now, a yes only once it is sent.
   const decision = await egressCheck(principal, contextDocIds, destination, {
     action: "embed",
     managedFolderIds: own.map((r) => r.managed_folder_id),
     tool: "search_notes",
+    audit: false,
     db,
   });
-  // The query goes out: each other workspace logs its own spaces' egress.
-  if (decision.allowed) {
-    for (const j of judged) await audit({ orgId: j.orgId, docIds: [], managedFolderIds: j.ids, outcome: "allowed" });
+  const ownManaged = decision.managedDocIds.length + decision.managedFolderIds.length > 0;
+  if (!decision.allowed) {
+    await audit({
+      docIds: decision.managedDocIds,
+      managedFolderIds: decision.managedFolderIds,
+      outcome: "refused",
+      reason: decision.reason,
+    });
+    return null;
   }
-  return decision.allowed;
+  let sent = false;
+  return {
+    beforeSend: async () => {
+      if (sent) return;
+      sent = true;
+      if (ownManaged) {
+        await audit({ docIds: decision.managedDocIds, managedFolderIds: decision.managedFolderIds, outcome: "allowed" });
+      }
+      // Each other workspace logs its own spaces' egress.
+      for (const j of judged) await audit({ orgId: j.orgId, docIds: [], managedFolderIds: j.ids, outcome: "allowed" });
+    },
+  };
 }
 
 /**

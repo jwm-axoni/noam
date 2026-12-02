@@ -3,7 +3,7 @@ import { pool as defaultPool } from "../db/pool.js";
 import { publishedRelPath } from "../knowledge/base.js";
 import { pagesMeetingOperators, queryLexemes, queryOperators, searchChunksRanked, type ChunkSearchHit } from "./chunk-search.js";
 import type { ChunkReading } from "./chunks.js";
-import { searchChunkVectors, type VectorOff, type VectorStrategy } from "./chunk-vector-search.js";
+import { searchChunkVectors, type QueryEmbedGrant, type VectorOff, type VectorStrategy } from "./chunk-vector-search.js";
 import type { AsyncEmbedder } from "./embedders/types.js";
 import type { EmbedderFactory } from "./embedding-settings.js";
 import type { SemanticReason } from "./embedding-status.js";
@@ -160,7 +160,7 @@ export async function hybridSearch(opts: {
   /** Tests: the vector side's index scan budget. */
   annMaxFetch?: number;
   /** Passed to the vector side: may this query's text go to an external embedder? (`searchChunkVectors`) */
-  mayEmbedQuery?: (embedder: AsyncEmbedder) => Promise<boolean>;
+  mayEmbedQuery?: (embedder: AsyncEmbedder) => Promise<QueryEmbedGrant | null>;
   db?: MaybePool;
 }): Promise<HybridResult> {
   const db = opts.db ?? defaultPool;
@@ -173,14 +173,15 @@ export async function hybridSearch(opts: {
   // Explicit operators (`-word`, `"a phrase"`) narrow the pages every list
   // is computed over; the rest of the query ranks as a question. An excluded
   // word is never a word to rank by or to embed.
-  const ops = opts.operators ? queryOperators(opts.query) : { positive: opts.query, phrases: [], excluded: [] };
-  if (ops.phrases.length + ops.excluded.length > 0) {
+  const ops = opts.operators ? queryOperators(opts.query) : { positive: opts.query, requiredAny: [], excluded: [] };
+  const constrained = ops.requiredAny.length + ops.excluded.length > 0;
+  if (constrained) {
     const meet = await pagesMeetingOperators({
       vaultId: opts.vaultId,
       live: [...live],
       approved: [...approvedOnly],
       approvedFirst: opts.approvedFirst === true,
-      phrases: ops.phrases,
+      requiredAny: ops.requiredAny,
       excluded: ops.excluded,
       db,
     });
@@ -213,6 +214,8 @@ export async function hybridSearch(opts: {
     words.length === 0 ? none : searchChunkVectors({
       ...sets,
       k: vectorPages * perPage,
+      // Distinct pages capped in SQL: each keeps up to `perPage` passages.
+      maxPages: vectorPages,
       orgId: opts.orgId,
       factory: opts.factory ?? queryFactory,
       strategy: opts.strategy,
@@ -226,17 +229,7 @@ export async function hybridSearch(opts: {
   ]);
   const allowed = (id: string) => live.has(id) || approvedOnly.has(id);
   const kwHits = keyword.hits.filter((h) => allowed(h.docId));
-  // At most VECTOR_PAGE_DEPTH distinct pages, however many passages each
-  // brings: the SQL limit is in CHUNKS (pages × passagesPerPage), which 1-chunk
-  // pages would otherwise fill with up to passagesPerPage × as many pages.
-  const vecPages = new Set<string>();
-  const vecHits = vectors.hits.filter((h) => {
-    if (!allowed(h.docId)) return false;
-    if (vecPages.has(h.docId)) return true;
-    if (vecPages.size >= vectorPages) return false;
-    vecPages.add(h.docId);
-    return true;
-  });
+  const vecHits = vectors.hits.filter((h) => allowed(h.docId));
 
   // Page lists are live text: only live pages, and under approvedFirst only
   // pages with no approval (an approved page is matched in its approved words).
@@ -249,6 +242,17 @@ export async function hybridSearch(opts: {
     );
     const approvedLive = new Set(rows.map((r) => r.doc_id));
     lists = lists.map((l) => l.filter((id) => !approvedLive.has(id)));
+  }
+  // Nothing to rank by but exclusions (`-beta`): every page left is a match.
+  // Page lists are live text, so the published-only pages left join as their
+  // own list, newest approval first (they already passed on approved text).
+  if (constrained && words.length === 0 && approvedOnly.size > 0) {
+    const { rows } = await db.query<{ doc_id: string }>(
+      `SELECT doc_id FROM note_approvals WHERE doc_id = ANY($1::text[])
+        GROUP BY doc_id ORDER BY max(approved_at) DESC, doc_id LIMIT $2`,
+      [[...approvedOnly], HYBRID_MAX_PAGES],
+    );
+    lists = [...lists, rows.map((r) => r.doc_id)];
   }
 
   const kwPage = pageRanks(kwHits);

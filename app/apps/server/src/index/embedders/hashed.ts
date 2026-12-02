@@ -24,8 +24,10 @@ export function createHashedEmbedder(
     model,
     dim,
     isExternal: opts.isExternal ?? false,
-    async embed(texts) {
+    async embed(texts, embedOpts) {
       if (texts.length === 0) return [];
+      // A stand-in for an external adapter "sends" here.
+      if (opts.isExternal) await embedOpts?.beforeSend?.();
       const raw = texts.map((t) => {
         const v = new Array<number>(dim).fill(0);
         for (const token of tokenize(t)) v[fnv1a(token) % dim] += 1;
