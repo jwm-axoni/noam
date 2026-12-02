@@ -98,6 +98,7 @@ describe("pre-render theme boot", () => {
       const style = document.documentElement.style;
       return {
         "--glass-filter": style.getPropertyValue("--glass-filter"),
+        "--glass-backdrop": style.getPropertyValue("--glass-backdrop"),
         "--glass-alpha-fixed": style.getPropertyValue("--glass-alpha-fixed"),
         "--glass-alpha-share": style.getPropertyValue("--glass-alpha-share"),
       };
@@ -129,7 +130,7 @@ describe("pre-render theme boot", () => {
         if (bad === null) localStorage.removeItem(GLASS_KEY);
         else localStorage.setItem(GLASS_KEY, bad);
         boot();
-        expect(written(), String(bad)).toEqual({ "--glass-filter": "", "--glass-alpha-fixed": "", "--glass-alpha-share": "" });
+        expect(written(), String(bad)).toEqual({ "--glass-filter": "", "--glass-backdrop": "", "--glass-alpha-fixed": "", "--glass-alpha-share": "" });
         expect(document.documentElement.dataset.themePreset, String(bad)).toBe("serenity");
       }
     });

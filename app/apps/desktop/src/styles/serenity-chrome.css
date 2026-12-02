@@ -34,13 +34,16 @@
    --glass-alpha-fixed and --glass-alpha-share on <html>. The frost's opacity
    is fixed + share × the palette's --glass-alpha, so with nothing written
    (fixed 0, share 1) every surface below is exactly the palette's Medium.
+   --glass-alpha-floor (theme-presets.css) is the least opacity a palette's
+   text stays readable at: dark needs more than light over a bright cover.
    [data-glass-scope] (the setting's preview) works it out again from the
    properties set on it, for a level that is not the page's own. */
 :root[data-theme-preset="serenity"],
 :root[data-theme-preset="serenity"] [data-glass-scope] {
   --glass-surface: color-mix(
     in srgb,
-    var(--glass-tint) calc((var(--glass-alpha-fixed, 0) + var(--glass-alpha-share, 1) * var(--glass-alpha)) * 100%),
+    var(--glass-tint)
+      calc(max(var(--glass-alpha-floor, 0), var(--glass-alpha-fixed, 0) + var(--glass-alpha-share, 1) * var(--glass-alpha)) * 100%),
     transparent
   );
 }
@@ -198,8 +201,8 @@
     backdrop-filter: var(--glass-filter);
   }
   :root[data-theme-preset="serenity"] .web-quick-backdrop {
-    -webkit-backdrop-filter: blur(6px);
-    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: var(--glass-backdrop, blur(6px));
+    backdrop-filter: var(--glass-backdrop, blur(6px));
   }
 }
 

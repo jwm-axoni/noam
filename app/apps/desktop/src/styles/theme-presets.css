@@ -374,6 +374,7 @@
   --bg-active: rgba(255, 255, 255, 0.10);
   --glass-tint: #141318;
   --glass-alpha: 0.76;
+  --glass-alpha-floor: 0.7;
   --glass-border: rgba(255, 255, 255, 0.12);
   --glass-blur: 24px;
   --glass-saturate: 185%;

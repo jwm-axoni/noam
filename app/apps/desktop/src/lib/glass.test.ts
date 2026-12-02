@@ -33,6 +33,7 @@ describe("glass levels", () => {
         root.dataset.theme = mode;
         expect(glassVars(GLASS_DEFAULT)).toEqual({
           "--glass-filter": `blur(${resolvedToken("--glass-blur")}) saturate(${resolvedToken("--glass-saturate")})`,
+          "--glass-backdrop": "blur(6px)",
           "--glass-alpha-fixed": "0",
           "--glass-alpha-share": "1",
         });
@@ -47,19 +48,21 @@ describe("glass levels", () => {
 
   it("is fully opaque with no backdrop filter at Solid", () => {
     expect(glassVars(0)["--glass-filter"]).toBe("none");
+    // The dim behind Search drops its blur too.
+    expect(glassVars(0)["--glass-backdrop"]).toBe("none");
     expect(opacity(0, 0.72)).toBe(1);
     expect(opacity(0, 0.76)).toBe(1);
   });
 
   it("hits the drawn stops: Subtle and Clear", () => {
-    expect(glassVars(30)).toEqual({ "--glass-filter": "blur(8px) saturate(140%)", "--glass-alpha-fixed": "0.93", "--glass-alpha-share": "0" });
-    expect(glassVars(100)).toEqual({ "--glass-filter": "blur(40px) saturate(210%)", "--glass-alpha-fixed": "0.52", "--glass-alpha-share": "0" });
+    expect(glassVars(30)).toEqual({ "--glass-filter": "blur(8px) saturate(140%)", "--glass-backdrop": "blur(6px)", "--glass-alpha-fixed": "0.93", "--glass-alpha-share": "0" });
+    expect(glassVars(100)).toEqual({ "--glass-filter": "blur(40px) saturate(210%)", "--glass-backdrop": "blur(6px)", "--glass-alpha-fixed": "0.52", "--glass-alpha-share": "0" });
   });
 
   it("interpolates between stops", () => {
-    expect(glassVars(15)).toEqual({ "--glass-filter": "blur(4px) saturate(120%)", "--glass-alpha-fixed": "0.965", "--glass-alpha-share": "0" });
+    expect(glassVars(15)).toEqual({ "--glass-filter": "blur(4px) saturate(120%)", "--glass-backdrop": "blur(6px)", "--glass-alpha-fixed": "0.965", "--glass-alpha-share": "0" });
     // 15 of the 35 steps from Medium to Clear.
-    expect(glassVars(80)).toEqual({ "--glass-filter": "blur(30.9px) saturate(196%)", "--glass-alpha-fixed": "0.223", "--glass-alpha-share": "0.571" });
+    expect(glassVars(80)).toEqual({ "--glass-filter": "blur(30.9px) saturate(196%)", "--glass-backdrop": "blur(6px)", "--glass-alpha-fixed": "0.223", "--glass-alpha-share": "0.571" });
   });
 
   it("only ever gets clearer as the level rises", () => {

@@ -276,8 +276,27 @@ try {
   await shoot("glass-solid-settings-1280-dark");
   await range.fill("100");
   c = await chrome(page);
-  check("dark Clear is 40px at 52%", /blur\(40px\)/.test(c.filter) && Math.abs(c.alpha - 0.52) < 0.005, JSON.stringify(c));
+  // Dark stops at its floor (--glass-alpha-floor): at 52% a menu label over a
+  // bright cover measured 3.4:1.
+  check("dark Clear is 40px and no clearer than its 70% floor", /blur\(40px\)/.test(c.filter) && Math.abs(c.alpha - 0.7) < 0.005, JSON.stringify(c));
   await shoot("glass-clear-settings-1280-dark");
+
+  // ── Between the phone layout and a wide window: the labels keep apart ─────
+  await page.emulateMedia({ colorScheme: "light" });
+  for (const width of [701, 768, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    await openSettings();
+    const labels = await page.evaluate(() =>
+      [...document.querySelectorAll(".web-me-glass-ends span")].map((el) => {
+        const r = el.getBoundingClientRect();
+        return [Math.round(r.left), Math.round(r.right)];
+      }),
+    );
+    const apart = labels.length === 4 && labels.every((l, i) => i === 0 || l[0] >= labels[i - 1][1]);
+    check(`${width} px: the four slider labels do not overlap`, apart, JSON.stringify(labels));
+    await shoot(`glass-settings-${width}-light`);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   // ── A note page behind the chrome: the ⋯ menu over the text ───────────────
   const noteAt = async (level, mode) => {

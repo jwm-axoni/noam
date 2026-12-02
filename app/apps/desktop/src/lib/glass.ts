@@ -1,7 +1,7 @@
 // How much the Serenity chrome lets through (picked option 2, a slider from
 // Solid to Clear; mockups and the parity list in docs/design/serenity-refresh/).
 // One personal, device-local setting like the theme: a level from 0 (Solid) to
-// 100 (Clear), stored as "noam.glass". It becomes three custom properties on
+// 100 (Clear), stored as "noam.glass". It becomes four custom properties on
 // <html> that serenity-chrome.css reads. The pre-paint script in index.html
 // writes them from the same stops before first paint; themeBoot.test.ts checks
 // the two agree on every level.
@@ -36,8 +36,8 @@ export const GLASS_STOPS: readonly GlassStop[] = [
   { level: 100, name: "Clear", hint: "Most see-through", blur: 40, saturate: 210, alphaFixed: 0.52, alphaShare: 0 },
 ];
 
-export type GlassVars = Readonly<Record<"--glass-filter" | "--glass-alpha-fixed" | "--glass-alpha-share", string>>;
-const GLASS_PROPS = ["--glass-filter", "--glass-alpha-fixed", "--glass-alpha-share"] as const;
+export type GlassVars = Readonly<Record<"--glass-filter" | "--glass-backdrop" | "--glass-alpha-fixed" | "--glass-alpha-share", string>>;
+const GLASS_PROPS = ["--glass-filter", "--glass-backdrop", "--glass-alpha-fixed", "--glass-alpha-share"] as const;
 
 /** A slider value as a level: a whole number from 0 to 100. */
 export function clampGlass(value: number): number {
@@ -56,7 +56,7 @@ export function parseGlass(raw: string | null | undefined): number {
 
 const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places;
 
-/** The three properties for a level, interpolated between the stops on either
+/** The properties for a level, interpolated between the stops on either
  *  side. Solid (0) has no backdrop filter at all. */
 export function glassVars(level: number): GlassVars {
   const v = clampGlass(level);
@@ -68,6 +68,8 @@ export function glassVars(level: number): GlassVars {
   const at = (k: "blur" | "saturate" | "alphaFixed" | "alphaShare") => a[k] + (b[k] - a[k]) * t;
   return {
     "--glass-filter": v === 0 ? "none" : `blur(${round(at("blur"), 1)}px) saturate(${Math.round(at("saturate"))}%)`,
+    // The dim behind Search: no blur at Solid either.
+    "--glass-backdrop": v === 0 ? "none" : "blur(6px)",
     "--glass-alpha-fixed": String(round(at("alphaFixed"), 3)),
     "--glass-alpha-share": String(round(at("alphaShare"), 3)),
   };
@@ -195,12 +197,17 @@ function onStorage(e: StorageEvent): void {
   notify();
 }
 
+/** Follow another tab's change for as long as the app runs (main.tsx), not
+ *  only while the settings row is on screen: a tab left on a note would keep
+ *  drawing the old level while its slider showed the new one. */
+export function initGlass(): void {
+  window.addEventListener("storage", onStorage);
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  if (listeners.size === 1 && typeof window !== "undefined") window.addEventListener("storage", onStorage);
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0 && typeof window !== "undefined") window.removeEventListener("storage", onStorage);
   };
 }
 

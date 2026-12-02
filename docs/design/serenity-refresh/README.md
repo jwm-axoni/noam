@@ -112,7 +112,9 @@ shipped.
 | Solid | 0 | none (no backdrop filter) | none | 100% |
 | Subtle | 30 | 8px | 140% | 93% |
 | Medium, the default | 65 | 24px | 185% | the palette's own: 72% light, 76% dark |
-| Clear | 100 | 40px | 210% | 52% |
+| Clear | 100 | 40px | 210% | 52% light, 70% dark |
+
+Dark never goes below 70% (`--glass-alpha-floor`): at 52% a menu label over a bright cover measured 3.4:1, under the 4.5:1 a label needs. Between 700 and 960 px the preview sits under the slider, as on a phone, because the card beside the settings list is too narrow for both.
 
 The opacity is a blend: a fixed part from the stops plus a share of the palette's `--glass-alpha`, all of it at
 Medium. That keeps the default each mode's own value instead of one number for both. Reduce transparency

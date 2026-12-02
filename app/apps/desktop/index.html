@@ -37,7 +37,7 @@
             document.documentElement.setAttribute("data-theme-accent", a);
           }
           // Glass (src/lib/glass.ts, read by serenity-chrome.css): a stored
-          // level becomes three properties, interpolated between the same
+          // level becomes four properties, interpolated between the same
           // stops [level, blur, saturate, alphaFixed, alphaShare] and rounded
           // the same way. Nothing stored, or garbage, writes nothing: Medium.
           var g = localStorage.getItem("noam.glass");
@@ -49,6 +49,7 @@
             var st = document.documentElement.style;
             st.setProperty("--glass-filter", gv === 0 ? "none" :
               "blur(" + Math.round(gx(1) * 10) / 10 + "px) saturate(" + Math.round(gx(2)) + "%)");
+            st.setProperty("--glass-backdrop", gv === 0 ? "none" : "blur(6px)");
             st.setProperty("--glass-alpha-fixed", String(Math.round(gx(3) * 1000) / 1000));
             st.setProperty("--glass-alpha-share", String(Math.round(gx(4) * 1000) / 1000));
           }

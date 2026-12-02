@@ -27,6 +27,7 @@ import { resolveDesktopShell } from "./lib/desktopShell";
 import { initPlatform } from "./lib/platform";
 import { initHeadingColor } from "./lib/prefs";
 import { initTheme } from "./lib/theme";
+import { initGlass } from "./lib/glass";
 import { mirrorConsoleToTerminal } from "./lib/devConsole";
 import { installNativeMenu } from "./menu/nativeMenu";
 import * as perf from "./lib/perf";
@@ -35,6 +36,7 @@ import * as perf from "./lib/perf";
 perf.mark("script");
 // Paint the persisted (or system) theme before the first render.
 initTheme();
+initGlass();
 // Heading ink is another first-paint preference: a saved Plain choice should
 // not flash the themed palette while React mounts.
 initHeadingColor();

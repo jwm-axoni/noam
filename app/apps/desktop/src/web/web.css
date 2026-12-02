@@ -11417,7 +11417,9 @@ button.web-view-th:hover {
   font-size: 11.5px;
   text-align: center;
 }
-@media (max-width: 699px) {
+/* Beside the settings list the card is too narrow for the 300px preview until
+   about 960px: below that the slider's four labels ran into each other. */
+@media (max-width: 960px) {
   .web-me-glass-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
