@@ -188,6 +188,10 @@
   :root[data-theme-preset="serenity"] .web-drawer::before {
     content: none;
   }
+  /* One column: no sidebar beside the canvas to draw a seam against. */
+  :root[data-theme-preset="serenity"] .web-main {
+    border-left: 0;
+  }
   /* No rail here, and web.css already draws the bar's bottom hairline. */
   :root[data-theme-preset="serenity"] .web-topbar::before {
     right: 0;
