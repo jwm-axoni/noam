@@ -727,7 +727,7 @@ desktop only. Every decision is in the pure `selectionAskModel.ts`. Browser proo
 `scripts/web-e2e-select-ask.mjs` (demo seed; the browser answers the two Ask routes, suggestions planned
 against the note's real live revision).
 **Ask citations' sections** (#204, picked option B "page chip, sections on hover or tap", mockups, side-by-side images
-(`scripts/ask-citations-side-by-side.mjs`) and parity list in `docs/design/ask-citations/`): the rail's and the floating
+(`scripts/citations-side-by-side.mjs`) and parity list in `docs/design/ask-citations/`): the rail's and the floating
 card's source chips and Home's source cards stay as they were; a source whose citation has `passages` shows them on
 hover or keyboard focus in a portalled popover, or, on touch and below 700 px, in place under it on the first tap (a
 second tap opens the page at its top). The popover opens above every row of chips, inside the rail or card (to the left

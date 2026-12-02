@@ -73,7 +73,7 @@ Since review round 2 it also covers:
   even in a 520 px window.
 - End on the phone's eight-section list brings the last section into view inside the sheet.
 
-The side-by-side images are made by `app/apps/desktop/scripts/ask-citations-side-by-side.mjs` from the built
+The side-by-side images are made by `app/apps/desktop/scripts/citations-side-by-side.mjs` from the built
 screens, so they can be made again after a run.
 
 ### Side by side

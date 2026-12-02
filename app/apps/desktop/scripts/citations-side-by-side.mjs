@@ -2,7 +2,7 @@
 // picked mockup (option B) beside the whole built screen, for the parity list.
 //
 //   node scripts/web-e2e-ask-citations.mjs        # writes the built-*.png screens
-//   node scripts/ask-citations-side-by-side.mjs   # writes side-by-side-*.png
+//   node scripts/citations-side-by-side.mjs   # writes side-by-side-*.png
 //
 // The crops are the mockup frames' boxes in option-b.png / destination.png
 // (measured in their displayed size, scaled to pixels).
