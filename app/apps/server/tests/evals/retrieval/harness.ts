@@ -38,9 +38,19 @@ export interface Run {
   ms: number;
   /** The raw response body, for leak checks. */
   body: unknown;
-  /** Ask only: cited doc ids, and the text each cited source carried. */
+  /** Ask only: cited doc ids, and the text each cited source carried (all of it, as before #204). */
   cited?: string[];
   citedText?: string[];
+  /** Ask only: the text of the passages each citation names (the whole source when it names none). */
+  citedPassageText?: string[];
+  /** Ask only: the heading path of every cited passage. */
+  citedHeadings?: string[];
+  /** Ask only: the answer's text. */
+  answer?: string;
+  /** Ask only: characters sent to the model over every call of the ask (system prompt and messages). */
+  promptChars?: number;
+  /** Ask only: note text sent, as `ask_audit.context_chars` records it. */
+  noteChars?: number;
   /** Ask only: the text the model was given for each source sent, by doc id. */
   sentText?: Record<string, string>;
   /** Ask only: everything the model was sent. */
@@ -145,16 +155,31 @@ export class RecordingProvider implements AskProvider {
   }
 }
 
+interface PromptPassage {
+  key: string;
+  heading: string;
+  text: string;
+}
+
 interface PromptSource {
   key: string;
   title: string;
+  /** Its note text: the passages' texts without their tags, or the whole note. */
   text: string;
+  passages: PromptPassage[];
 }
+
+const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 /** The sources and question of an Ask prompt (`ask/service.ts renderMessage`). */
 export function parsePrompt(content: string): { sources: PromptSource[]; question: string } {
   const sources = [...content.matchAll(/<source-([0-9a-f]+) id="(S\d+)" title="([^"]*)"[^>]*>\n([\s\S]*?)\n<\/source-\1>/g)].map(
-    (m) => ({ key: m[2], title: m[3], text: m[4] }),
+    (m) => {
+      const passages = [...m[4].matchAll(/<passage-([0-9a-f]+) id="(S\d+\.\d+)" heading="([^"]*)"[^>]*>\n([\s\S]*?)\n<\/passage-\1>/g)].map(
+        (p) => ({ key: p[2], heading: unescape(p[3]), text: p[4] }),
+      );
+      return { key: m[2], title: m[3], text: passages.length ? passages.map((p) => p.text).join("\n\n") : m[4], passages };
+    },
   );
   const q = /<question-([0-9a-f]+)>\n([\s\S]*?)\n<\/question-\1>/.exec(content);
   return { sources, question: q?.[2] ?? "" };
@@ -183,12 +208,16 @@ export function extractiveReader(model: string): AskProvider {
         .map((s) => {
           let best = 0;
           let line = "";
-          for (const l of s.text.split("\n")) {
-            const hit = new Set(words(l).filter((w) => q.has(w))).size;
-            if (hit > best) [best, line] = [hit, l];
+          let key = s.key;
+          // A page sent as passages is cited by the passage that holds its best line.
+          for (const part of s.passages.length ? s.passages : [{ key: s.key, text: s.text }]) {
+            for (const l of part.text.split("\n")) {
+              const hit = new Set(words(l).filter((w) => q.has(w))).size;
+              if (hit > best) [best, line, key] = [hit, l, part.key];
+            }
           }
           const titleHit = new Set(words(s.title).filter((w) => q.has(w))).size;
-          return { key: s.key, score: best + 0.5 * titleHit, line };
+          return { key, score: best + 0.5 * titleHit, line };
         })
         .filter((s) => s.score > 0)
         .sort((a, b) => b.score - a.score);
@@ -206,6 +235,7 @@ export async function ask(
   sessionToken: string,
   user: { userId: string; orgId: string; vaultId: string },
   question: string,
+  history?: Array<{ role: "user" | "assistant"; content: string }>,
 ): Promise<Run> {
   const before = provider.requests.length;
   const { value, ms } = await timed(async () => {
@@ -213,35 +243,53 @@ export async function ask(
       new Request(`http://local/api/orgs/${user.orgId}/ask`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${sessionToken}` },
-        body: JSON.stringify({ question, vaultId: user.vaultId }),
+        body: JSON.stringify({ question, vaultId: user.vaultId, ...(history ? { history } : {}) }),
       }),
     );
     return { status: res.status, body: (await res.json()) as any };
   });
   if (value.status !== 200) throw new Error(`ask ${value.status}: ${JSON.stringify(value.body)}`);
   // What was sent, in order, as the Ask recorded it (S1, S2, … are this order).
-  const { rows } = await pool.query<{ doc_ids: string[] }>(
-    "SELECT doc_ids FROM ask_audit WHERE user_id = $1 AND org_id = $2 ORDER BY id DESC LIMIT 1",
+  const { rows } = await pool.query<{ doc_ids: string[]; context_chars: number }>(
+    "SELECT doc_ids, context_chars FROM ask_audit WHERE user_id = $1 AND org_id = $2 ORDER BY id DESC LIMIT 1",
     [user.userId, user.orgId],
   );
   const sent = rows[0]?.doc_ids ?? [];
-  const req = provider.requests.slice(before).at(-1);
-  const prompt = req ? JSON.stringify(req) : "";
-  const textByDoc = new Map<string, string>();
-  if (req) {
-    for (const s of parsePrompt(req.messages.at(-1)?.content ?? "").sources) {
-      const doc = sent[Number(s.key.slice(1)) - 1];
-      if (doc) textByDoc.set(doc, s.text);
+  const reqs = provider.requests.slice(before);
+  const prompt = JSON.stringify(reqs);
+  // Every source of every call (a retrieval step adds sources in a later message), by doc id.
+  const byDoc = new Map<string, PromptSource>();
+  for (const req of reqs) {
+    for (const m of req.messages) {
+      if (m.role !== "user") continue;
+      for (const s of parsePrompt(m.content).sources) {
+        const doc = sent[Number(s.key.slice(1)) - 1];
+        if (doc && !byDoc.has(doc)) byDoc.set(doc, s);
+      }
     }
   }
-  const cited = ((value.body.citations ?? []) as Array<{ docId: string }>).map((c) => c.docId);
+  const citations = (value.body.citations ?? []) as Array<{ docId: string; passages?: Array<{ headingPath: string }> }>;
+  const cited = citations.map((c) => c.docId);
+  // What a citation points at: its cited passages, else the whole source it names.
+  const citedPassageText = citations.map((c) => {
+    const s = byDoc.get(c.docId);
+    if (!s) return "";
+    const heads = new Set((c.passages ?? []).map((p) => p.headingPath));
+    const parts = s.passages.filter((p) => heads.has(p.heading));
+    return parts.length ? parts.map((p) => p.text).join("\n\n") : s.text;
+  });
   return {
     ranked: sent,
     ms,
     body: value.body,
     cited,
-    citedText: cited.map((d) => textByDoc.get(d) ?? ""),
-    sentText: Object.fromEntries(textByDoc),
+    citedText: cited.map((d) => byDoc.get(d)?.text ?? ""),
+    citedPassageText,
+    citedHeadings: citations.flatMap((c) => (c.passages ?? []).map((p) => p.headingPath)),
+    answer: String(value.body.answer ?? ""),
+    noteChars: rows[0]?.context_chars ?? 0,
+    promptChars: reqs.reduce((n, r) => n + r.system.length + r.messages.reduce((a, m) => a + m.content.length, 0), 0),
+    sentText: Object.fromEntries([...byDoc].map(([d, s]) => [d, s.text])),
     prompt,
   };
 }
@@ -374,6 +422,19 @@ export function citeSupport(question: GoldQuestion, citedText: string[]): number
   return stated.length / question.facts.length;
 }
 
+/** Share of a question's facts the answer's own text states. */
+export function answerRecall(question: GoldQuestion, answer: string): number {
+  const a = answer.toLowerCase();
+  return question.facts.filter((f) => f.answer.some((x) => a.includes(x.toLowerCase()))).length / question.facts.length;
+}
+
+/** For a question with a `section`: 1 when a cited passage is that section (its heading path ends in it), else 0. */
+export function sectionCited(question: GoldQuestion, headings: string[]): number | null {
+  if (!question.section) return null;
+  const want = question.section.toLowerCase();
+  return headings.some((h) => h.toLowerCase().split(" › ").at(-1) === want) ? 1 : 0;
+}
+
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 
 /** Nearest-rank percentile. */
@@ -395,6 +456,16 @@ export interface Summary {
   citePrecision?: number;
   /** Ask only. Asks where a cited source's text holds the answer. */
   citeSupport?: number;
+  /** Ask only. As cite support, over the cited passages' text only (the section the citation names). */
+  passageSupport?: number;
+  /** Ask only. Share of each question's facts the answer itself states. */
+  answerRecall?: number;
+  /** Ask only, over questions with a section: share whose citations name that section. */
+  sectionCited?: number;
+  /** Ask only. Median characters sent to the model per ask. */
+  promptChars?: number;
+  /** Ask only. Median note text sent per ask. */
+  noteChars?: number;
 }
 
 export function summarize(entry: EntryPoint, rows: Scored[], expectedOf: (q: GoldQuestion) => string[]): Summary {
@@ -417,6 +488,11 @@ export function summarize(entry: EntryPoint, rows: Scored[], expectedOf: (q: Gol
     }
     s.citePrecision = cited ? good / cited : 0;
     s.citeSupport = mean(rows.map((r) => citeSupport(r.question, r.run.citedText ?? [])));
+    s.passageSupport = mean(rows.map((r) => citeSupport(r.question, r.run.citedPassageText ?? [])));
+    s.answerRecall = mean(rows.map((r) => answerRecall(r.question, r.run.answer ?? "")));
+    s.sectionCited = mean(rows.map((r) => sectionCited(r.question, r.run.citedHeadings ?? [])).filter((x): x is number => x !== null));
+    s.promptChars = percentile(rows.map((r) => r.run.promptChars ?? 0), 50);
+    s.noteChars = percentile(rows.map((r) => r.run.noteChars ?? 0), 50);
   }
   return s;
 }
@@ -447,11 +523,14 @@ export function report(input: {
 }): string {
   const out: string[] = [];
   out.push(`### Retrieval eval (${input.corpus})`, "");
-  out.push("| Entry point | Questions | recall@5 | recall@10 | MRR@10 | Cite precision | Cite support | p50 ms | p95 ms |");
-  out.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+  out.push(
+    "| Entry point | Questions | recall@5 | recall@10 | MRR@10 | Cite precision | Cite support | Passage support | Answer recall | Section cited | Note chars p50 | Prompt chars p50 | p50 ms | p95 ms |",
+  );
+  out.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
   for (const s of input.summaries) {
     out.push(
-      `| ${ENTRY_LABEL[s.entry]} | ${s.n} | ${f2(s.recall5)} | ${f2(s.recall10)} | ${f2(s.mrr)} | ${f2(s.citePrecision)} | ${f2(s.citeSupport)} | ${ms(s.p50)} | ${ms(s.p95)} |`,
+      `| ${ENTRY_LABEL[s.entry]} | ${s.n} | ${f2(s.recall5)} | ${f2(s.recall10)} | ${f2(s.mrr)} | ${f2(s.citePrecision)} | ${f2(s.citeSupport)} | ` +
+        `${f2(s.passageSupport)} | ${f2(s.answerRecall)} | ${f2(s.sectionCited)} | ${s.noteChars === undefined ? "–" : Math.round(s.noteChars)} | ${s.promptChars === undefined ? "–" : Math.round(s.promptChars)} | ${ms(s.p50)} | ${ms(s.p95)} |`,
     );
   }
   out.push("");
@@ -486,7 +565,9 @@ export function report(input: {
   out.push(
     "Ask retrieval sends at most 6 sources plus up to 3 pages they link to, so its recall@10 is recall over every source sent. " +
       "Recall counts facts: a two-page answer with one page found scores 0.5. " +
-      "Cite precision = cited pages that are gold pages / all cited pages; cite support = share of each answer's facts that a cited source's text states. " +
+      "Cite precision = cited pages that are gold pages / all cited pages; cite support = share of each answer's facts that a cited source's text states " +
+      "(all of it); passage support = the same over the cited passages' text only; answer recall = share of each question's facts the answer itself states; " +
+      "section cited = share of the questions that name a section whose citations name that section; prompt chars = characters sent to the model per ask, every call. " +
       "Latency is in-process (no network), per request.",
   );
   return out.join("\n");

@@ -52,9 +52,13 @@ question, since recall on the linked questions is near its ceiling.
 Reported: recall@5, recall@10 (the share of a question's facts with a page in the
 top k, so one page of a two-page answer is 0.5), MRR@10, p50 and p95 latency, and
 for the Ask, citation precision (cited pages that are gold pages) and citation
-support (the share of facts a cited source's text states). The Ask's model is a
-deterministic extractive reader (`harness.ts`) that sees only the prompt the server
-built. Hard check: for an approved-only question, every source the Ask sends for
+support (the share of facts a cited source's text states). Since #204 the Ask also
+reports passage support (the same, over the cited passages' text only), answer
+recall (the share of facts the answer itself states), section cited (for questions
+that name a section, whether a citation names it), and the note text and whole
+prompt sent per ask, in characters. The Ask's model is a deterministic extractive
+reader (`harness.ts`) that sees only the prompt the server built and cites the
+passage that holds its best line. Hard check: for an approved-only question, every source the Ask sends for
 its page must hold the approved answer and none of the draft's own text.
 
 ## Permission cases
@@ -85,7 +89,7 @@ retrieval, paste the new table into its PR and raise the floors.
 | `RETRIEVAL_EVAL_EMBEDDER=<module>` | A module whose default export or `createEmbedder()` gives a `BatchEmbedder` (`embedder.ts`) |
 | `RETRIEVAL_EVAL_ASK=anthropic` | The real Ask model (`ASK_ANTHROPIC_API_KEY`, `ASK_MODEL`) for the gold questions |
 | `RETRIEVAL_EVAL_DISTRACTORS=<n>` | How many synthetic notes surround the handbook |
-| `RETRIEVAL_EVAL_ABLATION=1` | Also measure graph expansion and each ranking signal on and off, every config on THIS seeded workspace (written to `<report>.ablation.md`). Separate runs are not comparable at this grain: each seed draws new ids and times, which moves MRR by about 0.02 |
+| `RETRIEVAL_EVAL_ABLATION=1` | Also measure the Ask before and after #204 (`<report>.ask.md`) and graph expansion and each ranking signal on and off (`<report>.ablation.md`), every config on THIS seeded workspace. Separate runs are not comparable at this grain: each seed draws new ids and times, which moves MRR by about 0.02 |
 | `RETRIEVAL_EVAL_GRAPH=off`, `RETRIEVAL_EVAL_SIGNALS=none` or `=usage,verified` | The whole run without graph expansion, or with no or only these signals |
 | `RETRIEVAL_EVAL_RANKS=<file>` | Each question's reciprocal rank and top ten as JSON (per config too, with the ablation), to see what a change moved |
 | `RETRIEVAL_EVAL_CHUNK_EMBEDDER=local` | Fill the passage index's vectors with the real built-in model (`NOAM_EMBED_CACHE_DIR`; downloads once unless `NOAM_EMBED_OFFLINE=on`); vectors must then beat keyword chunks on the paraphrase questions |

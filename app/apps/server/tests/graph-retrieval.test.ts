@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "@hocuspocus/server";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AskModelRequest, AskProvider } from "../src/ask/provider.js";
-import { defaultAskLimits, runAsk } from "../src/ask/service.js";
+import { ASK_PAGE_CHARS, defaultAskLimits, runAsk } from "../src/ask/service.js";
 import { searchNotes } from "../src/mcp/service.js";
 import { createApp } from "../src/http/app.js";
 import { rankHashOf } from "../src/http/routes/search.js";
@@ -1222,13 +1222,22 @@ describe("review round 3", () => {
       searchNotes: (async () =>
         order.map((docId) => ({ docId, access: "live", ...(docId === promoted ? {} : { primaryRank: primary.indexOf(docId) }) }))) as unknown as typeof searchNotes,
     };
+    // Since #204 a page sends at most ASK_PAGE_CHARS of passages, so the budget is
+    // set to six pages' worth: the six primary hits must take all of it, in order.
     await runAsk(
-      { provider, docWriter, limits: { ...defaultAskLimits(), perMinute: 1000 }, reads },
+      { provider, docWriter, limits: { ...defaultAskLimits(), perMinute: 1000, maxContextChars: 6 * ASK_PAGE_CHARS }, reads },
       { userId: f.member.userId, orgId: f.org },
       { question: "primary words", vaultId: f.vault },
     );
-    const sent = JSON.stringify(provider.requests.slice(before));
-    for (const i of [1, 2, 3, 4, 5, 6]) expect(sent, `p${i} whole`).toContain(`end-p${i}-marker`);
+    expect(provider.requests.length).toBe(before + 1);
+    const { rows } = await pool.query<{ doc_ids: string[]; context_chars: number }>(
+      "SELECT doc_ids, context_chars FROM ask_audit WHERE user_id = $1 ORDER BY id DESC LIMIT 1",
+      [f.member.userId],
+    );
+    // The six primary hits first, in their own order; the promoted page only gets what they left.
+    expect(rows[0].doc_ids.slice(0, 6)).toEqual(primary);
+    expect(rows[0].doc_ids.slice(6).every((d) => d === promoted)).toBe(true);
+    expect(rows[0].context_chars).toBeGreaterThan(6 * (ASK_PAGE_CHARS - 600));
   });
 
   it("4: topK marks the primary hits with their own-relevance rank, and only them", async () => {

@@ -327,6 +327,21 @@ describe("published-only knowledge base readers", () => {
     for (const d of draftOnly) expect(sent).not.toContain(d);
     expect(sent + JSON.stringify(res.body)).not.toContain(f.never);
   });
+
+  it("the Ask's passages, headings and page name are the approved ones, never a draft rename (#204)", async () => {
+    const f = await kb();
+    await pool.query("UPDATE notes SET rel_path = 'Knowledge base/Pricing/Secret rename.md', title = NULL WHERE id = $1", [f.page]);
+    await docWriter.setContent(f.vault, f.page, "# Secret rename\n\n## Marmalade tiers\n\nSilver partners get a 15% margin on every renewal.\n");
+    await indexDoc(f.page);
+    provider.requests = [];
+    const res = await http(f.member, "POST", `/orgs/${f.org}/ask`, { question: "What margin do Silver partners get on a renewal?", vaultId: f.vault });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const sent = JSON.stringify(provider.requests);
+    expect(sent).toContain("12%");
+    expect(sent).toMatch(/heading=\\"Partner pricing\\"/);
+    for (const leak of ["Secret rename", "Marmalade", "15%"]) expect(sent + JSON.stringify(res.body)).not.toContain(leak);
+    expect(res.body.citations.find((c: any) => c.docId === f.page)).toMatchObject({ title: "Partner pricing", headingPath: "Partner pricing" });
+  });
 });
 
 describe("published-only readers: legacy route and draft metadata", () => {

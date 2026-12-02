@@ -2183,7 +2183,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   parent team; `teamGroupId` names any live team of the org to a member, as the team list does. Proofs: `tests/rename-review.test.ts`.
 - `ask/` + `http/routes/ask.ts` — **the web Ask** (migration 038; server only, the web app's right-rail
   Ask panel is its client): `POST /api/orgs/:orgId/ask { question, vaultId, docId?, selection?, history? }`
-  → `{ answer, model, citations: [{ docId, title, relPath, revision, approved }], suggestions?, suggestionsWithheld? }` and
+  → `{ answer, model, citations: [{ docId, title, relPath, revision, approved, headingPath, blockId, passages }], suggestions?, suggestionsWithheld? }` and
   `GET …/ask/status` → `{ configured, model, allowed }` (both session, any member; 403 `not_a_member`).
   "Three ways in give the same approved answers": `ask/service.ts` reads NOTHING itself. It builds an
   `McpAuth` for the caller (`kind: "user"`, their own grants, `channel: "ask"`, `model` = the configured
@@ -2192,7 +2192,15 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   `mcpReadEgress`, `stale_hidden`, `approved_text_flag`), APPROVED-FIRST — a `draft` note is sent as its
   `readApprovedNote` text and cited `approved: true` with the approval's revision, and a refusal of
   that read drops the note entirely (the draft never stands in) — and the open `docId` is `readNote`
-  too, whose refusal is the ask's (403 `no_access` / `stale_hidden` / `egress_blocked`). The open note
+  too, whose refusal is the ask's (403 `no_access` / `stale_hidden` / `egress_blocked`). **Passages
+  (#204):** a retrieved page goes as `<passage-<suffix> id="S2.1" heading="Page › Section" block="…">`
+  elements inside its source, cut by `@noam/contracts/chunks` from the text the read layer returned (so
+  approved-first, and for a published-only reader the approved text, name and headings only), NEVER
+  from the search index's passage text: the index only says which sections ranked (matched by text
+  prefix and block id), and they go first, then the page's other sections by the words they share with
+  the question while they fit `ASK_PAGE_CHARS` (4000) a page, inside `ASK_MAX_CONTEXT_CHARS`. The open
+  note is still sent whole. A citation adds the cited passage's `headingPath` and `blockId` (null for a
+  page sent whole) and `passages` (every cited passage of that page); one citation per page, as before. The open note
   is approved-first as well: a `draft` one answers from its approved text (`readApprovedNote`, whose
   refusal also refuses the ask) and its live text goes along ONLY as a separate `editing_draft`
   element the prompt says is not an answer source, the baseline suggestions are planned against.

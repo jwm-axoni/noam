@@ -17,7 +17,8 @@ import { getSession } from "../session.js";
  *
  *   GET  /api/orgs/:orgId/ask/status   { configured, model, allowed }
  *   POST /api/orgs/:orgId/ask          { question, vaultId, docId?, selection?, history?, since? }
- *        → { answer, model, citations: [{ docId, title, revision, approved }], suggestions?, changes? }
+ *        → { answer, model, citations: [{ docId, title, relPath, revision, approved, headingPath, blockId, passages }],
+ *            suggestions?, changes? }
  *
  * `since: "last_read"` (with `docId`) adds what changed in the open note since
  * the caller last read it (`src/reads/`), measured inside the same gates.
