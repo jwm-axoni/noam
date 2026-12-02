@@ -1307,6 +1307,107 @@ describe("meaning search", () => {
     });
   });
 
+  describe("lock contention (#236): a chunk the indexer holds is no failure", () => {
+    async function jobOf(org: string) {
+      const { rows } = await pool.query<{ backoff_count: number; last_error: string | null; wait_ms: number }>(
+        `SELECT backoff_count, last_error, (extract(epoch FROM next_run_at - now()) * 1000)::float8 AS wait_ms
+           FROM embedding_jobs WHERE org_id = $1`,
+        [org],
+      );
+      return rows[0];
+    }
+    async function settingsErrorOf(org: string) {
+      const { rows } = await pool.query<{ last_error: string | null }>(`SELECT last_error FROM embedding_settings WHERE org_id = $1`, [org]);
+      return rows[0].last_error;
+    }
+    /** The pause has passed: the workspace may be claimed again. */
+    const pauseOver = (org: string) =>
+      pool.query("UPDATE embedding_jobs SET next_run_at = now() - interval '1 second' WHERE org_id = $1", [org]);
+
+    it("held chunks are never sent while held, the rest of the workspace moves on, and they embed once released", async () => {
+      const f = await fixture();
+      const salary = await f.note("Salary bands.md", SALARY);
+      const leave = await f.note("Leave policy.md", LEAVE);
+      await turnOn(f.org);
+      const rec = recording();
+      const w = worker({ factory: rec.factory, contendedPauseMs: 60_000 });
+      const hold = await pool.connect();
+      try {
+        // The indexer rewriting the salary page, for longer than several worker ticks.
+        await hold.query("BEGIN");
+        await hold.query("SELECT 1 FROM note_chunks WHERE doc_id = $1 FOR UPDATE", [salary]);
+        expect(await w.runOnce()).toBe("contended");
+        for (let i = 0; i < 5; i++) expect(await w.runOnce()).toBe("idle");
+
+        expect(rec.sent.some((t) => t.includes("salary bands"))).toBe(false);
+        expect((await chunksOf(f.vault, leave)).every((c) => c.embedding_state === "embedded")).toBe(true);
+        const held = await chunksOf(f.vault, salary);
+        expect(held.length).toBeGreaterThan(0);
+        expect(held.every((c) => c.embedding_state === "pending" && c.embedding_attempts === 0 && c.embedding_error === null)).toBe(true);
+        const job = await jobOf(f.org);
+        expect(job).toMatchObject({ backoff_count: 0, last_error: null });
+        expect(job.wait_ms).toBeGreaterThan(50_000);
+        expect(await settingsErrorOf(f.org)).toBeNull();
+        await hold.query("COMMIT");
+      } finally {
+        hold.release();
+      }
+      await pauseOver(f.org);
+      await w.drain();
+      expect((await chunksOf(f.vault, salary)).every((c) => c.embedding_state === "embedded")).toBe(true);
+      expect(rec.sent.filter((t) => t.includes("salary bands"))).toHaveLength(1);
+      expect(await jobOf(f.org)).toMatchObject({ backoff_count: 0, last_error: null });
+    });
+
+    it("a batch whose chunks the indexer takes during the embed call pauses instead of re-sending in a loop", async () => {
+      const f = await fixture();
+      await f.note("Salary bands.md", SALARY);
+      await turnOn(f.org);
+      let calls = 0;
+      let open!: () => void;
+      let entered!: () => void;
+      const opened = new Promise<void>((r) => (open = r));
+      const inside = new Promise<void>((r) => (entered = r));
+      const counting: EmbedderFactory = (spec) => {
+        const inner = standIn(spec);
+        return {
+          ...inner,
+          embed: async (texts: string[]) => {
+            calls++;
+            entered();
+            await opened;
+            return inner.embed(texts);
+          },
+        };
+      };
+      const w = worker({ factory: counting, contendedPauseMs: 60_000 });
+      const hold = await pool.connect();
+      try {
+        const running = w.runOnce();
+        await inside;
+        // The indexer takes the batch's chunks while the request is out, and keeps them.
+        await hold.query("BEGIN");
+        await hold.query("SELECT 1 FROM note_chunks WHERE vault_id = $1 FOR UPDATE", [f.vault]);
+        open();
+        expect(await running).toBe("contended");
+        for (let i = 0; i < 5; i++) expect(await w.runOnce()).toBe("idle");
+        expect(calls).toBe(1);
+        expect((await chunksOf(f.vault)).every((c) => c.embedding === null && c.embedding_state === "pending" && c.embedding_attempts === 0)).toBe(true);
+        const job = await jobOf(f.org);
+        expect(job).toMatchObject({ backoff_count: 0, last_error: null });
+        expect(job.wait_ms).toBeGreaterThan(50_000);
+        expect(await settingsErrorOf(f.org)).toBeNull();
+        await hold.query("COMMIT");
+      } finally {
+        hold.release();
+      }
+      await pauseOver(f.org);
+      await w.drain();
+      expect((await chunksOf(f.vault)).every((c) => c.embedding_state === "embedded")).toBe(true);
+      expect(calls).toBe(2);
+    });
+  });
+
   describe("endpoint identity and keys", () => {
     it("two endpoints serving one model name and size never share vectors: a new endpoint re-embeds everything", async () => {
       const f = await fixture();

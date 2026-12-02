@@ -53,6 +53,15 @@ import { ensureVectorIndex } from "./vector-index.js";
  * pending, since every chunk would fail the same way. Any settings change
  * starts them all over.
  *
+ * LOCK CONTENTION. A chunk the indexer is rewriting is not a failure. The
+ * batch read skips chunks another transaction holds (`SKIP LOCKED`), so their
+ * text is never sent while they are held and the rest of the workspace keeps
+ * moving. A batch that still writes nothing because the indexer took its
+ * chunks during the embed call, or a read that found only held chunks, gives
+ * the workspace back with a short pause (`contendedPauseMs`), never the
+ * immediate re-claim that would send the same text again in a loop, and with
+ * no backoff and no error.
+ *
  * EGRESS. An external embedder is a `model:<name>` destination: a chunk of a
  * managed page is sent only when `egress/policy.ts` approves that model for
  * every managed space above it. Refused chunks are marked `egress_blocked`
@@ -69,7 +78,8 @@ import { ensureVectorIndex } from "./vector-index.js";
  * skipping any it does not need, so no two of them can wait on each other in
  * a cycle: a settings change (settings, chunks, job), `maintenance` and the
  * size probe (settings, chunks), the foreign-vector cleanup (settings, chunks),
- * a chunk write (settings, chunks SKIP LOCKED, job), `release` (settings, job),
+ * a chunk write (settings, chunks SKIP LOCKED, job), the batch read (chunks
+ * SKIP LOCKED, released at once), `release` (settings, job),
  * `claim` and `renew` (job). The indexer locks no settings or job row. A lease is
  * judged only AFTER its job row is locked, by one `clock_timestamp()` reading:
  * Postgres does not re-run a WHERE after a wait on a row that was only locked,
@@ -85,7 +95,8 @@ export type EmbeddingRunOutcome =
   | "nothing_due"
   | "backoff"
   | "settings_error"
-  | "lost_lease";
+  | "lost_lease"
+  | "contended";
 
 export interface EmbeddingWorkerOptions {
   workerId?: string;
@@ -99,6 +110,8 @@ export interface EmbeddingWorkerOptions {
   maxAttempts?: number;
   /** How long an egress-blocked chunk waits before it is looked at again. */
   blockedRecheckMs?: number;
+  /** How long a workspace whose due chunks are all held by another transaction waits (default 2 s). */
+  contendedPauseMs?: number;
   /** Renew the lease while working (default true). */
   heartbeat?: boolean;
   /** Builds the embedder of a workspace (tests inject a stand-in). */
@@ -216,6 +229,7 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
   const maxBatches = Math.max(1, opts.maxBatches ?? 20);
   const maxAttempts = Math.max(1, opts.maxAttempts ?? config.embeddingsMaxAttempts);
   const blockedRecheckMs = opts.blockedRecheckMs ?? 6 * 3_600_000;
+  const contendedPauseMs = Math.max(0, opts.contendedPauseMs ?? 2_000);
   const factory = opts.factory ?? defaultEmbedderFactory;
   const probe = opts.probe ?? defaultDimensionProbe;
   let running = false;
@@ -320,11 +334,14 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
    * taken after both locks (`clock_timestamp()`, never `now()`, which stays at
    * the transaction's start while it waits), shared by every column so they
    * can never disagree about whether the lease was live.
+   *
+   * `pauseMs` delays the next run like a backoff but counts as none: no
+   * `backoff_count` step and no error (lock contention).
    */
   async function release(
     org: string,
     generation: number | null,
-    patch: { backoffMs?: number; error?: string | null; ok?: boolean } = {},
+    patch: { backoffMs?: number; pauseMs?: number; error?: string | null; ok?: boolean } = {},
   ): Promise<void> {
     await tx(async (c) => {
       let current = true;
@@ -340,7 +357,7 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
         `UPDATE embedding_jobs j
             SET lease_owner = NULL, lease_expires_at = NULL, updated_at = now(),
                 last_run_at = CASE WHEN l.live THEN now() ELSE j.last_run_at END,
-                next_run_at = CASE WHEN l.live THEN now() + make_interval(secs => $3::float8 / 1000) ELSE j.next_run_at END,
+                next_run_at = CASE WHEN l.live THEN now() + make_interval(secs => ($3::float8 + $7::float8) / 1000) ELSE j.next_run_at END,
                 backoff_count = CASE WHEN NOT l.live THEN j.backoff_count
                                      WHEN $4 THEN 0 WHEN $3 > 0 THEN j.backoff_count + 1 ELSE j.backoff_count END,
                 last_error = CASE WHEN NOT l.live THEN j.last_error
@@ -348,7 +365,7 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
            FROM (SELECT coalesce($6::boolean AND lease_expires_at > clock_timestamp(), false) AS live
                    FROM embedding_jobs WHERE org_id = $1) l
           WHERE j.org_id = $1 AND j.lease_owner = $2`,
-        [org, id, patch.backoffMs ?? 0, patch.ok === true, patch.error ?? null, current],
+        [org, id, patch.backoffMs ?? 0, patch.ok === true, patch.error ?? null, current, patch.pauseMs ?? 0],
       );
     });
   }
@@ -728,6 +745,8 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
     }
     let embedded = 0;
     let stale = false;
+    /** Due chunks are held by another transaction: give the workspace back with a pause. */
+    let contended = false;
     // One settings check per outbound request: never ask for more chunks than
     // the embedder sends in one request, so `embed` makes one call at most.
     const limit = Math.max(1, Math.min(batchSize, embedder.maxBatchSize ?? batchSize));
@@ -735,15 +754,29 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
       for (let batch = 0; batch < maxBatches; batch++) {
         // Stop early on a lost lease, or when the loop is being stopped.
         if (lost || (loop !== null && !running)) break;
+        // A chunk another transaction holds (the indexer rewriting it) is
+        // skipped, as the write would skip it: its text is not sent for a
+        // vector that could not land. The locks end with this statement.
         const { rows } = await db.query<BatchRow>(
           `SELECT c.doc_id, c.reading, c.chunk_id, c.content_hash, c.heading_path, c.text, c.embedding_attempts
              FROM note_chunks c JOIN notes n ON n.id = c.doc_id AND n.deleted_at IS NULL
             WHERE ${ORG_CHUNKS} AND ${DUE}
             ORDER BY (c.embedding_state = 'pending') DESC, c.updated_at, c.doc_id, c.reading, c.chunk_id
-            LIMIT $2`,
+            LIMIT $2
+            FOR UPDATE OF c SKIP LOCKED`,
           [org, limit],
         );
         if (rows.length === 0) {
+          // Nothing left, or only chunks someone holds: those wait for the pause.
+          const { rows: held } = await db.query<{ any: boolean }>(
+            `SELECT EXISTS (SELECT 1 FROM note_chunks c JOIN notes n ON n.id = c.doc_id AND n.deleted_at IS NULL
+                             WHERE ${ORG_CHUNKS} AND ${DUE}) AS any`,
+            [org],
+          );
+          if (held[0]?.any) {
+            contended = true;
+            break;
+          }
           // Everything there is has been embedded (or is keyword-only): search may use the vectors.
           await db.query(
             `UPDATE embedding_settings s SET reembed_required = false
@@ -787,9 +820,12 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
         }
         const n = await writeVectors(org, row, allowed, vectors);
         if (n === 0 && allowed.length > 0) {
-          // Either the lease or the settings moved: stop, the next claim starts fresh.
+          // The lease, the settings or the chunks moved: stop, the next claim starts fresh.
           const still = await renew(org);
           if (!still) return "lost_lease";
+          // Lease still live: the indexer took the chunks during the call. Pause
+          // rather than re-claim at once and send the same text again.
+          contended = true;
           break;
         }
         embedded += n;
@@ -809,8 +845,17 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
     }
     if (lost) return "lost_lease";
     // A settings change (or a lost lease) found before sending: the next claim starts fresh.
-    await release(org, row.generation, stale ? {} : { ok: true });
-    if (stale) return "nothing_due";
+    if (stale) {
+      await release(org, row.generation, {});
+      return "nothing_due";
+    }
+    if (contended) {
+      // Contention is no failure: no backoff step, no error. Chunks written
+      // earlier in this claim still count as a success.
+      await release(org, row.generation, { pauseMs: contendedPauseMs, ok: embedded > 0 });
+      return "contended";
+    }
+    await release(org, row.generation, { ok: true });
     return embedded > 0 ? "embedded" : "nothing_due";
   }
 
