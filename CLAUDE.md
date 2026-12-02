@@ -2564,20 +2564,24 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   heartbeat, takeover after expiry), batches of `EMBEDDINGS_BATCH_SIZE` with a pause between, chunk state
   in `note_chunks.embedding_state` (pending | embedded | egress_blocked | failed, attempts, next retry,
   error code); each vector write AND each failure or egress mark is fenced, in the same statement, on an
-  UNEXPIRED lease, the settings' generation and fingerprint, and the chunk's `content_hash` (a failure also on
+  UNEXPIRED lease (judged by `clock_timestamp()`, never the transaction's `now()`, so a write that waited on the
+  settings lock cannot pass on its start time), the settings' generation and fingerprint, and the chunk's `content_hash` (a failure also on
   its attempt count), behind the settings row locked FOR SHARE (`fencedWrite`; a settings change holds it FOR
   UPDATE while it resets the chunks, so the two serialize, settings row first), and right before every embed
   call the worker re-reads all of it (`stillCurrent`), so switching off or to another embedder between batches
   sends no more page text to the old one. A batch is never bigger than the embedder's one request
   (`AsyncEmbedder.maxBatchSize`), so one check covers one request. Giving the workspace back (`release`) writes
   a backoff only while the lease is unexpired and the settings are of the same generation, so a stale 401
-  never pushes back the run a settings change asked for. A base URL with any `?` or `#` is refused. A rate limit or outage backs the workspace off and the chunks retry with backoff up
+  never pushes back the run a settings change asked for; a size probe's failure is recorded against the
+  generation that started it, never against settings changed during the probe. A base URL with any `?` or `#` is refused. A rate limit or outage backs the workspace off and the chunks retry with backoff up
   to `EMBEDDINGS_MAX_ATTEMPTS`; a wrong key, a model not cached or a refused endpoint is recorded once on the
   settings and leaves the chunks pending. An EXTERNAL embedder is a `model:<name>` egress (`egressCheck`
   with the `system` principal, action `embed`, migration 064 widens `egress_audit`'s checks): a managed
   page whose spaces do not allow the model is never sent, its chunks are `egress_blocked` (keyword-only)
   with one refused audit row per group, and are looked at again only when the egress rules or the model
-  change (`embedding_policy_key`) or after 6 h. Vectors live ONCE, as JSONB in `note_chunks.embedding`;
+  change (`embedding_policy_key`) or after 6 h. That key is read BEFORE the decision: a refusal is marked (and
+  stamped) only while the rules still hash to it, and `stillCurrent` re-reads it, so an allowlist edit between
+  the decision and the send has the batch judged again instead of sending or blocking it on the old rules. Vectors live ONCE, as JSONB in `note_chunks.embedding`;
   with pgvector (`index/vector-index.ts`, installed by migration 064 when it can be, else swallowed) each
   fingerprint gets a partial HNSW index on `(embedding::text)::halfvec(<dim>)` built CONCURRENTLY, one builder
   at a time (`pg_try_advisory_lock` per index, the others poll; a BLOCKING advisory wait would hold a snapshot
@@ -2587,7 +2591,8 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   (`embedding-status.ts semanticBlocker`: disabled, no embedder, dimension unknown,
   `pgvector_unavailable`, `reembed_in_progress`), so a query never mixes models and keyword search runs alone
   meanwhile. Routes (`http/routes/embeddings.ts`, owner/admin; anonymous 401, outsider 404, member 403):
-  `GET/PUT /api/orgs/:orgId/embeddings/settings` (PUT audited, area System) and `GET …/embeddings/status`
+  `GET/PUT /api/orgs/:orgId/embeddings/settings` (PUT audited, area System; its answer and audit row are the
+  settings read inside its own transaction, before COMMIT, so two PUTs at once never report each other's) and `GET …/embeddings/status`
   (counts and codes, never a vector, title, text or key); MCP `get_index_health` (`system/mcp.ts`, same
   gate as `list_admin_audit`). Vectors are deleted with the note (`purgeNoteIndex`) and the vault (FK).
   The retrieval eval's fifth entry point is vectors only over the chunks: the hashed stand-in in CI, and

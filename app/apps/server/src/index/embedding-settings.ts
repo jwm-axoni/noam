@@ -393,11 +393,14 @@ export async function updateEmbeddingSettings(
         [orgId],
       );
     }
+    // Read before COMMIT, on this transaction's own connection: after it, a
+    // concurrent change may already have committed, and this answer (and its
+    // audit row) would describe that change instead. A second connection from
+    // the pool while this one is held would also stall a pool of one.
+    const view = await readEmbeddingSettings(orgId, client);
     await client.query("COMMIT");
     return {
-      // On this transaction's own connection: a second one from the pool
-      // while this one is still held stalls a pool of one.
-      view: await readEmbeddingSettings(orgId, client),
+      view,
       changed: { switch: turnedOn ? "on" : turnedOff ? "off" : null, embedder: embedderChanged, key },
       cleared,
     };
