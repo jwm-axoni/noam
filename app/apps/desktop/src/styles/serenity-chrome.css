@@ -88,12 +88,18 @@
   color: var(--text-secondary);
 }
 
-/* Words on the frosted top bar are the primary text colour: a page's cover
+/* Everything on the frosted top bar is the primary text colour: a page's cover
    scrolls behind it, and over a bright cover in dark (or a dark one in light)
-   the dimmer colours fell to about 2:1. The open page keeps its weight. */
+   the dimmer colours fell to about 2:1 for words and icons alike. The open
+   page keeps its weight; a control that is on keeps its own colour. */
 :root[data-theme-preset="serenity"] .web-topbar .web-crumb li,
-:root[data-theme-preset="serenity"] .web-topbar .web-share-more {
+:root[data-theme-preset="serenity"] .web-topbar .web-share-more,
+:root[data-theme-preset="serenity"] .web-topbar .icon-btn:not(.is-on) {
   color: var(--text-primary);
+}
+/* The open Edit button's soft blue sits on solid paper, not on the glass. */
+:root[data-theme-preset="serenity"] .web-topbar .web-verify-edit.is-open {
+  background: linear-gradient(var(--verified-soft), var(--verified-soft)), var(--bg-elevated);
 }
 
 /* ---- Top bar, rail, drawer: opaque fallback first ---- */

@@ -297,6 +297,7 @@
   --bg-active: #ffffff;
   --glass-tint: #f8f5f0;
   --glass-alpha: 0.72;
+  --glass-alpha-floor: 0.56;
   --glass-border: rgba(255, 255, 255, 0.86);
   --glass-blur: 24px;
   --glass-saturate: 185%;
@@ -315,7 +316,9 @@
   --glass-preview-hill-near: #3e4fa8;
   --text-primary: #19171c;
   --text-secondary: #4e4954;
-  --text-tertiary: #827b88;
+  /* Darker than the handoff's #827b88, which was 3.8:1 on the paper: small
+     labels need 4.5:1. */
+  --text-tertiary: #6a6470;
   --text-faint: #b8b2be;
   --text-on-accent: #ffffff;
   --shadow-text-on-accent: 0 1px 1px rgba(0, 0, 0, 0.25);

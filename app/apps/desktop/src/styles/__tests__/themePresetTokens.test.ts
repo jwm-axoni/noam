@@ -41,7 +41,8 @@ const SERENITY = {
     "--glass-saturate": "185%",
     "--text-primary": "#19171c",
     "--text-secondary": "#4e4954",
-    "--text-tertiary": "#827b88",
+    // Darker than the handoff's #827b88, which was 3.8:1 on the paper.
+    "--text-tertiary": "#6a6470",
     "--text-faint": "#b8b2be",
     "--accent": "#6542a2",
     "--accent-soft": "rgba(101, 66, 162, 0.10)",

@@ -12,7 +12,7 @@
 //      the top bar frosted at 24px and the palette's own opacity;
 //    - the arrow keys, Home and End move the slider and name the level to a
 //      screen reader; Solid drops the backdrop filter and is opaque, Clear is
-//      40px at 52%; the choice survives a reload (the pre-paint script) and
+//      40px at 56%; the choice survives a reload (the pre-paint script) and
 //      Reset to default forgets it;
 //    - the preview follows the slider; another colour theme turns the row off
 //      with a plain line; Reduce transparency (emulated) turns it off with a
@@ -239,7 +239,7 @@ try {
   s = await slider(page);
   c = await chrome(page);
   check("End is Clear", s.value === 100 && s.valueText === "Clear" && s.caption === "Preview · Clear", JSON.stringify(s));
-  check("…40px at 52%", /blur\(40px\)/.test(c.filter) && Math.abs(c.alpha - 0.52) < 0.005 && c.stored === "100", JSON.stringify(c));
+  check("…40px at its 56% floor", /blur\(40px\)/.test(c.filter) && Math.abs(c.alpha - 0.56) < 0.005 && c.stored === "100", JSON.stringify(c));
   check("…and the preview follows", /blur\(40px\)/.test(s.preview), s.preview);
   await shoot("glass-clear-settings-1280-light");
 
@@ -316,10 +316,10 @@ try {
     const menu = await page.evaluate(() => getComputedStyle(document.querySelector(".web-menu")).backdropFilter);
     // A cover scrolls behind the top bar, so its words are the primary colour.
     const crumbs = await page.evaluate(() => {
-      const li = [...document.querySelectorAll(".web-topbar .web-crumb li")].map((el) => getComputedStyle(el).color);
+      const li = [...document.querySelectorAll(".web-topbar .web-crumb li, .web-topbar .icon-btn:not(.is-on)")].map((el) => getComputedStyle(el).color);
       return { li, primary: getComputedStyle(document.querySelector(".web-topbar .web-crumb li[aria-current='page']")).color };
     });
-    check(`${mode} ${level ?? "default"}: every breadcrumb word is the primary text colour`, crumbs.li.length > 1 && crumbs.li.every((c) => c === crumbs.primary), JSON.stringify(crumbs));
+    check(`${mode} ${level ?? "default"}: every breadcrumb word and top bar icon is the primary text colour`, crumbs.li.length > 1 && crumbs.li.every((c) => c === crumbs.primary), JSON.stringify(crumbs));
     await page.screenshot({ path: join(SHOTS, `glass-${level === null ? "medium" : level === "0" ? "solid" : "clear"}-note-1280-${mode}.png`) });
     await page.keyboard.press("Escape");
     return menu;
