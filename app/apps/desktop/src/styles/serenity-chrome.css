@@ -73,7 +73,7 @@
   background: var(--bg-surface);
 }
 :root[data-theme-preset="serenity"] .main-header {
-  background: var(--glass-surface);
+  background: var(--bg-app);
   border-bottom-color: var(--border);
 }
 :root[data-theme-preset="serenity"] .web-rail,
@@ -116,9 +116,11 @@
 
 /* ---- Glass, where the WebView can draw it ---- */
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  /* Sidebars: the glass tint without a filter (see the header). */
+  /* Sidebars and the classic header: the glass tint without a filter (see
+     the header comment). */
   :root[data-theme-preset="serenity"] .web-sidebar.sidebar,
-  :root[data-theme-preset="serenity"] .sidebar {
+  :root[data-theme-preset="serenity"] .sidebar,
+  :root[data-theme-preset="serenity"] .main-header {
     background: var(--glass-surface);
   }
 

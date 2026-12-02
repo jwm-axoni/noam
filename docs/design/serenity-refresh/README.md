@@ -75,7 +75,11 @@ Side by side with the picked mockups, whole screen, 1280 px:
 What matches: the warm paper canvas and app background, the hairlines, the ink pill for the active row,
 the frosted top bar and rail, the blue Verified shield. What differs, by plan (PRs 2 and 3): the Home
 welcome card with the Ask bar, the Featured "Verified" pills, the Find your way tiles, the Verified lock
-banner with its revision, the property pills, the rail's Ask card and the Relationships card.
+banner with its revision, the property pills, the rail's Ask card and the Relationships card. On the
+verified page the mockup's byline also has "Verified Nov 18, 2026", "Next check May 18, 2027" and
+"Managed Space: HR", and the page ends in a provenance footer (file path, "Plain Markdown · Yjs synced · 248
+words"); the built page shows only "By <owner> · Verified" and no footer. All four are left to PR 3 and
+will be decided by its option mockups.
 
 390 px, Home (light) and the verified page (dark):
 
