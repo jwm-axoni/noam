@@ -18,6 +18,7 @@ import { createPortal } from "react-dom";
 import { sha256Text } from "../lib/workflows/packages/bytes";
 import { ASK_MAX_QUESTION_CHARS, planAskEdits, statusMessage } from "./askModel";
 import { AnswerText, CitedChips, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
+import { inSourceSections } from "./AskSources";
 import { threadKey } from "./askThreads";
 import { resolveWikilink } from "./links";
 import type { LiveEditHandle, SelectionAskSession } from "./LiveNote";
@@ -231,13 +232,13 @@ export function SelectionAsk({
   // Esc or a click outside closes the box; with a change pending that is a Discard.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || inSourceSections(e.target)) return;
       e.preventDefault();
       actRef.current("close");
     };
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
-      if (!target || session.host.contains(target)) return;
+      if (!target || session.host.contains(target) || inSourceSections(target)) return;
       // Apply / Reject on this conversation's turn in the rail or the card is
       // not "outside": its click settles the turn itself (and so the box).
       const el = target instanceof Element ? target : target.parentElement;

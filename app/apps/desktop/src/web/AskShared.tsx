@@ -32,6 +32,8 @@ import type { LiveEditHandle } from "./LiveNote";
 import { ICON } from "./WebChrome";
 import type { AskBackend } from "../lib/ask/backend";
 import { ASK_WITH_NAMES, localAskError, runLocalAsk, type LocalAskAgent } from "./localAskModel";
+import { citedSections, partsLabel, sectionsFoot, sectionsHead, sourceName } from "./askCitationsModel";
+import { openAtSection, useSourceSections } from "./AskSources";
 
 export type AskStatusLoad = { orgId: string; value: AskStatus | null; failed?: boolean };
 
@@ -216,8 +218,11 @@ export function AskTurnView({
   onApply,
   onReject,
   canApply = true,
+  onJumpHere,
 }: {
   turn: AskTurn;
+  /** After a jump within the open page (a bottom sheet steps aside so the passage shows). */
+  onJumpHere?: () => void;
   /** The open page: chips list only the OTHER pages the answer read. */
   docId: string | null;
   onOpenLink: (target: string) => void;
@@ -229,6 +234,8 @@ export function AskTurnView({
 }) {
   const t = turn;
   const others = t.reply ? t.reply.citations.filter((c) => c.docId !== docId) : [];
+  // The open page's own sections, when the answer names any: "jump to this part" (#204).
+  const here = t.reply && docId ? t.reply.citations.find((c) => c.docId === docId && citedSections(c).length > 0) : undefined;
   const withheld = t.reply ? withheldMessage(t.reply.suggestionsWithheld) : null;
   return (
     <div className="web-ask-turn">
@@ -248,6 +255,7 @@ export function AskTurnView({
         {t.state === "answered" && t.reply && (
           <>
             <AnswerText text={t.reply.answer} onOpen={onOpenLink} />
+            {here && <HereChip citation={here} onJumped={onJumpHere} />}
             <CitedChips label="Also looked at" citations={others} onOpenNote={onOpenNote} />
             {withheld && <p className="muted web-ask-note">{withheld}</p>}
             {(t.reply.suggestions?.length ?? 0) > 0 && <Changes turn={t} onApply={onApply} onReject={onReject} canApply={canApply} />}
@@ -287,17 +295,88 @@ export function CitedChips({
     <p className="web-ask-cited">
       <span className="muted">{label}</span>
       {citations.map((c) => (
-        <button
-          key={c.docId}
-          type="button"
-          className="web-ask-chip"
-          title={c.approved ? "Approved version" : undefined}
-          onClick={() => onOpenNote(c.docId)}
-        >
-          {c.approved && <span className="web-ask-chip-verified">{SHIELD_FILLED}</span>}
-          {c.title}
-        </button>
+        <CitedChip key={c.docId} citation={c} onOpenNote={onOpenNote} />
       ))}
+    </p>
+  );
+}
+
+/** The top of a turn's first row of source chips: a chip's popover opens above every row, never over another chip. */
+const sourcesTop = (chip: HTMLElement) => chip.closest(".web-ask-reply, .sel-ask")?.querySelector(".web-ask-cited")?.getBoundingClientRect().top ?? chip.getBoundingClientRect().top;
+
+/** The rail or the floating card a chip sits in: its popover stays inside it across. */
+const sourcesBox = (chip: HTMLElement) => chip.closest(".web-drawer, .web-page-ask-card")?.getBoundingClientRect() ?? null;
+
+/**
+ * One source chip. A chip whose answer used sections shows them on hover,
+ * keyboard focus or (below 700 px) a tap, and its click goes to the best one
+ * (`askCitationsModel.ts`); one cited whole opens its page, as before.
+ */
+function CitedChip({ citation: c, onOpenNote }: { citation: AskCitation; onOpenNote: (docId: string) => void }) {
+  const sections = citedSections(c);
+  const s = useSourceSections({
+    sections,
+    head: sectionsHead("chip", c),
+    foot: sectionsFoot("chip", c.approved),
+    side: "above",
+    anchorTop: sourcesTop,
+    within: sourcesBox,
+    label: `Sections of ${sourceName(c)} the answer used`,
+    onTop: () => onOpenNote(c.docId),
+    onSection: (target) => openAtSection(c.docId, target, onOpenNote),
+  });
+  return (
+    <>
+      <button
+        type="button"
+        className={`web-ask-chip${s.open ? " is-open" : ""}`}
+        title={c.approved && sections.length === 0 ? "Approved version" : undefined}
+        {...s.triggerProps}
+      >
+        {c.approved && <span className="web-ask-chip-verified">{SHIELD_FILLED}</span>}
+        <span className="web-ask-chip-name">{c.title}</span>
+        {s.open && s.mode === "inline" && (
+          <span className="web-ask-chip-more" aria-hidden="true">
+            ⌃
+          </span>
+        )}
+      </button>
+      {s.inline}
+      {s.popover}
+    </>
+  );
+}
+
+/** The open page's own cited sections: one quiet chip, whose sections jump within the page. */
+function HereChip({ citation: c, onJumped }: { citation: AskCitation; onJumped?: () => void }) {
+  const sections = citedSections(c);
+  const s = useSourceSections({
+    sections,
+    head: sectionsHead("here", c),
+    foot: sectionsFoot("here", c.approved),
+    side: "above",
+    anchorTop: sourcesTop,
+    within: sourcesBox,
+    label: "Parts of this page the answer used",
+    onTop: null,
+    onSection: (target) => {
+      openAtSection(c.docId, target, null);
+      onJumped?.();
+    },
+  });
+  return (
+    <p className="web-ask-cited">
+      <span className="muted">On this page</span>
+      <button type="button" className={`web-ask-chip${s.open ? " is-open" : ""}`} {...s.triggerProps}>
+        <span className="web-ask-chip-name">{partsLabel(sections.length)}</span>
+        {s.open && s.mode === "inline" && (
+          <span className="web-ask-chip-more" aria-hidden="true">
+            ⌃
+          </span>
+        )}
+      </button>
+      {s.inline}
+      {s.popover}
     </p>
   );
 }

@@ -5972,6 +5972,195 @@ a.web-home-tile:focus-visible,
 .web-ask-chip:hover {
   border-color: var(--accent);
 }
+/* Ask citations' sections (#204, option B): the chip and the card stay as they
+   were; reaching for one shows its sections in a popover (or in place on touch). */
+.web-ask-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-ask-chip.is-open {
+  border-color: var(--accent);
+}
+/* A tap opens the sections in place; the browser's own tap flash would read as a fill. */
+.web-ask-chip,
+.web-home-ask-card,
+.web-ask-sec {
+  -webkit-tap-highlight-color: transparent;
+}
+.web-ask-chip-more {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 1;
+}
+.web-ask-secs {
+  color: var(--text-primary);
+}
+.web-ask-secs.is-pop {
+  position: fixed;
+  z-index: 1300;
+  width: 312px;
+  max-width: calc(100vw - 16px);
+  padding: 10px 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+  font-size: 13px;
+}
+.web-ask-secs-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 12px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.web-ask-secs-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-ask-secs-verified {
+  display: inline-flex;
+  flex: none;
+}
+.web-ask-secs-verified svg {
+  width: 13px;
+  height: 13px;
+  color: var(--accent);
+}
+.web-ask-secs-aside {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-ask-sec {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.web-ask-sec:hover,
+.web-ask-sec:focus-visible {
+  outline: none;
+  background: var(--bg-hover);
+}
+.web-ask-sec:focus-visible {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.web-ask-sec-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 500;
+}
+.web-ask-sec-hash {
+  flex: none;
+  color: var(--text-faint);
+  font-weight: 400;
+}
+.web-ask-sec-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-ask-sec-quote {
+  display: -webkit-box;
+  margin-top: 2px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.web-ask-secs-foot {
+  margin: 0;
+  padding: 6px 12px 2px;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+/* In place under the tapped chip (touch, below 700 px): its own line in the chips' row. */
+.web-ask-secs.is-inline {
+  flex-basis: 100%;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  font-size: 13.5px;
+}
+.web-ask-secs.is-inline .web-ask-sec {
+  padding: 9px 12px;
+}
+.web-home-ask-sources li > .web-ask-secs.is-inline {
+  margin-top: 6px;
+}
+.web-home-ask-card.is-open {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+/* The page opened at a cited section: the passage lit once, fading out (a
+   decoration, never text). The wash and its bar sit on the text column, 12px
+   outside the line's own inset (`--editor-pad-x`), drawn by one gradient so no
+   extra element is needed; the two colours are registered so they can fade. */
+@property --ask-jump-wash {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+@property --ask-jump-bar {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+.cm-editor .cm-line.cm-ask-jump {
+  --ask-jump-wash: color-mix(in srgb, var(--accent) 13%, transparent);
+  --ask-jump-bar: color-mix(in srgb, var(--accent) 75%, transparent);
+  --ask-jump-in: max(0px, calc(var(--editor-pad-x, 0px) - 12px));
+  background: linear-gradient(
+    to right,
+    transparent var(--ask-jump-in),
+    var(--ask-jump-bar) var(--ask-jump-in),
+    var(--ask-jump-bar) calc(var(--ask-jump-in) + 3px),
+    var(--ask-jump-wash) calc(var(--ask-jump-in) + 3px),
+    var(--ask-jump-wash) calc(100% - var(--ask-jump-in)),
+    transparent calc(100% - var(--ask-jump-in))
+  );
+  animation: cm-ask-jump-fade 1.8s ease-in 0.4s forwards;
+}
+@keyframes cm-ask-jump-fade {
+  to {
+    --ask-jump-wash: transparent;
+    --ask-jump-bar: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cm-editor .cm-line.cm-ask-jump {
+    animation: none;
+  }
+}
 .web-ask-changes {
   border: 1px solid var(--border);
   border-radius: 10px;

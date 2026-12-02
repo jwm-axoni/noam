@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { chunkMarkdown, type Chunk } from "@noam/contracts/chunks";
+import { passageExcerpt } from "@noam/contracts/excerpt";
 import { config } from "../config.js";
 import { pool } from "../db/pool.js";
 import { liveTaint, managedRootsOfDocs, readAllowlist, recordEgress } from "../egress/policy.js";
@@ -133,8 +134,13 @@ export interface AskCitation {
    */
   headingPath: string | null;
   blockId: string | null;
-  /** Every cited passage of this page, best first (one entry when the page was cited as a whole). */
-  passages: Array<{ headingPath: string; blockId: string | null }>;
+  /**
+   * Every cited passage of this page, best first; empty when the page was cited as a whole.
+   * `excerpt` is the passage's first words as one plain line (`@noam/contracts/excerpt`, at most
+   * 160 characters), cut from the text of the passage as it was sent, so from the same gated,
+   * approved-first read. It goes to the asker only, never into the prompt.
+   */
+  passages: Array<{ headingPath: string; blockId: string | null; excerpt: string | null }>;
 }
 
 export interface AskSuggestion {
@@ -633,7 +639,7 @@ function citationsOf(sources: Source[], cited: string[]): AskCitation[] {
     approved: s.approved,
     headingPath: passages[0]?.headingPath ?? null,
     blockId: passages[0]?.blockId ?? null,
-    passages: passages.map((p) => ({ headingPath: p.headingPath, blockId: p.blockId })),
+    passages: passages.map((p) => ({ headingPath: p.headingPath, blockId: p.blockId, excerpt: passageExcerpt(p.text) })),
   }));
 }
 

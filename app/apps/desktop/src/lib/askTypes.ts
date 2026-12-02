@@ -23,6 +23,18 @@ export interface AskCitation {
   relPath?: string;
   revision: string;
   approved: boolean;
+  /** The best cited section ("Page › Section"), or null/absent for a page cited whole (newer servers, #204). */
+  headingPath?: string | null;
+  blockId?: string | null;
+  /** Every cited section, best first; empty or absent for a page cited whole. */
+  passages?: AskPassage[];
+}
+
+/** One cited section of a page. `excerpt` is its first words as one plain line (≤ 160 chars), for the asker only. */
+export interface AskPassage {
+  headingPath: string;
+  blockId: string | null;
+  excerpt?: string | null;
 }
 
 export interface AskReply {
