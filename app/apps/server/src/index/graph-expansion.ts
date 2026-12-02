@@ -24,9 +24,11 @@ import { parseWikilinks } from "./indexer.js";
  *     follows its CURRENT APPROVAL's text, never `note_links` /
  *     `note_relationships`, which are derived from the live draft;
  *   - a published-only neighbor is reached by a wikilink only, matched by the
- *     name it was approved under (`publishedFace`); it is never a typed
- *     relationship target (see {@link resolveDocumentIds}), so an unpublished
- *     rename or a draft claiming an id moves nothing.
+ *     name its approval recorded (`publishedFace`); an approval that recorded
+ *     no name (older than `note_approvals.rel_path`) is no link target until it
+ *     is next verified. It is never a typed relationship target (see
+ *     {@link resolveDocumentIds}), so an unpublished rename or a draft claiming
+ *     an id moves nothing.
  *
  * Bounded before the work is done: a seed's links are read off the first
  * {@link LINK_SCAN_CHARS} of its text, at most {@link MAX_EDGES_PER_SEED} of
@@ -260,48 +262,26 @@ async function candidateFaces(
         WHERE p = ANY($3::text[]) OR (s = ANY($4::text[]) AND rs <= $5 + 1) OR (t = ANY($3::text[]) AND rt <= $5 + 1)`,
       [vaultId, [...live], keys, bases, cap],
     ),
-    approved.size === 0 ? { rows: [] } : db.query<{
-      id: string;
-      rel_path: string;
-      approved_rel_path: string | null;
-      approved_head: string | null;
-      grp: string;
-      rn: string;
-    }>(
-      // By the approved name: the approval's file name in the page's live
-      // folder (publishedRelPath), or for an approval that recorded none, a
-      // name its approved text could give ("untitled" when it gives none).
-      `WITH a AS MATERIALIZED (
-         SELECT n.id, n.rel_path, ap.rel_path AS approved_rel_path,
-                CASE WHEN ap.rel_path IS NULL THEN left(ap.content, 8000) END AS approved_head
+    approved.size === 0 ? { rows: [] } : db.query<{ id: string; rel_path: string; approved_rel_path: string; s: string; rn: string }>(
+      // By the approved name only: the approval's file name in the page's
+      // folder (publishedRelPath), ranked by that name, never the draft's. An
+      // approval that recorded no name is no link target (see the module comment).
+      `WITH named AS (
+         SELECT n.id, n.rel_path, ap.rel_path AS approved_rel_path, ${stemSql("ap.rel_path")} AS s,
+                lower(regexp_replace(regexp_replace(n.rel_path, '[^/]*$', '') || regexp_replace(ap.rel_path, '^.*/', ''),
+                                     '\\.md$', '', 'i')) AS p
            FROM notes n
            JOIN LATERAL (
-             SELECT a.rel_path, a.content FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
-           ) ap ON true
+             SELECT a.rel_path FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
+           ) ap ON ap.rel_path IS NOT NULL
           WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
        ),
-       named AS (
-         SELECT a.id, a.rel_path, a.approved_rel_path, ${stemSql("a.approved_rel_path")} AS s,
-                lower(regexp_replace(regexp_replace(a.rel_path, '[^/]*$', '') || regexp_replace(a.approved_rel_path, '^.*/', ''),
-                                     '\\.md$', '', 'i')) AS p
-           FROM a WHERE a.approved_rel_path IS NOT NULL
-       ),
        nr AS (
-         SELECT named.*, row_number() OVER (PARTITION BY named.s ORDER BY named.rel_path) AS rn
+         SELECT named.*, row_number() OVER (PARTITION BY named.s ORDER BY named.p, named.id) AS rn
            FROM named WHERE named.s = ANY($4::text[]) OR named.p = ANY($3::text[])
        )
-       SELECT id, rel_path, approved_rel_path, NULL::text AS approved_head, s AS grp, rn FROM nr
-        WHERE p = ANY($3::text[]) OR (s = ANY($4::text[]) AND rn <= $5 + 1)
-       UNION ALL
-       SELECT l.id, l.rel_path, NULL, l.approved_head, b.base, l.rn
-         FROM unnest($4::text[]) AS b(base)
-         CROSS JOIN LATERAL (
-           SELECT a.id, a.rel_path, a.approved_head, row_number() OVER (ORDER BY a.rel_path) AS rn
-             FROM a
-            WHERE a.approved_rel_path IS NULL
-              AND (b.base = 'untitled' OR strpos(lower(a.approved_head), b.base) > 0)
-            ORDER BY a.rel_path LIMIT $5 + 1
-         ) l`,
+       SELECT id, rel_path, approved_rel_path, s, rn FROM nr
+        WHERE p = ANY($3::text[]) OR (s = ANY($4::text[]) AND rn <= $5 + 1)`,
       [vaultId, [...approved], keys, bases, cap],
     ),
   ]);
@@ -316,8 +296,8 @@ async function candidateFaces(
     if (Number(r.rt) > cap && keySet.has(r.t)) overTitle.add(r.t);
   }
   for (const r of approvedRows.rows) {
-    faces.set(r.id, publishFace(r.rel_path, r.approved_rel_path, r.approved_head));
-    if (Number(r.rn) > cap) overBase.add(r.grp);
+    faces.set(r.id, publishFace(r.rel_path, r.approved_rel_path, null));
+    if (Number(r.rn) > cap) overBase.add(r.s);
   }
   return { faces, crowded: crowdedKeys(keys, faces, overBase, overTitle) };
 }

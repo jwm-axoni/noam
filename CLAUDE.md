@@ -1370,8 +1370,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `note_relationships` (the draft's), read from that approval's first `LINK_SCAN_CHARS` only (one
   `note_approvals_doc_idx` probe per seed, `ORDER BY id DESC LIMIT 1`, never its history). A published-only
   neighbor is reached by a WIKILINK only, looked up and matched by its approved name and needing an approval, so an
-  unpublished rename moves nothing for that reader; a legacy approval with no stored name is found under the name
-  `publishedFace` gives it, "Untitled" included. A typed relationship resolves only among pages the caller reads
+  unpublished rename moves nothing for that reader. Known gap: a published-only page whose approval predates stored
+  paths (`note_approvals.rel_path` NULL) is not reachable by `[[link]]` until it is next verified. A typed relationship resolves only among pages the caller reads
   LIVE, by their indexed identity (`note_knowledge_identities`), exactly one holder or nothing: `query_knowledge`
   traversal's rule, whose readable set is live only. So a published-only page is never a relationship target and
   its approved ids are not counted (no approval is read to resolve one, and no draft can move one); known gap: a
@@ -1388,13 +1388,10 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   back, never 1.5 million (page, link) pairs. A key is CROWDED when more than 16 pages answer to its deciding name
   (its file name when any page has it, else its title), live and published-only pages counted together, decided
   per key (`crowdedKeys`), so one crowded name never stops another link: a crowded key resolves only by its full
-  path, never by guessing a copy. A legacy approval (no stored name) is named in code from its text, so it is
-  looked up per linked file name its approved text contains, 17 at most each; known gap (fails closed): more than
-  16 legacy approvals containing a name crowd that name, and a full-path link to a legacy page past those 17 does
-  not resolve. A
+  path, never by guessing a copy. Published-only candidates are ranked by their approved path, never the draft's
+  file name. A
   published-only candidate is matched by its approved name, which is on its current approval, so whenever a seed
-  has a link the lookup reads ONE current approval (an index probe, `left(content, 8000)` only for a legacy one
-  with no stored name) for every page of the caller's published-only set before the name filter; a fresh
+  has a link the lookup reads ONE current approval's stored path (an index probe, never its text) for every page of the caller's published-only set before the name filter; a fresh
   neighbor's approval is checked with one `EXISTS` probe, never its history. The neighbors are one more fused RRF list,
   each capped at `belowSeed` (0.98) of the LOWEST seed's score, so the top direct hits keep their places. A neighbor
   the query matched none of the words of is `graph.linkedOnly` (`search_notes` marks it `linkedFrom` + `via`); a

@@ -1116,14 +1116,14 @@ describe("review round 2", () => {
     }
   });
 
-  it("6: a legacy approval named Untitled by its text is found by that name", async () => {
+  it("6: a legacy approval (no stored name) is no link target, by any name its text gives (#244)", async () => {
     const f = await publishedOnly();
-    const seed = await f.add("Partner pricing", "# Partner pricing\n\nSilver partners get a 12% margin. See [[Untitled]].\n");
+    const seed = await f.add("Partner pricing", "# Partner pricing\n\nSilver partners get a 12% margin. See [[Untitled]] and [[Old note]].\n");
     const plain = await f.add("Old note", "Just some words with no heading.\n");
     await pool.query("UPDATE note_approvals SET rel_path = NULL WHERE doc_id = $1", [plain]);
     const pages = (await searchAs(f, f.member, "silver partners margin")).pages;
     expect(pages[0].docId).toBe(seed);
-    expect(pages.find((p) => p.docId === plain)?.graph).toMatchObject({ fromDocId: seed, via: "link" });
+    expect(pages.find((p) => p.docId === plain)?.graph).toBeUndefined();
   });
 });
 
@@ -1562,8 +1562,84 @@ describe("#243 follow-ups", () => {
     // In a folder, so only its file name (not its full path) answers [[Manual]].
     const manual = await f.note("Docs/Manual.md", "# Manual\n\nHow it works.\n");
     const seed = await f.note("Hub.md", "# Hub\n\nSee [[Untitled]] and [[Manual]].\n");
-    // Untitled is crowded (17 legacy approvals have that name); Manual is not.
+    // Legacy approvals (no stored name) are no link targets: Untitled reaches nothing and never crowds Manual.
     expect(await hop(f, seed, "Hub.md")).toEqual([{ docId: manual, fromDocId: seed, via: "link" }]);
+  });
+
+  it("R1 P1: legacy approvals mentioning a name in their text never stop it resolving", async () => {
+    const f = await publishedOnly();
+    const legacy: string[] = [];
+    for (let i = 1; i <= LINK_CANDIDATES_PER_NAME + 1; i++) legacy.push(await f.add(`Old ${i}`, `Plain words ${i}. See the Manual.\n`));
+    await pool.query("UPDATE note_approvals SET rel_path = NULL WHERE doc_id = ANY($1::text[])", [legacy]);
+    const manual = await f.note("Docs/Manual.md", "# Manual\n\nHow it works.\n");
+    const seed = await f.note("Hub.md", "# Hub\n\nSee [[Manual]].\n");
+    expect(await hop(f, seed, "Hub.md")).toEqual([{ docId: manual, fromDocId: seed, via: "link" }]);
+  });
+
+  it("R1 P1: an unpublished rename never changes what a published-only reader's links reach", async () => {
+    const f = await publishedOnly();
+    // 18 legacy approvals (no stored name) whose text mentions "pricing"; the target is named Pricing by its heading.
+    const others: string[] = [];
+    for (let i = 1; i <= LINK_CANDIDATES_PER_NAME + 1; i++) {
+      others.push(await f.add(`B ${String(i).padStart(2, "0")}`, `# Other ${i}\n\nAbout pricing ${i}.\n`));
+    }
+    const target = await f.add("A target", "# Pricing\n\nThe price list.\n");
+    await pool.query("UPDATE note_approvals SET rel_path = NULL WHERE doc_id = ANY($1::text[])", [[...others, target]]);
+    const seed = await f.add("Hub", "# Hub\n\nSee [[Knowledge base/Pricing]].\n");
+    const before = await hop(f, seed, "Knowledge base/Hub.md", "published");
+    // A draft rename the reader cannot see moves the target's live file name to the end.
+    await pool.query("UPDATE notes SET rel_path = 'Knowledge base/zz target.md' WHERE id = $1", [target]);
+    const after = await hop(f, seed, "Knowledge base/Hub.md", "published");
+    expect(after).toEqual(before);
+    // A page whose approval predates stored names is no link target by name at all.
+    expect(before).toEqual([]);
+  });
+
+  it("R1 P2: legacy approvals cost nothing per linked name", async () => {
+    const f = await publishedOnly();
+    const kb = (await pool.query("SELECT folder_id FROM knowledge_bases WHERE vault_id = $1", [f.vault])).rows[0].folder_id as string;
+    const COPIES = 2_000;
+    const names = Array.from({ length: 50 }, (_, i) => `name${i}`);
+    const { rows } = await pool.query<{ id: string }>(
+      `WITH x AS (SELECT g, gen_random_uuid()::text AS id FROM generate_series(1, $3::int) g),
+       n AS (INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by)
+             SELECT x.id, $1, $4, NULL, 'Knowledge base/L' || x.g || '.md', x.id, $2 FROM x RETURNING id)
+       INSERT INTO note_approvals (doc_id, vault_id, revision, content, rel_path)
+       SELECT n.id, $1, 'r', $5, NULL FROM n RETURNING doc_id AS id`,
+      [f.vault, f.owner.userId, COPIES, kb, `Every name: ${names.join(" ")}.`],
+    );
+    const seed = await f.note("Hub.md", `# Hub\n\n${names.map((n) => `[[${n}]]`).join(" ")}\n`);
+    const { live } = await chunkReadingsFor(f.member.userId, f.vault);
+    // Rows every plan node looked at (kept + filtered out) × loops, over the published-only lookup.
+    let examined = 0;
+    const walk = (node: any) => {
+      examined += (Number(node["Actual Rows"] ?? 0) + Number(node["Rows Removed by Filter"] ?? 0)) * Number(node["Actual Loops"] ?? 1);
+      for (const child of node.Plans ?? []) walk(child);
+    };
+    const db = {
+      query: async (text: string, params?: unknown[]) => {
+        if (/note_approvals/.test(text) && /row_number\(\)/.test(text)) {
+          const res = await pool.query(`EXPLAIN (ANALYZE, FORMAT JSON) ${text}`, params as unknown[]);
+          walk((res.rows[0] as any)["QUERY PLAN"][0].Plan);
+        }
+        return pool.query(text, params as unknown[]);
+      },
+    } as unknown as typeof pool;
+    const out = await expandOneHop({
+      vaultId: f.vault,
+      seeds: [{ docId: seed, access: "live", reading: "live", relPath: "Hub.md" }],
+      live,
+      approved: new Set(rows.map((r) => r.id)),
+      relevance: new Map(),
+      perSeed: GRAPH.perSeed,
+      max: GRAPH.max,
+      publishFace: publishedFace,
+      db,
+    });
+    expect(out).toEqual([]);
+    expect(examined, "rows examined").toBeGreaterThan(0);
+    // One pass over the pages, never pages × names (2000 × 50 = 100 000).
+    expect(examined, "rows examined").toBeLessThanOrEqual(10 * COPIES);
   });
 
   it("6: the candidate lookup's work does not multiply by the links that share a file name", async () => {
