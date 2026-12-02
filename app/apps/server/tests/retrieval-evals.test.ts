@@ -108,6 +108,18 @@ const FLOORS: Record<EntryPoint, { recall10: number; mrr: number; citeSupport?: 
   vectors: { recall10: 0.69, mrr: 0.49 },
 };
 
+/**
+ * The linked questions on their own (#203), so a regression there cannot hide
+ * behind a gain elsewhere in the aggregate: recall@10 allows one missed fact
+ * of the eight, MRR the recorded baseline (web 0.52, MCP and Ask 0.53) less
+ * about half a question.
+ */
+const LINKED_FLOORS: Partial<Record<EntryPoint, { recall10: number; mrr: number }>> = {
+  web: { recall10: 0.87, mrr: 0.45 },
+  mcp: { recall10: 0.87, mrr: 0.46 },
+  ask: { recall10: 0.87, mrr: 0.46 },
+};
+
 function serverWithNoLiveDocs(): Server<SyncContext> {
   return { hocuspocus: { documents: new Map() } } as unknown as Server<SyncContext>;
 }
@@ -443,6 +455,13 @@ describe("retrieval evals", () => {
         if (floor.citeSupport !== undefined) {
           expect(s.citeSupport ?? 0, `${s.entry} cite support fell below its baseline floor`).toBeGreaterThanOrEqual(floor.citeSupport);
         }
+        const linkedFloor = LINKED_FLOORS[s.entry];
+        if (linkedFloor) {
+          const linked = rows.filter((r) => r.entry === s.entry && r.question.kind === "linked");
+          const avg = (f: (r: Scored) => number) => linked.reduce((a, r) => a + f(r), 0) / linked.length;
+          expect(avg((r) => r.r10), `${s.entry} linked recall@10 fell below its floor`).toBeGreaterThanOrEqual(linkedFloor.recall10);
+          expect(avg((r) => r.rr), `${s.entry} linked MRR fell below its floor`).toBeGreaterThanOrEqual(linkedFloor.mrr);
+        }
       }
     },
     SLOW,
@@ -453,8 +472,10 @@ describe("retrieval evals", () => {
       // Each signal alone at a trial weight (the default's when it has one), so a signal kept at 0 is still measured.
       const TRIAL: SignalWeights = { verified: 0.002, stale: 0.002, feedback: 0.002, usage: 0.002, structure: 0.001, recency: 0.003 };
       const only = (k: keyof SignalWeights): SignalWeights => ({ ...NO_SIGNALS, [k]: DEFAULT_SIGNAL_WEIGHTS[k] || TRIAL[k] });
-      const configs: Array<{ name: string; graph: GraphTuning | null; weights: SignalWeights }> = [
-        { name: "graph off, no signals (#202)", graph: null, weights: NO_SIGNALS },
+      const configs: Array<{ name: string; graph: GraphTuning | null; weights: SignalWeights; tieRanks?: boolean }> = [
+        // The true #202 ranking: no graph, no signals, positional page ranks.
+        { name: "#202 baseline", graph: null, weights: NO_SIGNALS, tieRanks: false },
+        { name: "graph off, no signals", graph: null, weights: NO_SIGNALS },
         { name: "graph below its own seed, no signals", graph: { ...GRAPH, belowAllSeeds: false }, weights: NO_SIGNALS },
         { name: "graph below all seeds, no signals", graph: { ...GRAPH, belowAllSeeds: true }, weights: NO_SIGNALS },
         ...(Object.keys(NO_SIGNALS) as Array<keyof SignalWeights>).map((k) => ({ name: `graph + ${k}`, graph: GRAPH, weights: only(k) })),
@@ -470,7 +491,7 @@ describe("retrieval evals", () => {
       const dump: Record<string, Array<{ id: string; entry: string; rr: number; top: string[] }>> = {};
       try {
         for (const c of configs) {
-          setRetrievalTuning({ graph: c.graph, weights: c.weights });
+          setRetrievalTuning({ graph: c.graph, weights: c.weights, tieRanks: c.tieRanks ?? true });
           const rows: Scored[] = [];
           for (const q of GOLD) {
             // Many configs over one minute would exhaust the MCP read budget (calls per minute): age this run's calls.

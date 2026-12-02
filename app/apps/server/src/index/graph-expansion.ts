@@ -17,25 +17,37 @@ import { parseWikilinks } from "./indexer.js";
  *     hidden kind), so an unreadable namesake or target is never reached and
  *     never says it exists.
  *
- * Published-only readings never see the draft:
+ * A seed's links are those of the text the caller is SERVED of it:
  *
- *   - a seed the caller may read only as published follows the links of its
- *     CURRENT APPROVAL's text, never `note_links` / `note_relationships`
- *     (both are derived from the live draft);
+ *   - a seed searched in its approved reading (a published-only page, or an
+ *     approved-first search of a page with an approval: the Ask and agents)
+ *     follows its CURRENT APPROVAL's text, never `note_links` /
+ *     `note_relationships`, which are derived from the live draft;
  *   - a published-only neighbor is matched by the name it was approved under
- *     (`publishedFace`), its identity by its approved text's
- *     `noam_document_id`, and it must have an approval.
+ *     (`publishedFace`) and its identity by its approved text's
+ *     `noam_document_id`, never its draft's, and it must have an approval; so
+ *     an unpublished rename or a draft claiming its id moves nothing.
  *
- * Bounded: at most `perSeed` neighbors per seed, those the query already
- * matched first, then in link order.
+ * Bounded before the work is done: a seed's links are read off the first
+ * {@link LINK_SCAN_CHARS} of its text, at most {@link MAX_EDGES_PER_SEED} of
+ * each kind in order, so a hub with thousands of links costs what a page with
+ * fifty does; then at most `perSeed` neighbors per seed, those the query
+ * already matched first, then in link order.
  */
 
 type Queryable = Pick<pg.Pool, "query">;
 
+/** How much of a seed's text its links are read from. */
+export const LINK_SCAN_CHARS = 20_000;
+/** Links (and, separately, relationships) of one seed that are resolved at all. */
+export const MAX_EDGES_PER_SEED = 50;
+
 export interface GraphSeed {
   docId: string;
-  /** `published` = follow the approved text's links only. */
+  /** `published` = the caller may read only its approved text. */
   access: "live" | "published";
+  /** The reading the caller is served: `approved` = follow the approved text's links only. */
+  reading: "live" | "approved";
   /** Its path as the caller sees it: of two pages with the linked name, the nearer one is meant. */
   relPath: string;
 }
@@ -114,59 +126,63 @@ export function resolveLinkKeys(
   return out;
 }
 
-/** Each seed's edges, in link order, from the text the caller may read of it. */
+/** Each seed's edges, in link order, from the text the caller is served of it (bounded, see the module comment). */
 async function seedEdges(db: Queryable, vaultId: string, seeds: GraphSeed[]): Promise<Map<string, Edge[]>> {
   const out = new Map<string, Edge[]>(seeds.map((s) => [s.docId, []]));
-  const liveIds = seeds.filter((s) => s.access === "live").map((s) => s.docId);
-  const publishedIds = seeds.filter((s) => s.access === "published").map((s) => s.docId);
+  const liveIds = seeds.filter((s) => s.reading === "live").map((s) => s.docId);
+  const approvedIds = seeds.filter((s) => s.reading === "approved").map((s) => s.docId);
   if (liveIds.length > 0) {
-    // The live draft's edges: the indexer's `note_links` and `note_relationships`.
-    // Link order = first appearance in the indexed text, so fan-out keeps the
-    // links a page leads with.
-    const [{ rows: links }, { rows: rels }] = await Promise.all([
-      db.query<{ from_doc: string; to_title: string; at: number | null }>(
-        `SELECT l.from_doc, l.to_title,
-                nullif(strpos(ni.content, '[[' || l.to_title), 0) AS at
-           FROM note_links l
-           LEFT JOIN note_index ni ON ni.doc_id = l.from_doc
-          WHERE l.vault_id = $1 AND l.from_doc = ANY($2::text[])`,
-        [vaultId, liveIds],
+    // The live text's edges: its first links, in order, as `note_links` holds
+    // them (the indexer's parse of the same text), and its first relationships.
+    const [{ rows: heads }, { rows: rels }] = await Promise.all([
+      db.query<{ doc_id: string; head: string }>(
+        `SELECT doc_id, left(content, $3) AS head FROM note_index WHERE vault_id = $1 AND doc_id = ANY($2::text[])`,
+        [vaultId, liveIds, LINK_SCAN_CHARS],
       ),
       db.query<{ from_doc: string; target_document_id: string }>(
-        `SELECT from_doc, target_document_id FROM note_relationships
-          WHERE vault_id = $1 AND from_doc = ANY($2::text[])
-          ORDER BY from_doc, relationship_id, value_order`,
-        [vaultId, liveIds],
+        `SELECT from_doc, target_document_id FROM (
+           SELECT from_doc, target_document_id, relationship_id, value_order,
+                  row_number() OVER (PARTITION BY from_doc ORDER BY relationship_id, value_order) AS rn
+             FROM note_relationships WHERE vault_id = $1 AND from_doc = ANY($2::text[])
+         ) r WHERE rn <= $3 ORDER BY from_doc, relationship_id, value_order`,
+        [vaultId, liveIds, MAX_EDGES_PER_SEED],
       ),
     ]);
+    const firstLinks = new Map(heads.map((h) => [h.doc_id, parseWikilinks(h.head).slice(0, MAX_EDGES_PER_SEED)]));
+    const titles = [...new Set([...firstLinks.values()].flat())];
+    const { rows: indexed } = titles.length === 0 ? { rows: [] } : await db.query<{ from_doc: string; to_title: string }>(
+      `SELECT from_doc, to_title FROM note_links WHERE vault_id = $1 AND from_doc = ANY($2::text[]) AND to_title = ANY($3::text[])`,
+      [vaultId, liveIds, titles],
+    );
+    const known = new Set(indexed.map((r) => `${r.from_doc}\u0000${r.to_title}`));
     for (const r of rels) out.get(r.from_doc)!.push({ kind: "relationship", key: r.target_document_id });
-    links.sort((a, b) => (a.at ?? Number.MAX_SAFE_INTEGER) - (b.at ?? Number.MAX_SAFE_INTEGER) || (a.to_title < b.to_title ? -1 : 1));
-    for (const l of links) out.get(l.from_doc)!.push({ kind: "link", key: linkKey(l.to_title) });
+    for (const [docId, list] of firstLinks) {
+      for (const t of list) if (known.has(`${docId}\u0000${t}`)) out.get(docId)!.push({ kind: "link", key: linkKey(t) });
+    }
   }
-  if (publishedIds.length > 0) {
-    // The approved text's edges only: the draft's links are not this reader's.
-    const { rows } = await db.query<{ doc_id: string; content: string }>(
-      `SELECT DISTINCT ON (doc_id) doc_id, content FROM note_approvals
+  if (approvedIds.length > 0) {
+    // The approved text's edges only: the draft's links are not what this caller is served.
+    const { rows } = await db.query<{ doc_id: string; head: string }>(
+      `SELECT DISTINCT ON (doc_id) doc_id, left(content, $2) AS head FROM note_approvals
         WHERE doc_id = ANY($1::text[]) ORDER BY doc_id, id DESC`,
-      [publishedIds],
+      [approvedIds, LINK_SCAN_CHARS],
     );
     for (const r of rows) {
       const edges = out.get(r.doc_id)!;
-      for (const rel of parseKnowledgeMarkdown(r.content).relationships) {
+      for (const rel of parseKnowledgeMarkdown(r.head).relationships.slice(0, MAX_EDGES_PER_SEED)) {
         edges.push({ kind: "relationship", key: rel.targetDocumentId });
       }
-      for (const t of parseWikilinks(r.content)) edges.push({ kind: "link", key: linkKey(t) });
+      for (const t of parseWikilinks(r.head).slice(0, MAX_EDGES_PER_SEED)) edges.push({ kind: "link", key: linkKey(t) });
     }
   }
   return out;
 }
 
 /**
- * The pages each searchable page is known by, as THIS caller sees it: a live
- * page by its live path and title, a published-only page by the name it was
- * approved under (`publishFace`). Only pages whose live path or title could
- * match one of `keys` are read (a published-only page renamed since its
- * approval is simply not found under either name: fail closed).
+ * The pages each link key could name, as THIS caller sees them: a page it
+ * reads live by its live path and title; a published-only page by the name it
+ * was approved under (`publishFace`), looked up by that name, so an
+ * unpublished rename neither hides it nor lets another page take its name.
  */
 async function candidateFaces(
   db: Queryable,
@@ -176,48 +192,54 @@ async function candidateFaces(
   approved: ReadonlySet<string>,
   publishFace: (liveRelPath: string, approvedRelPath: string | null, approvedHead: string | null) => NameFace,
 ): Promise<Map<string, NameFace>> {
-  const pool = [...live, ...approved];
-  if (keys.length === 0 || pool.length === 0) return new Map();
-  const bases = keys.map((k) => k.split("/").pop() ?? k);
-  const { rows } = await db.query<{
-    id: string;
-    rel_path: string;
-    title: string;
-    approved_rel_path: string | null;
-    approved_head: string | null;
-  }>(
-    `SELECT n.id, n.rel_path,
-            COALESCE(n.title, regexp_replace(regexp_replace(n.rel_path, '^.*/', ''), '\\.[^.]+$', '')) AS title,
-            ap.rel_path AS approved_rel_path,
-            CASE WHEN ap.rel_path IS NULL THEN left(ap.content, 8000) END AS approved_head
-       FROM notes n
-       LEFT JOIN LATERAL (
-         SELECT a.rel_path, a.content FROM note_approvals a
-          WHERE a.doc_id = n.id AND n.id = ANY($5::text[]) ORDER BY a.id DESC LIMIT 1
-       ) ap ON true
-      WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
-        AND (lower(regexp_replace(n.rel_path, '\\.md$', '', 'i')) = ANY($3::text[])
-             OR lower(regexp_replace(regexp_replace(n.rel_path, '^.*/', ''), '\\.[^.]+$', '')) = ANY($4::text[])
-             OR lower(COALESCE(n.title, '')) = ANY($3::text[]))`,
-    [vaultId, pool, keys, bases, [...approved]],
-  );
   const out = new Map<string, NameFace>();
-  for (const r of rows) {
-    if (approved.has(r.id)) {
-      // Never approved: not a page this reader has.
-      if (r.approved_rel_path === null && r.approved_head === null) continue;
-      out.set(r.id, publishFace(r.rel_path, r.approved_rel_path, r.approved_head));
-    } else {
-      out.set(r.id, { relPath: r.rel_path, title: r.title });
-    }
-  }
+  if (keys.length === 0) return out;
+  const bases = [...new Set(keys.map((k) => k.split("/").pop() ?? k))];
+  const stemSql = (col: string) => `lower(regexp_replace(regexp_replace(${col}, '^.*/', ''), '\\.[^.]+$', ''))`;
+  const [liveRows, approvedRows] = await Promise.all([
+    live.size === 0 ? { rows: [] } : db.query<{ id: string; rel_path: string; title: string }>(
+      `SELECT n.id, n.rel_path,
+              COALESCE(n.title, regexp_replace(regexp_replace(n.rel_path, '^.*/', ''), '\\.[^.]+$', '')) AS title
+         FROM notes n
+        WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
+          AND (lower(regexp_replace(n.rel_path, '\\.md$', '', 'i')) = ANY($3::text[])
+               OR ${stemSql("n.rel_path")} = ANY($4::text[])
+               OR lower(COALESCE(n.title, '')) = ANY($3::text[]))`,
+      [vaultId, [...live], keys, bases],
+    ),
+    approved.size === 0 ? { rows: [] } : db.query<{
+      id: string;
+      rel_path: string;
+      approved_rel_path: string | null;
+      approved_head: string | null;
+    }>(
+      // By the approved name: the approval's file name, or for an approval that
+      // recorded none, a name its approved text could give (exact match below).
+      `SELECT n.id, n.rel_path, ap.rel_path AS approved_rel_path,
+              CASE WHEN ap.rel_path IS NULL THEN left(ap.content, 8000) END AS approved_head
+         FROM notes n
+         JOIN LATERAL (
+           SELECT a.rel_path, a.content FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
+         ) ap ON true
+        WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
+          AND ((ap.rel_path IS NOT NULL AND ${stemSql("ap.rel_path")} = ANY($3::text[]))
+               OR (ap.rel_path IS NULL
+                   AND EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE strpos(lower(left(ap.content, 8000)), k) > 0)))`,
+      [vaultId, [...approved], bases],
+    ),
+  ]);
+  for (const r of liveRows.rows) out.set(r.id, { relPath: r.rel_path, title: r.title });
+  for (const r of approvedRows.rows) out.set(r.id, publishFace(r.rel_path, r.approved_rel_path, r.approved_head));
   return out;
 }
 
 /**
  * Typed relationship targets: a document id names a page only when exactly
- * one searchable page carries it (`query.ts traversalCandidates`' rule). A
- * published-only target must carry it in its APPROVED text too.
+ * one searchable page carries it (`query.ts traversalCandidates`' rule),
+ * counting each page by the text the caller may read of it: a live page by
+ * its indexed identity, a published-only page by its CURRENT APPROVAL's
+ * `noam_document_id`, so a draft that adds, drops or copies one changes
+ * nothing for that reader.
  */
 async function resolveDocumentIds(
   db: Queryable,
@@ -226,27 +248,31 @@ async function resolveDocumentIds(
   live: ReadonlySet<string>,
   approved: ReadonlySet<string>,
 ): Promise<Map<string, string>> {
-  const pool = [...live, ...approved];
-  if (documentIds.length === 0 || pool.length === 0) return new Map();
-  const { rows } = await db.query<{ document_id: string; doc_id: string }>(
-    `SELECT document_id, min(doc_id) AS doc_id FROM note_knowledge_identities
-      WHERE vault_id = $1 AND doc_id = ANY($2::text[]) AND document_id = ANY($3::text[])
-      GROUP BY document_id HAVING count(*) = 1`,
-    [vaultId, pool, documentIds],
-  );
-  const out = new Map(rows.map((r) => [r.document_id, r.doc_id]));
-  const published = rows.filter((r) => approved.has(r.doc_id)).map((r) => r.doc_id);
-  if (published.length > 0) {
-    const { rows: ap } = await db.query<{ doc_id: string; content: string }>(
-      `SELECT DISTINCT ON (doc_id) doc_id, content FROM note_approvals
-        WHERE doc_id = ANY($1::text[]) ORDER BY doc_id, id DESC`,
-      [published],
-    );
-    const approvedIdentity = new Map(ap.map((r) => [r.doc_id, parseKnowledgeMarkdown(r.content).documentId]));
-    for (const [documentId, docId] of out) {
-      if (approved.has(docId) && approvedIdentity.get(docId) !== documentId) out.delete(documentId);
-    }
+  if (documentIds.length === 0) return new Map();
+  const [liveRows, approvedRows] = await Promise.all([
+    live.size === 0 ? { rows: [] } : db.query<{ document_id: string; doc_id: string }>(
+      `SELECT document_id, doc_id FROM note_knowledge_identities
+        WHERE vault_id = $1 AND doc_id = ANY($2::text[]) AND document_id = ANY($3::text[])`,
+      [vaultId, [...live], documentIds],
+    ),
+    approved.size === 0 ? { rows: [] } : db.query<{ doc_id: string; head: string }>(
+      `SELECT n.id AS doc_id, left(ap.content, 8000) AS head
+         FROM notes n
+         JOIN LATERAL (SELECT a.content FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1) ap ON true
+        WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
+          AND EXISTS (SELECT 1 FROM unnest($3::text[]) d WHERE strpos(left(ap.content, 8000), d) > 0)`,
+      [vaultId, [...approved], documentIds],
+    ),
+  ]);
+  const holders = new Map<string, Set<string>>();
+  const hold = (documentId: string, docId: string) => holders.set(documentId, (holders.get(documentId) ?? new Set()).add(docId));
+  for (const r of liveRows.rows) hold(r.document_id, r.doc_id);
+  for (const r of approvedRows.rows) {
+    const documentId = parseKnowledgeMarkdown(r.head).documentId;
+    if (documentId && documentIds.includes(documentId)) hold(documentId, r.doc_id);
   }
+  const out = new Map<string, string>();
+  for (const [documentId, docs] of holders) if (docs.size === 1) out.set(documentId, [...docs][0]!);
   return out;
 }
 

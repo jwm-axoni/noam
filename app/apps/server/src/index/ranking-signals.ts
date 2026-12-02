@@ -118,9 +118,12 @@ export async function readSignals(opts: {
   /** Pages the caller reads live: the only ones whose links count toward structure. */
   live: ReadonlySet<string>;
   weights: SignalWeights;
+  /** The moment usage and recency are judged at (epoch ms; default now). */
+  now?: number;
   db: Queryable;
 }): Promise<Map<string, PageSignals>> {
   const { db, pages, weights: w } = opts;
+  const now = new Date(opts.now ?? Date.now());
   const out = new Map<string, PageSignals>(
     pages.map((p) => [p.docId, { verified: 0, stale: 0, feedback: 0, usage: 0, structure: 0, recency: 0 }]),
   );
@@ -179,11 +182,11 @@ export async function readSignals(opts: {
     tasks.push(
       db
         .query<{ doc_id: string; v: number }>(
-          `SELECT doc_id, sum(views * exp(-(current_date - day) / 90.0))::float8 AS v
+          `SELECT doc_id, sum(views * exp(-($3::timestamptz::date - day) / 90.0))::float8 AS v
              FROM page_view_days
-            WHERE vault_id = $1 AND doc_id = ANY($2::text[]) AND day > current_date - 180
+            WHERE vault_id = $1 AND doc_id = ANY($2::text[]) AND day > $3::timestamptz::date - 180
             GROUP BY doc_id`,
-          [opts.vaultId, ids],
+          [opts.vaultId, ids, now],
         )
         .then(({ rows }) => {
           for (const r of rows) out.get(r.doc_id)!.usage = Math.min(1, Math.log1p(r.v) / Math.log1p(100));
@@ -237,11 +240,11 @@ export async function readSignals(opts: {
       db
         .query<{ doc_id: string; age_days: number | null }>(
           `SELECT n.id AS doc_id,
-                  extract(epoch FROM now() - CASE WHEN n.id = ANY($2::text[])
+                  extract(epoch FROM $3::timestamptz - CASE WHEN n.id = ANY($2::text[])
                     THEN (SELECT a.approved_at FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1)
                     ELSE COALESCE(n.last_edited_at, n.updated_at) END)::float8 / 86400 AS age_days
              FROM notes n WHERE n.id = ANY($1::text[])`,
-          [ids, publishedIds],
+          [ids, publishedIds, now],
         )
         .then(({ rows }) => {
           for (const r of rows) if (r.age_days !== null) out.get(r.doc_id)!.recency = Math.exp(-Math.max(0, r.age_days) / 30);

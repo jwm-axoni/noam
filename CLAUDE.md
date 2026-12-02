@@ -1363,22 +1363,36 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   holds link-valued properties too) and typed relationships (`note_relationships`), at most `perSeed` (3) per seed
   and `max` (6) per search, the query's own matches first (`index/graph-expansion.ts`). A neighbor is resolved
   ONLY among the pages the search runs over (after every gate, hidden kind and web operator), so an unreadable
-  target is never reached; of two pages with the linked name, the one nearest the linking page; a published-only
-  seed follows its current approval's links only, and a published-only neighbor is matched by its approved name
-  and needs an approval. The neighbors are one more fused RRF list, each capped at `belowSeed` (0.98) of the
-  LOWEST seed's score, so the top direct hits keep their places (`search_notes` marks a neighbor `linkedFrom` +
-  `via`); the Ask takes up to `ASK_LINKED_BEYOND_K` (3) neighbors ON TOP of its six direct sources
-  (`hybridSearch` `neighborsBeyondK`), since in its six slots a neighbor cost a multi-page answer its second page.
+  target is never reached; of two pages with the linked name, the one nearest the linking page. A seed's links
+  come from the text the caller is SERVED of it: a seed searched in its approved reading (published-only, or
+  approved-first for MCP and the Ask) follows its current approval's links only, never `note_links` /
+  `note_relationships` (the draft's); a published-only neighbor is looked up and matched by its approved name, its
+  identity is its approval's `noam_document_id` (uniqueness counted the same way), and it needs an approval, so an
+  unpublished rename or a draft claiming an id moves nothing for that reader. The work is bounded before it is
+  done: links are read off the first `LINK_SCAN_CHARS` (20 000) of a seed's text, at most `MAX_EDGES_PER_SEED`
+  (50) links and 50 relationships per seed. The neighbors are one more fused RRF list, each capped at `belowSeed`
+  (0.98) of the LOWEST seed's score, so the top direct hits keep their places (`search_notes` marks a neighbor
+  `linkedFrom` + `via`); the Ask takes up to `ASK_LINKED_BEYOND_K` (3) neighbors ON TOP of its six direct sources
+  (`hybridSearch` `neighborsBeyondK`, `topK`: neighbors never count toward k and any past the three are left out),
+  since in its six slots a neighbor cost a multi-page answer its second page.
   Then the ranking signals (`index/ranking-signals.ts`): helpful votes, views (180 days, decayed over 90) and recency
   for time questions only (a published-only page by its approval's time) are on; `verified` (approved text served), `stale` and `structure` (inbound links from pages the caller reads live) are
   implemented and tested but weighted 0, because the ablation found each cost a kind of question
   (`DEFAULT_SIGNAL_WEIGHTS`). Workspace-wide aggregates over pages already retrieved, a multiplier within
-  ±`SIGNAL_CAP` (0.5%), so they only break near-ties; page ranks are competition ranks, so a true tie stays one. MCP
+  ±`SIGNAL_CAP` (0.5%), so they only break near-ties; page ranks are competition ranks, so a true tie stays one.
+  Signals are judged at one moment per search (`hybridSearch` `now`): the web search cursor carries it (`n`), so
+  recency's decay between requests never drops a row below its own cursor. MCP
   `query_knowledge` takes `near` (≤ 1000 chars): its candidates are what `search_notes` would rank for that text
-  inside the tool's readable set (same search set, `mcpQueryEmbedCheck` with tool `query_knowledge`, graph,
-  signals; `QUERY_KNOWLEDGE_NEAR_K` 200), then `where` / `traverse` / `text` narrow them and results come in rank
-  order (a cursor binds to that order); `parseKnowledgeArgs` refuses `near` for every other caller (the HTTP
-  `knowledge/query` route, factory selectors). Ablation: `RETRIEVAL_EVAL_ABLATION=1 pnpm run eval:retrieval`.
+  inside the tool's readable set, i.e. pages read LIVE only (a published-only knowledge base page is not in it, as
+  for every `query_knowledge` filter, since its property filters and evidence read the live text; the tool
+  description says so), with the same search set, `mcpQueryEmbedCheck` with tool `query_knowledge`, graph and
+  signals (`QUERY_KNOWLEDGE_NEAR_K` 200); then `where` / `traverse` / `text` narrow them and results come in rank
+  order. A `near` cursor carries a hash of the ranking (its mode and order) and the moment it was judged at
+  (`rankHash`, `rankAt`): another ranking (a run tainted by page one now searching keyword-only, a vote that broke
+  a tie) is `cursor_expired`, never a skipped or repeated row. `parseKnowledgeArgs` refuses `near` for every other
+  caller (the HTTP `knowledge/query` route, factory selectors). Ablation: `RETRIEVAL_EVAL_ABLATION=1 pnpm run
+  eval:retrieval` (its `#202 baseline` row also turns competition ranks off, `setRetrievalTuning` `tieRanks`), and
+  the eval holds a separate floor for the linked questions (`LINKED_FLOORS`).
   Proofs: `tests/graph-retrieval.test.ts`.
   **Saved filters** (migration 052; `filters/`, `http/routes/filters.ts`; the web's Filters group and window
   are its UI). `saved_filters` holds a person's own filters per (vault, user): a name (1–60, unique per person

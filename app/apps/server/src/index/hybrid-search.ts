@@ -178,8 +178,11 @@ const SIGNAL_DEPTH = 100;
 interface RetrievalTuning {
   graph: GraphTuning | null;
   weights: SignalWeights;
+  /** Equal chunk scores share a page rank (#203); false = #202's positional ranks, for the eval's baseline. */
+  tieRanks: boolean;
 }
-let tuning: RetrievalTuning = { graph: GRAPH, weights: DEFAULT_SIGNAL_WEIGHTS };
+const DEFAULT_TUNING: RetrievalTuning = { graph: GRAPH, weights: DEFAULT_SIGNAL_WEIGHTS, tieRanks: true };
+let tuning: RetrievalTuning = DEFAULT_TUNING;
 
 /**
  * Evals only: replace graph expansion's bounds (`null` = off) or the signal
@@ -187,7 +190,7 @@ let tuning: RetrievalTuning = { graph: GRAPH, weights: DEFAULT_SIGNAL_WEIGHTS };
  * `undefined` restores the defaults.
  */
 export function setRetrievalTuning(t: Partial<RetrievalTuning> | undefined): void {
-  tuning = { graph: GRAPH, weights: DEFAULT_SIGNAL_WEIGHTS, ...(t ?? {}) };
+  tuning = { ...DEFAULT_TUNING, ...(t ?? {}) };
 }
 
 const rrf = (rank: number | null | undefined) => (rank ? 1 / (RRF_K + rank) : 0);
@@ -203,7 +206,7 @@ function pageRanks(hits: ChunkSearchHit[]): Map<string, number> {
   let last: { score: number; rank: number } | null = null;
   for (const h of hits) {
     if (out.has(h.docId)) continue;
-    const rank: number = last && h.score === last.score ? last.rank : out.size + 1;
+    const rank: number = tuning.tieRanks && last && h.score === last.score ? last.rank : out.size + 1;
     out.set(h.docId, rank);
     last = { score: h.score, rank };
   }
@@ -234,6 +237,8 @@ export async function hybridSearch(opts: {
   neighborsBeyondK?: number;
   /** Capped ranking-signal adjustments (see the module comment). */
   signals?: boolean;
+  /** The moment the signals are judged at (epoch ms; default now): a pager pins it so pages hold still. */
+  now?: number;
   factory?: EmbedderFactory;
   strategy?: "auto" | VectorStrategy;
   exactScanMaxDocs?: number;
@@ -404,15 +409,28 @@ export async function hybridSearch(opts: {
   };
 }
 
-/** The first `k` pages, where up to `beyond` graph neighbors ranked among them do not count toward `k`. */
-function topK(ranked: HybridPage[], k: number, beyond: number): HybridPage[] {
+/**
+ * The first `k` pages. With `beyond`, graph neighbors never count toward `k`:
+ * the first `k` direct hits are always kept, plus up to `beyond` neighbors
+ * ranked before the k-th of them; any further neighbor is left out, never
+ * given a direct hit's place.
+ */
+export function topK(ranked: HybridPage[], k: number, beyond: number): HybridPage[] {
   if (beyond <= 0) return ranked.slice(0, k);
   const out: HybridPage[] = [];
-  let free = 0;
+  let direct = 0;
+  let linked = 0;
   for (const p of ranked) {
-    if (out.length - free >= k) break;
+    if (direct >= k) break;
+    if (p.graph) {
+      if (linked < beyond) {
+        out.push(p);
+        linked++;
+      }
+      continue;
+    }
     out.push(p);
-    if (p.graph && free < beyond) free++;
+    direct++;
   }
   return out;
 }
@@ -426,7 +444,7 @@ const byScore = (a: HybridPage, b: HybridPage) => b.score - a.score || (a.docId 
  */
 async function graphAndSignals(input: {
   pages: HybridPage[];
-  opts: { orgId: string; vaultId: string; approvedFirst?: boolean; graph?: boolean; signals?: boolean };
+  opts: { orgId: string; vaultId: string; approvedFirst?: boolean; graph?: boolean; signals?: boolean; now?: number };
   live: Set<string>;
   approvedOnly: Set<string>;
   query: string;
@@ -445,7 +463,8 @@ async function graphAndSignals(input: {
   const seedFaces = seeds.length === 0 ? new Map<string, { relPath: string }>() : await pageFaces(seeds, db);
   const neighbors = seeds.length === 0 ? [] : await expandOneHop({
     vaultId: opts.vaultId,
-    seeds: seeds.map((p) => ({ docId: p.docId, access: p.access, relPath: seedFaces.get(p.docId)?.relPath ?? "" })),
+    // Its links are read off the text the caller is served of it: the approved reading's for an approved one.
+    seeds: seeds.map((p) => ({ docId: p.docId, access: p.access, reading: p.reading, relPath: seedFaces.get(p.docId)?.relPath ?? "" })),
     live: input.live,
     approved: input.approvedOnly,
     relevance,
@@ -495,6 +514,7 @@ async function graphAndSignals(input: {
       }),
       live: input.live,
       weights,
+      now: opts.now,
       db,
     });
     for (const [id, s] of signals) factor.set(id, signalFactor(s, weights));

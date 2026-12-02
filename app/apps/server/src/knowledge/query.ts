@@ -70,6 +70,15 @@ interface CursorPayload {
   readableHash: string;
   indexHash: string;
   lastDocId: string;
+  /**
+   * `near` only: the ranking the first page was cut from (its mode and its
+   * order). A cursor is a position in THAT order; another ranking (the
+   * embedder refused for a run that is now tainted, a vote that broke a tie)
+   * expires it rather than skip or repeat a row.
+   */
+  rankHash?: string;
+  /** `near` only: the moment the ranking was judged at (epoch ms), so later pages are ranked at the same moment. */
+  rankAt?: number;
 }
 
 interface IndexedState {
@@ -128,7 +137,9 @@ function decodeCursor(value: string): CursorPayload {
       typeof payload.queryHash !== "string" ||
       typeof payload.readableHash !== "string" ||
       typeof payload.indexHash !== "string" ||
-      typeof payload.lastDocId !== "string"
+      typeof payload.lastDocId !== "string" ||
+      (payload.rankHash !== undefined && typeof payload.rankHash !== "string") ||
+      (payload.rankAt !== undefined && !Number.isSafeInteger(payload.rankAt))
     ) {
       throw new Error("invalid cursor payload");
     }
@@ -257,7 +268,7 @@ export function createKnowledgeQuery(
      * Ranks `near` over `readable` (the set computed below), best first. It
      * must return only ids of `readable`; anything else is dropped anyway.
      */
-    near?: (text: string, readable: ReadonlySet<string>) => Promise<string[]>;
+    near?: (text: string, readable: ReadonlySet<string>, at: number) => Promise<{ ids: string[]; mode: string }>;
   } = {},
 ) {
   const db = deps.db ?? defaultPool;
@@ -319,8 +330,12 @@ export function createKnowledgeQuery(
     );
 
     let after = "";
+    let cursorRankHash: string | undefined;
+    let rankAt = Date.now();
     if (query.page?.cursor) {
       const cursor = decodeCursor(query.page.cursor);
+      cursorRankHash = cursor.rankHash;
+      if (cursor.rankAt !== undefined) rankAt = cursor.rankAt;
       if (
         cursor.actorId !== scope.actorId ||
         cursor.vaultId !== scope.vaultId ||
@@ -339,13 +354,19 @@ export function createKnowledgeQuery(
     }
     // `near`: the ranked seeds, narrowed to what the steps above left, in rank order.
     let ranked: string[] | null = null;
+    let rankHash: string | undefined;
     if (query.near !== undefined) {
       if (!deps.near) throw new Error("query_knowledge: near needs a ranking (the MCP tool's)");
       const allowed = new Set(candidates);
-      ranked = [...new Set(await deps.near(query.near, new Set(noteIds)))].filter((id) => allowed.has(id));
+      const seeded = await deps.near(query.near, new Set(noteIds), rankAt);
+      ranked = [...new Set(seeded.ids)].filter((id) => allowed.has(id));
       candidates = ranked;
-      if (after && !ranked.includes(after)) {
-        throw new KnowledgeQueryError("cursor_expired", "The query changed since this page was read");
+      rankHash = hash(`${seeded.mode}\0${ranked.join("\0")}`);
+      if (query.page?.cursor && cursorRankHash !== rankHash) {
+        throw new KnowledgeQueryError(
+          "cursor_expired",
+          "The ranking changed since this page was read: run the query again without a cursor",
+        );
       }
     }
     if (candidates.length === 0) return { items: [], count: 0, nextCursor: null };
@@ -422,7 +443,7 @@ export function createKnowledgeQuery(
     );
     const lastDocId = pageRows.at(-1)?.doc_id;
     const nextCursor = hasMore && lastDocId
-      ? encodeCursor({ ...scope, queryHash, readableHash, indexHash, lastDocId })
+      ? encodeCursor({ ...scope, queryHash, readableHash, indexHash, lastDocId, ...(rankHash ? { rankHash, rankAt } : {}) })
       : null;
     return { items, count, nextCursor };
   };

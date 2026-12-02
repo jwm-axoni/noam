@@ -2559,7 +2559,7 @@ export async function queryKnowledgeTool(
         // gets a query a tainted run could have built from managed text), graph
         // expansion and signals. Published-only pages are not in this tool's
         // readable set, so only live-readable pages are ever seeds.
-        near: async (text, readable) => {
+        near: async (text, readable, at) => {
           const { live } = await mcpSearchReadings(ctx.auth, vaultId, "query_knowledge");
           const pool = new Set([...live].filter((id) => readable.has(id)));
           const result = await hybridSearch({
@@ -2573,8 +2573,10 @@ export async function queryKnowledgeTool(
             pageLists: [await noteTextRanks({ vaultId, query: text, docIds: pool, k: 50 })],
             graph: true,
             signals: true,
+            now: at,
           });
-          return result.pages.map((p) => p.docId);
+          // The mode is part of the ranking a cursor is bound to (keyword-only once a tainted run's embed is refused).
+          return { ids: result.pages.map((p) => p.docId), mode: `${result.vector}:${result.strategy ?? ""}` };
         },
       },
     )(query);

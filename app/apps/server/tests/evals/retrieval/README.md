@@ -73,7 +73,8 @@ results) and a draft sent in place of the approved text, and checks both are cau
 ## Floors
 
 `FLOORS` in `tests/retrieval-evals.test.ts` is the recorded baseline less 0.05. A
-change that lowers retrieval below it fails the test. When a change improves
+change that lowers retrieval below it fails the test. The linked questions also have
+their own floor (`LINKED_FLOORS`), so a regression there cannot hide behind a gain in another kind. When a change improves
 retrieval, paste the new table into its PR and raise the floors.
 
 ## Opt-in

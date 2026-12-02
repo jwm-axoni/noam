@@ -402,7 +402,7 @@ const BASE_TOOLS: McpTool[] = [
   {
     name: "query_knowledge",
     description:
-      "Query the properties and named relationships of notes you can access. Supports typed property predicates, bounded incoming/outgoing traversal, current-index checks, and paginated source evidence. With `near`, the candidates are the notes search_notes ranks for that text (keyword and meaning search, one hop along links), best first, and the filters and traversal then narrow them; without it, results are in docId order.",
+      "Query the properties and named relationships of notes you can access. Supports typed property predicates, bounded incoming/outgoing traversal, current-index checks, and paginated source evidence. With `near`, the candidates are the notes you read live that search_notes ranks for that text (keyword and meaning search, one hop along links), best first, and the filters and traversal then narrow them; without it, results are in docId order. Like every query_knowledge filter, `near` covers only notes you can read live: a knowledge base page you may read only as published is not included (find it with search_notes and read it with read_approved_note). A cursor from a `near` query expires when the ranking changes between pages.",
     inputSchema: {
       type: "object",
       properties: {
@@ -412,7 +412,7 @@ const BASE_TOOLS: McpTool[] = [
           type: "string",
           maxLength: KNOWLEDGE_NEAR_MAX,
           description:
-            "Optional question or description: start from the notes search_notes would rank for it (same scope, readable set and egress rules), best first, then apply where/traverse/text",
+            "Optional question or description: start from the notes search_notes would rank for it (same scope and egress rules), best first, then apply where/traverse/text. Only notes you read live: published-only knowledge base pages are left out (use search_notes for those)",
         },
         where: {
           type: "array",

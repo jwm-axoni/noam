@@ -82,6 +82,12 @@ interface SearchCursor {
   /** Last edit, epoch microseconds. */
   t: string;
   d: string;
+  /**
+   * The moment the first page's ranking signals were judged at (epoch ms):
+   * every later page is scored at the same moment, so recency's decay between
+   * requests cannot drop a row below its own cursor and show it twice.
+   */
+  n?: string;
 }
 
 const PG_BIGINT_MAX = 9223372036854775807n;
@@ -114,9 +120,10 @@ export function decodeSearchCursor(raw: string, q: string): SearchCursor {
         typeof c.d === "string" &&
         c.d.length > 0 &&
         c.d.length <= CURSOR_D_UNITS &&
-        !c.d.includes("\u0000")
+        !c.d.includes("\u0000") &&
+        (c.n === undefined || (typeof c.n === "string" && /^\d{1,15}$/.test(c.n)))
       ) {
-        return { h: c.h, s: c.s, t: c.t, d: c.d };
+        return { h: c.h, s: c.s, t: c.t, d: c.d, ...(c.n !== undefined ? { n: c.n } : {}) };
       }
     } catch {
       // fall through
@@ -288,6 +295,9 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
       }
     }
 
+    // Every page of one search is ranked as of its first page.
+    const now = cursor?.n !== undefined ? Number(cursor.n) : Date.now();
+
     let ids = g.readable;
     const liveSet = new Set(ids);
     let published = [...(await listPublishedReadableDocsInVault(g.userId, g.vaultId))].filter((id) => !liveSet.has(id));
@@ -350,6 +360,7 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
       operators: true,
       graph: true,
       signals: true,
+      now,
       boost: new Map(matched.filter((m) => Number(m.name) > 0).map((m) => [m.id, Number(m.name)])),
     });
     const ranked = result.pages;
@@ -450,7 +461,7 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
     const last = page.at(-1)!;
     const nextCursor =
       after.length > limit
-        ? encodeSearchCursor({ h: queryFingerprint(q), s: last.s.toString(), t: last.t.toString(), d: last.d })
+        ? encodeSearchCursor({ h: queryFingerprint(q), s: last.s.toString(), t: last.t.toString(), d: last.d, n: String(now) })
         : null;
     return c.json({ items, nextCursor, total });
   });
