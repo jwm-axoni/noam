@@ -10,6 +10,7 @@ import {
   glassReadout,
   glassStop,
   glassVars,
+  initGlass,
   parseGlass,
   reducedTransparencyPath,
   resetGlass,
@@ -155,6 +156,14 @@ describe("the live setting", () => {
     setGlass(-3);
     expect(localStorage.getItem(GLASS_KEY)).toBe("0");
     expect(written().filter).toBe("none");
+  });
+
+  it("picks up a change another tab made while this one was loading", () => {
+    // The pre-paint script ran at Medium; Solid was stored before the app started.
+    localStorage.setItem(GLASS_KEY, "0");
+    initGlass();
+    expect(written().filter).toBe("none");
+    expect(getGlass()).toBe(0);
   });
 
   it("forgets the choice on reset, leaving the stylesheet's Medium", () => {

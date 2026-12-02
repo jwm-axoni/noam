@@ -88,6 +88,14 @@
   color: var(--text-secondary);
 }
 
+/* Words on the frosted top bar are the primary text colour: a page's cover
+   scrolls behind it, and over a bright cover in dark (or a dark one in light)
+   the dimmer colours fell to about 2:1. The open page keeps its weight. */
+:root[data-theme-preset="serenity"] .web-topbar .web-crumb li,
+:root[data-theme-preset="serenity"] .web-topbar .web-share-more {
+  color: var(--text-primary);
+}
+
 /* ---- Top bar, rail, drawer: opaque fallback first ---- */
 :root[data-theme-preset="serenity"] .web-topbar {
   background: var(--bg-surface);

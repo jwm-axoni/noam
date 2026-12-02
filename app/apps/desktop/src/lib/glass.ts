@@ -202,6 +202,11 @@ function onStorage(e: StorageEvent): void {
  *  drawing the old level while its slider showed the new one. */
 export function initGlass(): void {
   window.addEventListener("storage", onStorage);
+  // A change made while this tab was still loading fired no event here: the
+  // pre-paint script read the old value, so read it once more.
+  const raw = readStored();
+  current = parseGlass(raw);
+  applyGlass(isStoredLevel(raw) ? current : null);
 }
 
 function subscribe(listener: () => void): () => void {

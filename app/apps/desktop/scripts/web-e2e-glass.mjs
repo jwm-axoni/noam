@@ -314,6 +314,12 @@ try {
     await page.locator(".web-menu").first().waitFor({ timeout: 5000 });
     await page.waitForTimeout(300);
     const menu = await page.evaluate(() => getComputedStyle(document.querySelector(".web-menu")).backdropFilter);
+    // A cover scrolls behind the top bar, so its words are the primary colour.
+    const crumbs = await page.evaluate(() => {
+      const li = [...document.querySelectorAll(".web-topbar .web-crumb li")].map((el) => getComputedStyle(el).color);
+      return { li, primary: getComputedStyle(document.querySelector(".web-topbar .web-crumb li[aria-current='page']")).color };
+    });
+    check(`${mode} ${level ?? "default"}: every breadcrumb word is the primary text colour`, crumbs.li.length > 1 && crumbs.li.every((c) => c === crumbs.primary), JSON.stringify(crumbs));
     await page.screenshot({ path: join(SHOTS, `glass-${level === null ? "medium" : level === "0" ? "solid" : "clear"}-note-1280-${mode}.png`) });
     await page.keyboard.press("Escape");
     return menu;
