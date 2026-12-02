@@ -1,11 +1,24 @@
 // "Your settings" (picked option B): a full page like Vault settings, for
 // everyone. Profile (name; email is read-only), Appearance (Light / Dark /
-// Match my system, the colour theme and the page width, all device-local),
-// My notes (the person's private folder in this vault) and Password. Every
-// decision lives in `mySettingsModel.ts` (the page width in `pageWidth.ts`).
+// Match my system, the colour theme, Glass and the page width, all
+// device-local), My notes (the person's private folder in this vault) and
+// Password. Every decision lives in `mySettingsModel.ts` (the page width in
+// `pageWidth.ts`, Glass in `lib/glass.ts`).
 
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type CSSProperties } from "react";
 import type { ApiClient } from "../lib/api";
+import {
+  GLASS_DEFAULT,
+  GLASS_STOPS,
+  glassAvailability,
+  glassReadout,
+  glassVars,
+  reducedTransparencyPath,
+  resetGlass,
+  setGlass,
+  useGlass,
+  useReducedTransparency,
+} from "../lib/glass";
 import { THEME_PRESETS, getThemeMode, getThemePreset, setThemeMode, setThemePreset, type ThemeMode, type ThemePreset } from "../lib/theme";
 import { NAME_MAX, PASSWORD_MIN, THEME_CHOICES, nameEdit, passwordEdit, passwordError } from "./mySettingsModel";
 import { ICON } from "./WebChrome";
@@ -187,8 +200,139 @@ function AppearanceCard() {
           </button>
         ))}
       </div>
+      <GlassChoice preset={preset} />
       <PageWidthChoice />
     </section>
+  );
+}
+
+/** Where a level sits on the track, as the `--at` the stylesheet places by. */
+const at = (level: number) => ({ "--at": level / 100 }) as CSSProperties;
+
+/** Glass (picked option 2, a slider from Solid to Clear): how much shows
+ *  through the Serenity chrome. Under another colour theme, or with Reduce
+ *  transparency on, the row stays in place, off, saying why. */
+function GlassChoice({ preset }: { preset: ThemePreset }) {
+  const level = useGlass();
+  const availability = glassAvailability(preset, useReducedTransparency());
+  const on = availability === "on";
+  const read = glassReadout(level, availability);
+  const path = reducedTransparencyPath(typeof navigator === "undefined" ? "" : navigator.platform);
+  const marks = GLASS_STOPS.slice(1, -1);
+  return (
+    <>
+      <div className="web-me-glass-head">
+        <h3 className="web-me-sub" id="me-glass">
+          Glass
+        </h3>
+        <button type="button" className="web-me-glass-reset" disabled={!on || level === GLASS_DEFAULT} onClick={resetGlass}>
+          {ICON.reset}
+          <span>Reset to default</span>
+        </button>
+      </div>
+      <p className="web-me-glass-hint" id="me-glass-hint">
+        Drag to choose how much shows through the sidebar, top bar and menus. Pages and cards always stay solid.
+      </p>
+      {availability === "reduced-transparency" && (
+        <p className="web-me-glass-note" id="me-glass-why">
+          {ICON.eye}
+          <span>
+            Your system has <b>Reduce transparency</b> on, so every bar stays solid. Your choice comes back when you turn it
+            off{path ? ` in ${path}` : ""}.
+          </span>
+        </p>
+      )}
+      {availability === "other-theme" && (
+        <p className="web-me-glass-hint" id="me-glass-why">
+          Glass comes with the Serenity colour theme. Choose Serenity above to use it.
+        </p>
+      )}
+      <div className="web-me-glass-row">
+        <div className={`web-me-glass-slider${on ? "" : " is-off"}`}>
+          <p className="web-me-glass-read" aria-hidden="true">
+            <b>{read.name}</b>
+            <span>{read.detail}</span>
+          </p>
+          <div className="web-me-glass-track" style={{ "--glass-at": read.level / 100 } as CSSProperties}>
+            {marks.map((s) => (
+              <span
+                key={s.level}
+                className={`web-me-glass-tick${s.level === GLASS_DEFAULT ? " is-default" : ""}`}
+                style={at(s.level)}
+                aria-hidden="true"
+              />
+            ))}
+            <input
+              type="range"
+              className="web-me-glass-range"
+              min={0}
+              max={100}
+              step={1}
+              value={read.level}
+              disabled={!on}
+              aria-labelledby="me-glass"
+              aria-describedby={on ? "me-glass-hint" : "me-glass-hint me-glass-why"}
+              aria-valuetext={read.valueText}
+              onChange={(e) => setGlass(Number(e.currentTarget.value))}
+            />
+          </div>
+          <div className="web-me-glass-ends" aria-hidden="true">
+            <span>{GLASS_STOPS[0]!.name}</span>
+            {marks.map((s) => (
+              <span key={s.level} className={`is-mark${s.level === GLASS_DEFAULT ? " is-default" : ""}`} style={at(s.level)}>
+                {s.name}
+              </span>
+            ))}
+            <span>{GLASS_STOPS[GLASS_STOPS.length - 1]!.name}</span>
+          </div>
+          <p className="web-me-glass-foot">The ◆ on the track marks the default. Paper colour comes from your Colour theme above.</p>
+        </div>
+        <GlassPreview level={read.level} caption={read.caption} />
+      </div>
+    </>
+  );
+}
+
+/** A small window over a wallpaper, its sidebar and top bar frosted at
+ *  `level` (serenity-chrome.css works the frost out again in [data-glass-scope]). */
+function GlassPreview({ level, caption }: { level: number; caption: string }) {
+  return (
+    <figure className="web-me-glass-preview" data-glass-scope="" style={glassVars(level) as CSSProperties}>
+      <div className="web-me-glass-wall" aria-hidden="true">
+        <div className="web-me-glass-win">
+          <div className="web-me-glass-side">
+            <span className="web-me-glass-dots">
+              <i />
+              <i />
+              <i />
+            </span>
+            <b />
+            <i />
+            <i className="is-on" />
+            <i />
+            <i />
+            <i />
+          </div>
+          <div className="web-me-glass-main">
+            <div className="web-me-glass-cover">
+              <i />
+              <i />
+            </div>
+            <div className="web-me-glass-top">
+              <i />
+            </div>
+            <div className="web-me-glass-page">
+              <b />
+              <i />
+              <i />
+              <i />
+              <i />
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption>{caption}</figcaption>
+    </figure>
   );
 }
 

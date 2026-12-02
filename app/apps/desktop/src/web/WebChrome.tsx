@@ -132,6 +132,13 @@ export const ICON = {
       <path d="M12 11v5M12 8v.01" />
     </>,
   ),
+  reset: stroke(<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9M4.5 4.5V9H9" />),
+  eye: stroke(
+    <>
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+      <circle cx="12" cy="12" r="2.75" />
+    </>,
+  ),
 };
 
 /** A team row's fold: "5 teams ›", opening the teams inside it in place. */
