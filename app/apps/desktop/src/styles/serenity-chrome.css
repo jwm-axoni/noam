@@ -104,16 +104,17 @@
     width: 14px;
     height: 14px;
   }
-  /* The heading lines up with the rows' icons; its arrow sits in the gutter. */
+  /* The heading lines up with the rows' icons; its arrow follows the word,
+     inside the button, so the focus ring never crosses it. */
   :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec-head {
-    position: relative;
+    flex-direction: row-reverse;
+    justify-content: flex-end;
     padding: 0 10px;
     font-size: 10px;
     letter-spacing: 0.09em;
   }
-  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec-caret {
-    position: absolute;
-    left: -3px;
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-side-label {
+    padding-left: 10px;
   }
   :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec-caret.is-open {
     opacity: 0;

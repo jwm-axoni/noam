@@ -1,6 +1,6 @@
 // The sidebar's icon colour (the owner's pick, 2026-12-02): "Sidebar icons"
 // under Your settings › Appearance. Plain, the default, draws every sidebar
-// icon in one quiet grey, as the picked mockup does; Colour gives each type's
+// icon in its row's own text colour, as the picked mockup does; Colour gives each type's
 // icon the colour that type (or the page) carries. One personal, device-local
 // setting, like the page width. Lists, cards and a page's own heading always
 // keep the colour.

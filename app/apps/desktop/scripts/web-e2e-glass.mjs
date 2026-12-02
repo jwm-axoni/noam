@@ -404,17 +404,18 @@ try {
     page.evaluate(() => {
       const row = document.querySelector(".web-sec-body .web-side-nav-row");
       const icon = row.querySelector(".web-sec-icon");
-      const probe = document.createElement("span");
-      probe.style.color = "var(--text-tertiary)";
-      document.body.append(probe);
-      const tertiary = getComputedStyle(probe).color;
-      probe.remove();
+      const head = document.querySelector(".web-sidebar .web-sec-head");
+      const caret = head.querySelector(".web-sec-caret").getBoundingClientRect();
+      const box = head.getBoundingClientRect();
       return {
         font: getComputedStyle(row).fontFamily,
         loaded: document.fonts.check('12.5px "Inter Variable"'),
         lines: [...document.querySelectorAll(".web-sidebar .web-sec")].map((el) => getComputedStyle(el).borderTopColor),
         icon: getComputedStyle(icon).color,
-        tertiary,
+        row: getComputedStyle(row).color,
+        headLeft: Math.round(head.querySelector(".web-sec-caret").nextSibling ? box.left + parseFloat(getComputedStyle(head).paddingLeft) : 0),
+        iconLeft: Math.round(icon.getBoundingClientRect().left),
+        caretInside: caret.left >= box.left + 4 && caret.right <= box.right - 4,
       };
     });
   const clear = (c) => /,\s*0\)$|\/\s*0\)$|^transparent$/.test(c);
@@ -430,10 +431,14 @@ try {
     let sb = await side();
     check(`${mode}: the sidebar is set in Inter, bundled with the app`, /^"?Inter Variable/.test(sb.font) && sb.loaded, JSON.stringify(sb));
     check(`${mode}: no line is drawn above a sidebar group`, sb.lines.length > 1 && sb.lines.every(clear), JSON.stringify(sb.lines));
-    check(`${mode}: a type's icon is the quiet grey by default`, sb.icon === sb.tertiary, JSON.stringify(sb));
+    check(`${mode}: a type's icon is its row's own grey by default`, sb.icon === sb.row, JSON.stringify(sb));
+    check(`${mode}: a group heading starts where the row icons do, its arrow inside the button`, sb.headLeft === sb.iconLeft && sb.caretInside, JSON.stringify(sb));
     await shoot(`sidebar-plain-1280-${mode}`);
     await page.goto(settingsUrl, { waitUntil: "load" });
-    await page.getByRole("radio", { name: /^Colour/ }).click();
+    await page.getByRole("radio", { name: /^Plain/ }).focus();
+    await page.keyboard.press("ArrowRight");
+    const picked = await page.evaluate(() => [document.activeElement?.textContent ?? "", localStorage.getItem("noam.web.sidebarIcons")]);
+    check(`${mode}: Right Arrow moves the Sidebar icons choice to Colour`, /^Colour/.test(picked[0]) && picked[1] === "color", JSON.stringify(picked));
     await scrollAround(page, "#me-icons", 900);
     await page.waitForTimeout(300);
     await shoot(`sidebar-icons-setting-1280-${mode}`);
@@ -441,7 +446,7 @@ try {
     await page.locator(".web-sec-body .web-side-nav-row").first().waitFor({ timeout: 20000 });
     await page.waitForTimeout(600);
     sb = await side();
-    check(`${mode}: choosing Colour in Your settings gives the icon its type's colour`, sb.icon !== sb.tertiary, JSON.stringify(sb));
+    check(`${mode}: choosing Colour in Your settings gives the icon its type's colour`, sb.icon !== sb.row, JSON.stringify(sb));
     await shoot(`sidebar-color-1280-${mode}`);
   }
   await page.evaluate(() => localStorage.removeItem("noam.web.sidebarIcons"));

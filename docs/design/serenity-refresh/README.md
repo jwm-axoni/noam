@@ -180,13 +180,15 @@ Shown as rendered options on the real Home screen before any code, and picked: "
 
 | In the mockup | Built |
 |---|---|
-| An Inter-style typeface | Built. Serenity sets `--font-body` and `--font-display` to Inter (`@fontsource-variable/inter`, bundled, no network), so the whole app and the text inside notes use it under Serenity. Every other colour theme keeps Radio Canada Big. |
+| An Inter-style typeface | Built. Serenity sets `--font-body` and `--font-display` to Inter (`@fontsource-variable/inter`, served from the app's own files, never from another site), so the whole app and the text inside notes use it under Serenity. Every other colour theme keeps Radio Canada Big. |
 | No line above a sidebar group, space instead | Built for Serenity above 700 px (`serenity-chrome.css`). This replaces the "divider bands" pick for this theme only. |
 | Smaller rows set further in, small icons | Built: 12.5 px text, 27 px rows, 14 px icons. The mockup's text is nearer 11.5 px; 12.5 px was kept for reading comfort. Rows are unchanged at phone width and on the collapsed 56 px bar. |
-| Group headings with no fold arrow | Built: the arrow shows only while a group is folded, hovered or focused, in the gutter, so the heading lines up with the icons. |
-| Icons in one grey | Built as a choice: Your settings › Appearance › Sidebar icons, Plain (default) or Colour, kept on the device (`web/sidebarIcons.ts`). Colour gives each type's icon the colour its type carries. The choice works under every colour theme, and lists, cards and page headings always keep the colour. |
+| Group headings with no fold arrow | Built: the arrow shows only while a group is folded, hovered or focused, after the word, so the heading lines up with the icons. The settings list's headings line up the same way. |
+| Icons in one grey | Built as a choice: Your settings › Appearance › Sidebar icons, Plain (default) or Colour, kept on the device (`web/sidebarIcons.ts`). Plain draws a type's icon in its row's own text colour, like Home and Inbox, so it is as readable as the row under every colour theme; the collapsed bar's menu follows too. Colour gives each type's icon the colour its type carries. Lists, cards and page headings always keep the colour. |
 | Only Types, Filters and Folders under the top rows | Not built in this PR. Automations, Agents and Sources leaving the web sidebar is its own PR, since it changes what the sidebar does under every theme. Starred stays, hidden when empty. |
 | A floating, rounded sidebar panel and a card around the workspace name | Not built. |
+
+Inter is wider than Radio Canada Big, so the Share button in a note's top bar now gives way (its words shorten) before the buttons after it are pushed under the rail. With the page list open the bar fits down to about 1160 px wide; narrower than that it still overflows, as it did before this PR (follow-up).
 
 Known gap: an agent's row in the Agents group keeps its own colour under Plain (it is set inline); that group is leaving the sidebar.
 

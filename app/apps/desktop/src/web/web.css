@@ -9091,6 +9091,12 @@ button.web-rel-open {
   min-width: 0;
   text-overflow: ellipsis;
 }
+/* In the note's top bar the button gives way before the buttons after it
+   are pushed under the rail: its words shorten to "…" down to the lock. */
+.web-topbar .web-share-btn {
+  flex: 0 1 auto;
+  min-width: 40px;
+}
 .web-share-btn svg {
   flex: none;
   width: 14px;
@@ -13847,10 +13853,14 @@ div.web-helper-loadnote > .web-btn {
 :root[data-theme="dark"] .web-icon-tint {
   color: var(--icon-dark, currentColor);
 }
-/* Sidebar icons: one quiet grey unless the person chose Colour in Your
-   settings (web/sidebarIcons.ts). The open row's icon keeps its own rule. */
-:root .web-sidebar.is-icons-plain .web-sec-icon {
-  color: var(--text-tertiary);
+/* Sidebar icons: the row's own text colour, like Home and Inbox, unless the
+   person chose Colour in Your settings (web/sidebarIcons.ts). So an icon is
+   as readable as its row under every palette. The collapsed bar's menu is
+   portalled out of the sidebar and carries the class itself. The open row's
+   icon keeps its own rule. */
+:root .web-sidebar.is-icons-plain .web-sec-icon,
+:root .web-rail-flyout.is-icons-plain .web-sec-icon {
+  color: inherit;
 }
 .web-page-icon {
   display: inline-flex;

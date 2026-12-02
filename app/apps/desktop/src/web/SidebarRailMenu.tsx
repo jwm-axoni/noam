@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { nextRovingIndex } from "./drawer";
 import { menuPosition } from "./rowMenuModel";
 import { railTipPosition } from "./sidebarRail";
+import { sidebarIconsClass, useSidebarIcons } from "./sidebarIcons";
 
 type TipState = { text: string; anchor: DOMRect; side: "right" | "below" };
 
@@ -107,6 +108,7 @@ export function RailMenu({
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const iconsClass = sidebarIconsClass(useSidebarIcons());
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const rowCount = groups.reduce((n, g) => n + g.rows.length, 0);
 
@@ -177,7 +179,7 @@ export function RailMenu({
         createPortal(
           <div
             ref={menuRef}
-            className="web-menu web-rail-flyout"
+            className={`web-menu web-rail-flyout${iconsClass ? ` ${iconsClass}` : ""}`}
             role="menu"
             aria-label={label}
             style={pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }}

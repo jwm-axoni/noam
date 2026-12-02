@@ -25,6 +25,7 @@ import { ICON } from "./WebChrome";
 import { PAGE_WIDTH_CHOICES, setPageWidth, usePageWidth } from "./pageWidth";
 import { SIDEBAR_ICONS_CHOICES, setSidebarIcons, useSidebarIcons } from "./sidebarIcons";
 import { typeRowIcon } from "./iconModel";
+import { nextRovingIndex } from "./drawer";
 import { PageIcon } from "./PageIcon";
 
 export function MySettingsPage({
@@ -381,13 +382,27 @@ function SidebarIconsChoice() {
       <h3 className="web-me-sub" id="me-icons">
         Sidebar icons
       </h3>
-      <div className="web-me-widths" role="radiogroup" aria-labelledby="me-icons">
+      <div
+        className="web-me-widths"
+        role="radiogroup"
+        aria-labelledby="me-icons"
+        onKeyDown={(e) => {
+          // A radio group: arrows move the choice, and Tab meets only the chosen one.
+          const radios = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+          const next = nextRovingIndex(radios.indexOf(document.activeElement as HTMLButtonElement), radios.length, e.key);
+          if (next === null) return;
+          e.preventDefault();
+          setSidebarIcons(SIDEBAR_ICONS_CHOICES[next].icons);
+          radios[next].focus();
+        }}
+      >
         {SIDEBAR_ICONS_CHOICES.map((c) => (
           <button
             key={c.icons}
             type="button"
             role="radio"
             aria-checked={icons === c.icons}
+            tabIndex={icons === c.icons ? 0 : -1}
             className={`web-me-width${icons === c.icons ? " is-selected" : ""}`}
             onClick={() => setSidebarIcons(c.icons)}
           >
