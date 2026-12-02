@@ -9,7 +9,7 @@ import { chunkReadingsFor } from "../src/index/chunk-search.js";
 import { createHashedEmbedder } from "../src/index/embedders/hashed.js";
 import { fingerprintOf, type EmbedOptions } from "../src/index/embedders/types.js";
 import type { EmbedderFactory } from "../src/index/embedding-settings.js";
-import { expandOneHop, linkKey, resolveLinkKeys } from "../src/index/graph-expansion.js";
+import { expandOneHop, LINK_CANDIDATES_PER_NAME, linkKey, resolveLinkKeys } from "../src/index/graph-expansion.js";
 import { GRAPH, hybridSearch, publishedFace, setQueryEmbedderFactory, setRetrievalTuning, topK } from "../src/index/hybrid-search.js";
 import {
   DEFAULT_SIGNAL_WEIGHTS,
@@ -1308,21 +1308,130 @@ describe("review round 3", () => {
     expect(other.body.code).toBe("invalid_cursor");
   });
 
-  it("thread: a web search cursor is refused when a vote changed the ranking between pages", async () => {
+  it("thread: a web search cursor is refused when the ORDER changed between pages", async () => {
     const f = await fixture();
     const made = [];
     for (const n of ["A", "B"]) made.push(await f.note(`${n}/Ibex.md`, `# Ibex ${n}\n\nThe ibex trail notes.\n`, await seedFolder(f.vault, null, n, n)));
     const q = encodeURIComponent("ibex trail");
     const one = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1`);
     const shown = one.body.items[0].docId as string;
-    // The page already shown is voted not helpful: its score drops below its own cursor.
-    await pool.query(
-      `INSERT INTO page_feedback (doc_id, user_id, vault_id, helpful) SELECT $1, u, $2, false FROM unnest($3::text[]) u`,
-      [shown, f.vault, [f.owner.userId, f.editor.userId, f.member.userId]],
-    );
+    // The page NOT shown yet is edited to match far better: it moves above the one shown, so the order changed.
+    const other = made.find((id) => id !== shown)!;
+    await docWriter.setContent(f.vault, other, `# Ibex trail\n\n${"The ibex trail. ".repeat(12)}\n`);
     const two = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1&cursor=${encodeURIComponent(one.body.nextCursor)}`);
     expect(two.status, JSON.stringify(two.body)).toBe(400);
     expect(two.body.code).toBe("invalid_cursor");
     void made;
+  });
+});
+
+/** Review round 4 on #242: each test reproduces one finding. */
+describe("review round 4", () => {
+  /** Rows each table handed out while `run` used `db` (one transaction, pg_stat_xact deltas). */
+  async function readsDuring<T>(run: (db: typeof pool) => Promise<T>) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const counts = async () => {
+        const { rows } = await client.query<{ relname: string; read: string }>(
+          `SELECT relname, (coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0))::text AS read FROM pg_stat_xact_user_tables`,
+        );
+        return new Map(rows.map((r) => [r.relname, Number(r.read)]));
+      };
+      const returned: number[] = [];
+      const db = {
+        query: async (text: string, params?: unknown[]) => {
+          const res = await client.query(text, params as unknown[]);
+          returned.push(res.rows.length);
+          return res;
+        },
+      } as unknown as typeof pool;
+      const before = await counts();
+      const out = await run(db);
+      const after = await counts();
+      await client.query("ROLLBACK");
+      const read: Record<string, number> = {};
+      for (const [k, v] of after) read[k] = v - (before.get(k) ?? 0);
+      return { out, read, returned };
+    } finally {
+      client.release();
+    }
+  }
+
+  it("1: a view that moves a score but not the order keeps web page two", async () => {
+    const f = await fixture();
+    const top = await f.note("Kestrel.md", "# Kestrel\n\nKestrel kestrel kestrel nesting kestrel notes.\n");
+    await f.note("Second.md", "# Second\n\nA kestrel was seen twice, another kestrel.\n");
+    const third = await f.note("Third.md", "# Third\n\nOne kestrel.\n");
+    const q = encodeURIComponent("kestrel");
+    const one = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=2`);
+    expect(one.body.items.map((i: any) => i.docId)[0]).toBe(top);
+    // A first view of the top hit: its usage score moves, the order does not.
+    await pool.query(`INSERT INTO page_view_days (doc_id, user_id, vault_id, day, views) VALUES ($1, $2, $3, current_date, 1)`, [
+      top,
+      f.editor.userId,
+      f.vault,
+    ]);
+    const two = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=2&cursor=${encodeURIComponent(one.body.nextCursor)}`);
+    expect(two.status, JSON.stringify(two.body)).toBe(200);
+    expect(two.body.items.map((i: any) => i.docId)).toEqual([third]);
+  });
+
+  it("2: a fresh linked page is checked for an approval with one probe, never its history", async () => {
+    const f = await fixture();
+    await f.note("Plover plan.md", "# Plover plan\n\nThe plover plan. See [[Target page]].\n");
+    const target = await f.note("Target page.md", "# Target page\n\nUnrelated words.\n");
+    await pool.query(
+      `INSERT INTO note_approvals (doc_id, vault_id, revision, content, rel_path)
+       SELECT $1, $2, 'r-' || g, 'old text', 'Target page.md' FROM generate_series(1, 300) g`,
+      [target, f.vault],
+    );
+    const { live, approved } = await chunkReadingsFor(f.member.userId, f.vault);
+    const run = (graph: boolean) =>
+      readsDuring((db) => hybridSearch({ orgId: f.org, vaultId: f.vault, query: "plover plan", k: 10, live, approved, graph, db }));
+    const on = await run(true);
+    const off = await run(false);
+    expect(on.out.pages.map((p) => p.docId)).toContain(target);
+    expect((on.read.note_approvals ?? 0) - (off.read.note_approvals ?? 0), "approval rows the graph read").toBeLessThanOrEqual(3);
+  });
+
+  it("3: thousands of same-named pages cost a capped number of candidates, and a crowded name resolves nothing", async () => {
+    const f = await fixture();
+    await pool.query(
+      `WITH x AS (SELECT g, gen_random_uuid()::text AS id FROM generate_series(1, 3000) g)
+       INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by)
+       SELECT x.id, $1, NULL, NULL, 'F' || x.g || '/README.md', x.id, $2 FROM x`,
+      [f.vault, f.owner.userId],
+    );
+    const docs = await f.note("Docs/README.md", "# Docs readme\n\nDocs.\n");
+    const seed = await f.note("Hub.md", "# Hub\n\nSee [[README]] and [[Docs/README]].\n");
+    const { live, approved } = await chunkReadingsFor(f.member.userId, f.vault);
+    const started = Date.now();
+    const { out, returned } = await readsDuring((db) =>
+      expandOneHop({
+        vaultId: f.vault,
+        seeds: [{ docId: seed, access: "live", reading: "live", relPath: "Hub.md" }],
+        live,
+        approved,
+        relevance: new Map(),
+        perSeed: GRAPH.perSeed,
+        max: GRAPH.max,
+        publishFace: publishedFace,
+        db,
+      }),
+    );
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(Math.max(...returned), "rows any query handed back").toBeLessThanOrEqual(2 * (LINK_CANDIDATES_PER_NAME + 1));
+    // The full path still resolves; the bare name shared by 3001 pages is not guessed.
+    expect(out).toEqual([{ docId: docs, fromDocId: seed, via: "link" }]);
+  });
+
+  it("3: a name shared by a few pages still resolves to the copy nearest the linking page", () => {
+    const faces = new Map([
+      ["a", { relPath: "A/README.md", title: "README" }],
+      ["b", { relPath: "B/README.md", title: "README" }],
+    ]);
+    expect(resolveLinkKeys(["readme"], faces, "B/Hub.md").get("readme")).toBe("b");
+    expect(resolveLinkKeys(["readme"], faces, "B/Hub.md", new Set(["readme"])).get("readme")).toBeUndefined();
   });
 });

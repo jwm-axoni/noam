@@ -116,10 +116,14 @@ export function encodeSearchCursor(c: SearchCursor, userId: string, vaultId: str
   return sealCursor(c, cursorBind(userId, vaultId));
 }
 
-/** The ranking a cursor holds still: every row's id, score bucket and time, in order. */
-export function rankHashOf(rows: ReadonlyArray<{ d: string; s: bigint; t: bigint }>): string {
+/**
+ * The ranking a cursor holds still: the ORDER of the ranked rows (their ids,
+ * in order), never their scores, so a view or vote that moves a score but no
+ * row keeps the cursor good.
+ */
+export function rankHashOf(rows: ReadonlyArray<{ d: string }>): string {
   const h = createHash("sha256");
-  for (const r of rows) h.update(`${r.d}\u0000${r.s}\u0000${r.t}\n`, "utf8");
+  for (const r of rows) h.update(`${r.d}\n`, "utf8");
   return h.digest("base64url").slice(0, 32);
 }
 
@@ -407,11 +411,17 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
       .filter((p) => atOf.has(p.docId))
       .map((p) => ({ page: p, s: BigInt(Math.round(p.score * 1e9)), t: BigInt(atOf.get(p.docId)!), d: p.docId }))
       .sort((x, y) => (x.s !== y.s ? (x.s > y.s ? -1 : 1) : x.t !== y.t ? (x.t > y.t ? -1 : 1) : x.d > y.d ? -1 : x.d < y.d ? 1 : 0));
-    // A later page must see the ranking page one cut, row for row.
+    // A later page must see the order page one cut, row for row.
     if (cursor && cursor.r !== rankHashOf(keyed)) {
       return c.json({ error: "The results changed since the first page; search again", code: "invalid_cursor" }, 400);
     }
-    const after = cursor
+    // Same order, so the next page starts right after the cursor's row by
+    // POSITION: its score may have moved (a view), its place has not. The
+    // keyset below is only for a cursor that names no row of this list.
+    const cursorAt = cursor ? keyed.findIndex((r) => r.d === cursor.d) : -1;
+    const after = cursorAt >= 0
+      ? keyed.slice(cursorAt + 1)
+      : cursor
       ? keyed.filter((r) => {
           const cs = BigInt(cursor.s);
           const ct = BigInt(cursor.t);

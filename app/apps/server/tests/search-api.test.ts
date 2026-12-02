@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { createApp } from "../src/http/app.js";
-import { buildSnippet, encodeSearchCursor, highlightTerms, queryFingerprint } from "../src/http/routes/search.js";
+import { buildSnippet, encodeSearchCursor, highlightTerms, queryFingerprint, rankHashOf } from "../src/http/routes/search.js";
 import { indexDoc } from "../src/index/indexer.js";
 import { revisionOf } from "../src/mcp/doc-writer.js";
 import { appendUpdate } from "../src/yjs/persistence.js";
@@ -257,6 +257,15 @@ describe("search API", () => {
     });
 
     it("refuses bad input with 400s", async () => {
+      // A cursor for q=a that is right in every other way (binding, rank hash), so each
+      // malformed case below can only be refused by the guard it names.
+      const all = await search(f.alice, f.vault, "q=a&limit=50");
+      expect(all.body.total).toBeLessThanOrEqual(50);
+      const ids: string[] = all.body.items.map((i: any) => i.docId);
+      expect(ids.length).toBeGreaterThan(0);
+      const r = rankHashOf(ids.map((d) => ({ d })));
+      const good = encodeSearchCursor({ h: queryFingerprint("a"), s: "1", t: "1", d: ids[0]!, r }, f.alice.userId, f.vault);
+      expect((await search(f.alice, f.vault, `q=a&cursor=${good}`)).status).toBe(200);
       const cases: Array<[string, string]> = [
         ["", "query_required"],
         ["q=", "query_required"],
@@ -267,8 +276,8 @@ describe("search API", () => {
         ["q=a&limit=51", "invalid_limit"],
         ["q=a&limit=abc", "invalid_limit"],
         ["q=a&cursor=garbage", "invalid_cursor"],
-        [`q=a&cursor=${encodeSearchCursor({ h: queryFingerprint("b"), s: "1", t: "1", d: "x" }, f.alice.userId, f.vault)}`, "invalid_cursor"],
-        [`q=a&cursor=${encodeSearchCursor({ h: queryFingerprint("a"), s: "1", t: "1", d: "x\u0000" }, f.alice.userId, f.vault)}`, "invalid_cursor"],
+        [`q=a&cursor=${encodeSearchCursor({ h: queryFingerprint("b"), s: "1", t: "1", d: ids[0]!, r }, f.alice.userId, f.vault)}`, "invalid_cursor"],
+        [`q=a&cursor=${encodeSearchCursor({ h: queryFingerprint("a"), s: "1", t: "1", d: `${ids[0]}\u0000`, r }, f.alice.userId, f.vault)}`, "invalid_cursor"],
       ];
       for (const [query, code] of cases) {
         const res = await search(f.alice, f.vault, query);

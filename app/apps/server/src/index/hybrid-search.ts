@@ -493,8 +493,10 @@ async function graphAndSignals(input: {
   const fresh = neighbors.filter((n) => !byId.has(n.docId)).map((n) => n.docId);
   const withApproval = new Set<string>();
   if (fresh.length > 0) {
+    // One `note_approvals_doc_idx` probe per page: whether an approval exists, never how many.
     const { rows } = await db.query<{ doc_id: string }>(
-      "SELECT DISTINCT doc_id FROM note_approvals WHERE doc_id = ANY($1::text[])",
+      `SELECT f.id AS doc_id FROM unnest($1::text[]) AS f(id)
+        WHERE EXISTS (SELECT 1 FROM note_approvals a WHERE a.doc_id = f.id)`,
       [fresh],
     );
     for (const r of rows) withApproval.add(r.doc_id);

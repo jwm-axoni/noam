@@ -1381,8 +1381,13 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   (the web's time and detail queries skip it). The rows read are bounded: one 20 000-character head per seed
   (`LINK_SCAN_CHARS`), its first `MAX_EDGES_PER_SEED` (50) links each checked by one `note_links` primary-key
   probe on `(from_doc, to_title)` alone, and its first 50 relationships through a per-seed `LIMIT`, so at most
-  seeds × 50 rows of each kind; resolving link names then reads only pages of the caller's sets whose name (or, for
-  a legacy approval with no stored name, its first 8 000 characters) matches one, one current approval each. The neighbors are one more fused RRF list,
+  seeds × 50 rows of each kind. Resolving link names hands back at most `LINK_CANDIDATES_PER_NAME` (16) pages per
+  name (one more is read to know it is crowded; path, then file name, then title order): a name more pages answer
+  to is CROWDED and resolves only by its full path, never by guessing a copy, so 10 000 `README`s cost 17 rows. A
+  published-only candidate is matched by its approved name, which is on its current approval, so whenever a seed
+  has a link the lookup reads ONE current approval (an index probe, `left(content, 8000)` only for a legacy one
+  with no stored name) for every page of the caller's published-only set before the name filter; a fresh
+  neighbor's approval is checked with one `EXISTS` probe, never its history. The neighbors are one more fused RRF list,
   each capped at `belowSeed` (0.98) of the LOWEST seed's score, so the top direct hits keep their places. A neighbor
   the query matched none of the words of is `graph.linkedOnly` (`search_notes` marks it `linkedFrom` + `via`); a
   direct match a link raised is still a direct hit. The Ask (`hybridSearch` `neighborsBeyondK`, `topK`) gives its
@@ -1402,12 +1407,13 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   ±`SIGNAL_CAP` (0.5%), so they only break near-ties; page ranks are competition ranks, so a true tie stays one.
   Signals are judged at one moment per search (`hybridSearch` `now`, which usage and recency read instead of SQL
   `now()`; usage reads the 180 days ENDING at that moment, never more): the web search cursor carries it (`n`) and
-  a hash of every ranked row (`r`, `rankHashOf`: id, score bucket, time), and is signed with the `query_knowledge`
+  a hash of the ORDER of the ranked rows (`r`, `rankHashOf`: their ids in order, never their scores), and is signed with the `query_knowledge`
   cursor's HMAC (`knowledge/query.ts sealCursor` / `openCursor`, which also bind the person and the vault into the
   MAC, `cursorBind`, and compare it with `timingSafeEqual`), so an edited cursor or one replayed by someone else is
-  400 `invalid_cursor` and the client cannot pick the moment. A later page whose ranking differs from page one's
-  (a vote, a view, an edit, a delete, time passing past what `n` pins) is 400 `invalid_cursor` too, never a
-  repeated or skipped row; the web app reads page one only. The next cursor starts after the last row SHOWN (a row
+  400 `invalid_cursor` and the client cannot pick the moment. A later page whose ORDER differs from page one's
+  (an edit, a delete, a vote or view that swaps two rows) is 400 `invalid_cursor` too, never a repeated or skipped
+  row; one whose scores moved but whose order did not (a first view of the top hit) is served, starting by position
+  right after the cursor's row. The web app reads page one only. The next cursor starts after the last row SHOWN (a row
   deleted between the time and detail queries is not named in it, and the hash leaves it out). MCP
   `query_knowledge` takes `near` (≤ 1000 chars): its candidates are what `search_notes` would rank for that text
   inside the tool's readable set, i.e. pages read LIVE only (a published-only knowledge base page is not in it, as

@@ -100,12 +100,18 @@ export function resolveLinkKeys(
   keys: Iterable<string>,
   faces: ReadonlyMap<string, NameFace>,
   fromRelPath = "",
+  /** Keys more than {@link LINK_CANDIDATES_PER_NAME} pages answer to: only a full path resolves them. */
+  crowded: ReadonlySet<string> = new Set(),
 ): Map<string, string> {
   const byPath = new Map<string, string>();
   const byBase = new Map<string, Array<[string, string]>>();
   const byTitle = new Map<string, Array<[string, string]>>();
   const ordered = [...faces].sort(([, a], [, b]) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
-  const add = (m: Map<string, Array<[string, string]>>, k: string, v: [string, string]) => m.set(k, [...(m.get(k) ?? []), v]);
+  const add = (m: Map<string, Array<[string, string]>>, k: string, v: [string, string]) => {
+    const list = m.get(k);
+    if (list) list.push(v);
+    else m.set(k, [v]);
+  };
   for (const [id, f] of ordered) {
     const path = f.relPath.replace(/\.md$/i, "").toLowerCase();
     if (!byPath.has(path)) byPath.set(path, id);
@@ -120,7 +126,7 @@ export function resolveLinkKeys(
   const out = new Map<string, string>();
   for (const key of keys) {
     const base = key.split("/").pop() ?? key;
-    const hit = byPath.get(key) ?? nearest(byBase.get(base)) ?? nearest(byTitle.get(key));
+    const hit = byPath.get(key) ?? (crowded.has(key) ? undefined : (nearest(byBase.get(base)) ?? nearest(byTitle.get(key))));
     if (hit) out.set(key, hit);
   }
   return out;
@@ -198,10 +204,20 @@ async function seedEdges(db: Queryable, vaultId: string, seeds: GraphSeed[]): Pr
 }
 
 /**
+ * At most this many pages are fetched for one link name. A name that more
+ * pages answer to (10 000 `README`s) is crowded: it is not guessed at, and
+ * only a link naming the full path resolves.
+ */
+export const LINK_CANDIDATES_PER_NAME = 16;
+
+/**
  * The pages each link key could name, as THIS caller sees them: a page it
  * reads live by its live path and title; a published-only page by the name it
  * was approved under (`publishFace`), looked up by that name, so an
  * unpublished rename neither hides it nor lets another page take its name.
+ * Each name is answered by at most {@link LINK_CANDIDATES_PER_NAME} pages in
+ * SQL (one more is read to know it is crowded), so the rows handed back are
+ * bounded by the number of names, never by how many pages share one.
  */
 async function candidateFaces(
   db: Queryable,
@@ -210,48 +226,90 @@ async function candidateFaces(
   live: ReadonlySet<string>,
   approved: ReadonlySet<string>,
   publishFace: (liveRelPath: string, approvedRelPath: string | null, approvedHead: string | null) => NameFace,
-): Promise<Map<string, NameFace>> {
-  const out = new Map<string, NameFace>();
-  if (keys.length === 0) return out;
-  const bases = [...new Set(keys.map((k) => k.split("/").pop() ?? k))];
+): Promise<{ faces: Map<string, NameFace>; crowded: Set<string> }> {
+  const faces = new Map<string, NameFace>();
+  const crowded = new Set<string>();
+  if (keys.length === 0) return { faces, crowded };
+  const baseOf = (k: string) => k.split("/").pop() ?? k;
+  const bases = [...new Set(keys.map(baseOf))];
   const stemSql = (col: string) => `lower(regexp_replace(regexp_replace(${col}, '^.*/', ''), '\\.[^.]+$', ''))`;
+  const cap = LINK_CANDIDATES_PER_NAME;
   const [liveRows, approvedRows] = await Promise.all([
-    live.size === 0 ? { rows: [] } : db.query<{ id: string; rel_path: string; title: string }>(
-      `SELECT n.id, n.rel_path,
-              COALESCE(n.title, regexp_replace(regexp_replace(n.rel_path, '^.*/', ''), '\\.[^.]+$', '')) AS title
-         FROM notes n
-        WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
-          AND (lower(regexp_replace(n.rel_path, '\\.md$', '', 'i')) = ANY($3::text[])
-               OR ${stemSql("n.rel_path")} = ANY($4::text[])
-               OR lower(COALESCE(n.title, '')) = ANY($3::text[]))`,
-      [vaultId, [...live], keys, bases],
+    live.size === 0 ? { rows: [] } : db.query<{ key: string; id: string; rel_path: string; title: string; tier: number; rn: string }>(
+      // Per key, its candidates in the resolver's order (path, then file name,
+      // then title), the first cap + 1 only.
+      `WITH k AS (SELECT DISTINCT key, base FROM unnest($3::text[], $4::text[]) AS k(key, base)),
+       c AS (
+         SELECT n.id, n.rel_path,
+                COALESCE(n.title, regexp_replace(regexp_replace(n.rel_path, '^.*/', ''), '\\.[^.]+$', '')) AS title,
+                lower(regexp_replace(n.rel_path, '\\.md$', '', 'i')) AS p, ${stemSql("n.rel_path")} AS s,
+                lower(COALESCE(n.title, '')) AS t
+           FROM notes n
+          WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
+            AND (lower(regexp_replace(n.rel_path, '\\.md$', '', 'i')) = ANY($3::text[])
+                 OR ${stemSql("n.rel_path")} = ANY($4::text[])
+                 OR lower(COALESCE(n.title, '')) = ANY($3::text[]))
+       ),
+       m AS (
+         SELECT k.key, c.id, c.rel_path, c.title, CASE WHEN c.p = k.key THEN 0 WHEN c.s = k.base THEN 1 ELSE 2 END AS tier
+           FROM k JOIN c ON c.p = k.key OR c.s = k.base OR c.t = k.key
+       ),
+       r AS (SELECT m.*, row_number() OVER (PARTITION BY m.key ORDER BY m.tier, m.rel_path) AS rn FROM m)
+       SELECT key, id, rel_path, title, tier, rn FROM r WHERE rn <= $5 + 1`,
+      [vaultId, [...live], keys, keys.map(baseOf), cap],
     ),
     approved.size === 0 ? { rows: [] } : db.query<{
       id: string;
       rel_path: string;
       approved_rel_path: string | null;
       approved_head: string | null;
+      grp: string;
+      rn: string;
     }>(
       // By the approved name: the approval's file name, or for an approval that
       // recorded none, a name its approved text could give (exact match below).
-      `SELECT n.id, n.rel_path, ap.rel_path AS approved_rel_path,
-              CASE WHEN ap.rel_path IS NULL THEN left(ap.content, 8000) END AS approved_head
-         FROM notes n
-         JOIN LATERAL (
-           SELECT a.rel_path, a.content FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
-         ) ap ON true
-        WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
-          AND ((ap.rel_path IS NOT NULL AND ${stemSql("ap.rel_path")} = ANY($3::text[]))
-               OR (ap.rel_path IS NULL
-                   -- "untitled": the name publishedFace gives text with no title or heading.
-                   AND ('untitled' = ANY($3::text[])
-                        OR EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE strpos(lower(left(ap.content, 8000)), k) > 0))))`,
-      [vaultId, [...approved], bases],
+      // Each approved file name (and the legacy ones together) gives at most cap + 1.
+      `SELECT id, rel_path, approved_rel_path, approved_head, grp, rn FROM (
+         SELECT n.id, n.rel_path, ap.rel_path AS approved_rel_path,
+                CASE WHEN ap.rel_path IS NULL THEN left(ap.content, 8000) END AS approved_head,
+                COALESCE(${stemSql("ap.rel_path")}, '') AS grp,
+                row_number() OVER (PARTITION BY COALESCE(${stemSql("ap.rel_path")}, '') ORDER BY n.rel_path) AS rn
+           FROM notes n
+           JOIN LATERAL (
+             SELECT a.rel_path, a.content FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
+           ) ap ON true
+          WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
+            AND ((ap.rel_path IS NOT NULL AND ${stemSql("ap.rel_path")} = ANY($3::text[]))
+                 OR (ap.rel_path IS NULL
+                     -- "untitled": the name publishedFace gives text with no title or heading.
+                     AND ('untitled' = ANY($3::text[])
+                          OR EXISTS (SELECT 1 FROM unnest($3::text[]) k WHERE strpos(lower(left(ap.content, 8000)), k) > 0))))
+       ) x WHERE rn <= $4 + 1`,
+      [vaultId, [...approved], bases, cap],
     ),
   ]);
-  for (const r of liveRows.rows) out.set(r.id, { relPath: r.rel_path, title: r.title });
-  for (const r of approvedRows.rows) out.set(r.id, publishFace(r.rel_path, r.approved_rel_path, r.approved_head));
-  return out;
+  // A name is crowded when the tier that decides it (the first one with any
+  // candidate) was cut short.
+  const firstTier = new Map<string, number>();
+  const inFirst = new Map<string, number>();
+  for (const r of liveRows.rows) {
+    if (Number(r.rn) <= cap) faces.set(r.id, { relPath: r.rel_path, title: r.title });
+    if (!firstTier.has(r.key)) firstTier.set(r.key, r.tier);
+    if (firstTier.get(r.key) === r.tier) inFirst.set(r.key, (inFirst.get(r.key) ?? 0) + 1);
+  }
+  for (const [key, n] of inFirst) if (n > cap && firstTier.get(key) !== 0) crowded.add(key);
+  let legacyCrowded = false;
+  for (const r of approvedRows.rows) {
+    if (Number(r.rn) > cap) {
+      if (r.grp === "") legacyCrowded = true;
+      else for (const k of keys) if (baseOf(k) === r.grp) crowded.add(k);
+      continue;
+    }
+    faces.set(r.id, publishFace(r.rel_path, r.approved_rel_path, r.approved_head));
+  }
+  // More legacy approvals (no stored name) than the cap could answer any name: none is guessed.
+  if (legacyCrowded) for (const k of keys) crowded.add(k);
+  return { faces, crowded };
 }
 
 /**
@@ -301,7 +359,7 @@ export async function expandOneHop(opts: {
   const edges = await seedEdges(db, vaultId, seeds);
   const linkKeys = [...new Set([...edges.values()].flat().filter((e) => e.kind === "link").map((e) => e.key))].filter(Boolean);
   const documentIds = [...new Set([...edges.values()].flat().filter((e) => e.kind === "relationship").map((e) => e.key))];
-  const [faces, byDocument] = await Promise.all([
+  const [{ faces, crowded }, byDocument] = await Promise.all([
     candidateFaces(db, vaultId, linkKeys, live, approved, opts.publishFace),
     resolveDocumentIds(db, vaultId, documentIds, live),
   ]);
@@ -312,7 +370,7 @@ export async function expandOneHop(opts: {
   for (const seed of seeds) {
     const reached: Array<{ docId: string; via: Edge["kind"]; order: number }> = [];
     const seen = new Set<string>();
-    const byLink = resolveLinkKeys(linkKeys, faces, seed.relPath);
+    const byLink = resolveLinkKeys(linkKeys, faces, seed.relPath, crowded);
     for (const [order, e] of (edges.get(seed.docId) ?? []).entries()) {
       const docId = e.kind === "link" ? byLink.get(e.key) : byDocument.get(e.key);
       if (!docId || docId === seed.docId || seedIds.has(docId) || seen.has(docId)) continue;
