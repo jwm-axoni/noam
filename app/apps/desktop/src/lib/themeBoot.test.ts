@@ -75,6 +75,15 @@ describe("pre-render theme boot", () => {
     expect(document.documentElement.dataset.themePreset).toBe("serenity");
   });
 
+  // A legacy palette is present so the fallback cannot pass this by accident.
+  it("keeps a stored Serenity over a legacy palette", () => {
+    localStorage.setItem("cbk-theme", "light");
+    localStorage.setItem("context.accentTheme", "moss");
+    localStorage.setItem("noam-theme-preset", "serenity");
+    boot();
+    expect(document.documentElement.dataset.themePreset).toBe("serenity");
+  });
+
   it.each(["serenity", "graphite"])("keeps a chosen %s palette", (preset) => {
     localStorage.setItem("cbk-theme", "light");
     localStorage.setItem("noam-theme-preset", preset);

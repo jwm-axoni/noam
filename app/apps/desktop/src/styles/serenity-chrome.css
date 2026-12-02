@@ -37,13 +37,13 @@
   border-left: 1px solid var(--border);
 }
 
-/* ---- Sidebars: glass tint + specular rim (no blur, see above) ---- */
-:root[data-theme-preset="serenity"] .web-sidebar.sidebar {
-  background: var(--glass-surface);
-  box-shadow: inset -1px 0 0 var(--glass-border);
-}
+/* ---- Sidebars: opaque here, glass tint + rim inside @supports below ---- */
+:root[data-theme-preset="serenity"] .web-sidebar.sidebar,
 :root[data-theme-preset="serenity"] .sidebar {
-  background: var(--glass-surface);
+  background: var(--bg-app);
+}
+:root[data-theme-preset="serenity"] .web-sidebar.sidebar {
+  box-shadow: inset -1px 0 0 var(--glass-border);
 }
 
 /* The elevated active pill (mockup: Home in the sidebar). */
@@ -65,7 +65,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-elevated);
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 
 /* ---- Top bar, rail, drawer: opaque fallback first ---- */
@@ -116,6 +116,12 @@
 
 /* ---- Glass, where the WebView can draw it ---- */
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  /* Sidebars: the glass tint without a filter (see the header). */
+  :root[data-theme-preset="serenity"] .web-sidebar.sidebar,
+  :root[data-theme-preset="serenity"] .sidebar {
+    background: var(--glass-surface);
+  }
+
   /* The bars float over the note column as it scrolls under them. The blur
      layer sits behind the bar's content (z-index -1 inside the bar's own
      stacking context: both bars are positioned with a z-index). */
@@ -183,9 +189,14 @@
   :root[data-theme-preset="serenity"] .web-sidebar.sidebar.is-sheet-open,
   :root[data-theme-preset="serenity"] .web-drawer {
     background: var(--bg-surface);
+  }
+  /* The Comments panel is a bottom sheet here (web.css): it keeps its own
+     shadow, which dims the page behind it, and its ::before grab handle. */
+  :root[data-theme-preset="serenity"] .web-sidebar.sidebar.is-sheet-open,
+  :root[data-theme-preset="serenity"] .web-drawer:not([data-tab="comments"]) {
     box-shadow: none;
   }
-  :root[data-theme-preset="serenity"] .web-drawer::before {
+  :root[data-theme-preset="serenity"] .web-drawer:not([data-tab="comments"])::before {
     content: none;
   }
   /* One column: no sidebar beside the canvas to draw a seam against. */
@@ -258,5 +269,22 @@
   :root[data-theme-preset="serenity"] .tree-row,
   :root[data-theme-preset="serenity"] .web-rail-btn {
     transition: none;
+  }
+}
+
+/* ---- Phone width: the Comments sheet's grab handle ----
+   Last, so it wins over the glass layer (@supports) and over less
+   transparency, which both reuse .web-drawer::before. The size and margin
+   come from web.css's handle rule. */
+@media (max-width: 700px) {
+  :root[data-theme-preset="serenity"] .web-drawer[data-tab="comments"]::before {
+    content: "";
+    position: static;
+    inset: auto;
+    z-index: auto;
+    background: var(--border-strong);
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }

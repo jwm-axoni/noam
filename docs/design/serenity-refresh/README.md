@@ -63,3 +63,25 @@ element, because a `backdrop-filter` on the element would make it the containing
 fixed` children and the backdrop root for a menu opened from it. In-flow sidebars have nothing behind them
 to blur, and the classic tree opens a fixed context menu inside `.sidebar`, so they get the tint and rim
 without a filter.
+
+## Proof for PR 1 (built, demo workspace)
+
+Side by side with the picked mockups, whole screen, 1280 px:
+
+![Morning Paper: mockup beside the built Home](./sxs-home-1280-light.png)
+
+![Obsidian Studio: mockup beside the built verified page](./sxs-verified-1280-dark.png)
+
+What matches: the warm paper canvas and app background, the hairlines, the ink pill for the active row,
+the frosted top bar and rail, the blue Verified shield. What differs, by plan (PRs 2 and 3): the Home
+welcome card with the Ask bar, the Featured "Verified" pills, the Find your way tiles, the Verified lock
+banner with its revision, the property pills, the rail's Ask card and the Relationships card.
+
+390 px, Home (light) and the verified page (dark):
+
+![Home at 390, light](./built-home-390-light.png) ![Verified page at 390, dark](./built-verified-390-dark.png)
+
+The Comments bottom sheet at 390 keeps its grab handle and the shadow that dims the page (same as
+Graphite):
+
+![Comments sheet at 390, light](./built-comments-sheet-390-light.png) ![Comments sheet at 390, dark](./built-comments-sheet-390-dark.png)
