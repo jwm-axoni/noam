@@ -1330,13 +1330,21 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   managed spaces, `egress_taint`, and the managed names it was LISTED, `egress_listed_taint`, migration 065,
   written by `mcpRecordListed` / `mcpRecordReturnedFolders` for every credential but never write taint) sit in
   a managed space whose rules refuse that model, or in one deleted since (fail closed, `managed_space_gone`)
-  (`egress/policy.ts mcpQueryEmbedCheck`, `egressCheck` action `embed`): it searches by keyword alone. A
+  (`egress/policy.ts mcpQueryEmbedCheck`, `egressCheck` action `embed`): it searches by keyword alone. An
+  OAuth run's taint is keyed by person, so a space of ANOTHER workspace is judged by that workspace's allowlist
+  and its own list and audited there with its folder ids; the caller's workspace logs only
+  `managed_taint_other_workspace`. `approved` reads the org list, each space's list and whether its folder still
+  exists in ONE statement, so a delete racing the check is refused, never read as "no rule" (#239). On the web
+  search (`hybridSearch` `operators: true`; the Ask and MCP send questions, whose quotes are not filters), explicit
+  operators (`-word`, `-"phrase"`, `"phrase"`, `chunk-search.ts queryOperators`) narrow the pages EVERY list is
+  computed over (`pagesMeetingOperators`: a required phrase inside one passage of the page's reading, no passage
+  with an excluded word; an unchunked live page by its note index); the rest of the query still ORs its words. A
   published-only row's cursor time is its approval's `approved_at`, its hidden kind is read off the approved
   text (`hiddenPublishedAmong`), and an approval with no `rel_path` is named from its approved text
   (`publishedFace`), never the live name; such an approval's chunks carry no title, and an approved reading
   whose chunk title does not match that rule yet (cut before it) is no candidate for a published-only reader
   until the backfill re-cuts it. The keyword list reaches up to 1000 DISTINCT pages (the web takes one passage
-  per page), the vector list 100, and an index scan short of `k` always falls back to the exact scan. A `?k=` call with no `limit`/`cursor` reaches the legacy `{ results }`
+  per page), the vector list 100 distinct pages whatever `passagesPerPage`, and an index scan short of `k` always falls back to the exact scan. A `?k=` call with no `limit`/`cursor` reaches the legacy `{ results }`
   search in `graph.ts`, on the same ranking and sets (published-only pages, no hidden kinds). `GET /api/vaults/:vaultId/personal-space`
   returns `{ folderId, path }` or 404 `no_personal_space` and never creates (`findPersonalSpace`). Proofs:
   `tests/search-api.test.ts`, `tests/hybrid-search.test.ts`; latency `pnpm run bench:hybrid` (opt-in).

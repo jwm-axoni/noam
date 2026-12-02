@@ -74,6 +74,92 @@ export async function queryLexemes(query: string, db: Queryable = defaultPool): 
   return kept.length > 0 ? kept : all;
 }
 
+/**
+ * The explicit web-search operators in a query, as `websearch_to_tsquery`
+ * reads them: `-word` / `-"a phrase"` (preceded by a space or the start)
+ * exclude, `"a phrase"` requires its words side by side (an unclosed quote
+ * runs to the end). Everything else stays a natural-language question whose
+ * words are OR'd (`positive`, the text the passage lists rank by), so only
+ * what the person spelled out as an operator constrains the result. A bare
+ * `or` between parts makes a phrase one alternative among others: then no
+ * phrase is required (exclusions still hold).
+ */
+export interface QueryOperators {
+  positive: string;
+  phrases: string[];
+  excluded: string[];
+}
+
+export function queryOperators(query: string): QueryOperators {
+  const excluded: string[] = [];
+  const rest = query.replace(/(^|\s)-(?:"([^"]*)"?|([^\s"]+))/g, (_m, lead: string, phrase?: string, word?: string) => {
+    const t = (phrase ?? word ?? "").trim();
+    if (t) excluded.push(t);
+    return `${lead} `;
+  });
+  const phrases = [...rest.matchAll(/"([^"]*)"?/g)].map((m) => m[1].trim()).filter((p) => p.length > 0);
+  const hasOr = /(^|\s)or(\s|$)/i.test(rest.replace(/"[^"]*"?/g, " "));
+  return {
+    positive: rest.replace(/"/g, " ").replace(/\s+/g, " ").trim(),
+    phrases: hasOr ? [] : phrases,
+    excluded,
+  };
+}
+
+/**
+ * The pages of `live` / `approved` (same readings as {@link searchChunksRanked})
+ * that meet a query's explicit operators ({@link queryOperators}): some passage
+ * of the page's reading holds each required phrase, and none holds an excluded
+ * word or phrase. A live page with no passages yet is judged on its note-index
+ * text instead. A phrase is matched within one passage (heading path + text),
+ * never across two. Every list a search fuses is computed over these pages, so
+ * `alpha -beta` never returns a page that says beta, by keyword, meaning or
+ * name.
+ */
+export async function pagesMeetingOperators(opts: {
+  vaultId: string;
+  live: string[];
+  approved: string[];
+  approvedFirst: boolean;
+  phrases: string[];
+  excluded: string[];
+  db?: Queryable;
+}): Promise<Set<string>> {
+  const db = opts.db ?? defaultPool;
+  if (opts.live.length + opts.approved.length === 0) return new Set();
+  const match = (q: string) => `CASE WHEN r.by_index
+      THEN EXISTS (SELECT 1 FROM note_index ni WHERE ni.doc_id = r.id AND ni.search_tsv @@ ${q})
+      ELSE EXISTS (SELECT 1 FROM note_chunks c
+                    WHERE c.doc_id = r.id AND c.reading = r.reading AND c.vault_id = $1
+                      AND (c.reading = 'live' OR c.revision = r.approved_rev) AND c.search_tsv @@ ${q}) END`;
+  const { rows } = await db.query<{ id: string }>(
+    `WITH d AS (
+       SELECT x.id, x.approved_only,
+              CASE WHEN x.approved_only OR $4 THEN
+                (SELECT a.revision FROM note_approvals a WHERE a.doc_id = x.id ORDER BY a.id DESC LIMIT 1)
+              END AS approved_rev
+         FROM (SELECT id, false AS approved_only FROM unnest($2::text[]) AS l(id)
+               UNION ALL
+               SELECT id, true FROM unnest($3::text[]) AS a(id)) x
+         JOIN notes n ON n.id = x.id AND n.vault_id = $1 AND n.deleted_at IS NULL
+     ),
+     r AS (
+       SELECT d.id, d.approved_rev,
+              CASE WHEN d.approved_only OR d.approved_rev IS NOT NULL THEN 'approved' ELSE 'live' END AS reading,
+              (NOT d.approved_only AND d.approved_rev IS NULL AND NOT EXISTS (
+                 SELECT 1 FROM note_chunk_state s WHERE s.doc_id = d.id AND s.reading = 'live')) AS by_index
+         FROM d
+     ),
+     need AS (SELECT q FROM (SELECT phraseto_tsquery('simple', p) AS q FROM unnest($5::text[]) AS p) x WHERE numnode(q) > 0),
+     excl AS (SELECT q FROM (SELECT phraseto_tsquery('simple', p) AS q FROM unnest($6::text[]) AS p) x WHERE numnode(q) > 0)
+     SELECT r.id FROM r
+      WHERE NOT EXISTS (SELECT 1 FROM need WHERE NOT (${match("need.q")}))
+        AND NOT EXISTS (SELECT 1 FROM excl WHERE ${match("excl.q")})`,
+    [opts.vaultId, opts.live, opts.approved, opts.approvedFirst, opts.phrases, opts.excluded],
+  );
+  return new Set(rows.map((r) => r.id));
+}
+
 export interface ChunkSearchOptions {
   vaultId: string;
   query: string;

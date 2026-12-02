@@ -37,6 +37,8 @@ import { gate as vaultGate, TITLE_SQL } from "./vault-reads.js";
  *     (quoted phrases, `-not`, `or`; whole words), OR a title/path substring
  *     (a half-typed word finds a note by name), OR, when `q` has no searchable
  *     word at all (`++`), a body substring.
+ * Quoted phrases and `-exclusions` hold for the passage lists too: the
+ * hybrid search narrows every list to the pages that meet them.
  * A title hit adds 1 and a path hit 0.5, so it ranks first as before. Live
  * pages are searched in their live words (this is a HUMAN read, like
  * `/notes-list`: `ai_stale_mode` governs AI reads only, so snippets come from
@@ -344,6 +346,8 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
       pageLists: [matched.map((m) => m.id)],
       // A row shows its best passage only: one per page reaches 1000 pages.
       passagesPerPage: 1,
+      // A person typed this: `-word` and `"a phrase"` hold for passages too.
+      operators: true,
       boost: new Map(matched.filter((m) => Number(m.name) > 0).map((m) => [m.id, Number(m.name)])),
     });
     const ranked = result.pages;
