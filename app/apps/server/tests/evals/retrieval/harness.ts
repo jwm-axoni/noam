@@ -145,14 +145,33 @@ export async function mcpSearch(app: Fetcher, bearer: string, vaultId: string, q
 /** Wraps a provider and keeps every request, so a run can read back what the model was sent. */
 export class RecordingProvider implements AskProvider {
   requests: AskModelRequest[] = [];
+  /** The raw reply to each request, in order (the ids the model cited are read from it). */
+  replies: string[] = [];
   constructor(readonly inner: AskProvider) {}
   get model(): string {
     return this.inner.model;
   }
   async complete(req: AskModelRequest) {
     this.requests.push(req);
-    return this.inner.complete(req);
+    const reply = await this.inner.complete(req);
+    this.replies[this.requests.length - 1] = reply.text;
+    return reply;
   }
+}
+
+/**
+ * The text a source's citation stands for, by the ids the model cited: a passage
+ * id is that passage alone (never the other passages under the same heading), a
+ * source id its best passage, or the whole source when it was sent whole.
+ */
+export function citedPassageTextOf(s: PromptSource, citedIds: string[]): string {
+  const parts = citedIds.flatMap((id) => {
+    const [key] = id.split(".");
+    if (key !== s.key) return [];
+    if (key === id) return s.passages.length ? [s.passages[0].text] : [s.text];
+    return s.passages.filter((p) => p.key === id).map((p) => p.text);
+  });
+  return [...new Set(parts)].join("\n\n");
 }
 
 interface PromptPassage {
@@ -161,7 +180,7 @@ interface PromptPassage {
   text: string;
 }
 
-interface PromptSource {
+export interface PromptSource {
   key: string;
   title: string;
   /** Its note text: its properties and passages without their tags, or the whole note. */
@@ -296,13 +315,19 @@ export async function ask(
   }
   const citations = (value.body.citations ?? []) as Array<{ docId: string; passages?: Array<{ headingPath: string }> }>;
   const cited = citations.map((c) => c.docId);
-  // What a citation points at: its cited passages, else the whole source it names.
-  const citedPassageText = citations.map((c) => {
-    const s = byDoc.get(c.docId);
-    if (!s) return "";
-    const heads = new Set((c.passages ?? []).map((p) => p.headingPath));
-    const parts = s.passages.filter((p) => heads.has(p.heading));
-    return parts.length ? parts.map((p) => p.text).join("\n\n") : s.text;
+  // What a citation points at, by the ids the model cited (as the server reads
+  // them): a passage id is that passage alone, a source id its best passage, or
+  // the whole source when it was sent whole. Never every passage under a heading.
+  let citedIds: string[] = [];
+  try {
+    const reply = JSON.parse(provider.replies[provider.requests.length - 1] ?? "{}") as { cited?: unknown };
+    if (Array.isArray(reply.cited)) citedIds = reply.cited.filter((x): x is string => typeof x === "string");
+  } catch {
+    /* no reply to read: nothing cited */
+  }
+  const citedPassageText = cited.map((docId) => {
+    const s = byDoc.get(docId);
+    return s ? citedPassageTextOf(s, citedIds) : "";
   });
   return {
     ranked: sent,

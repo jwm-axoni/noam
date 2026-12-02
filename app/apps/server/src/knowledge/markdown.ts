@@ -276,14 +276,32 @@ interface Entry {
 }
 
 function entries(markdown: string): Entry[] {
+  return scanEntries(markdown).entries;
+}
+
+/**
+ * The frontmatter's entries, and whether every line of it was read as one:
+ * `modelled` is false when a line was passed over (an indented line that is no
+ * block-list item, such as a nested mapping or a block scalar's body, or a line
+ * that is no `key: value`). Blank and comment lines are fine.
+ */
+function scanEntries(markdown: string): { entries: Entry[]; modelled: boolean } {
   const lines = frontmatterLines(markdown);
   const out: Entry[] = [];
   const seen = new Set<string>();
+  let modelled = true;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    if (line.trim() === "" || line.trimStart().startsWith("#") || /^\s/.test(line)) continue;
+    if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
+    if (/^\s/.test(line)) {
+      modelled = false;
+      continue;
+    }
     const match = /^("(?:\\.|[^"])*"|'(?:''|[^'])*'|[^:]+):\s*(.*)$/.exec(line);
-    if (!match) continue;
+    if (!match) {
+      modelled = false;
+      continue;
+    }
     const key = unquote(match[1]!.trim());
     if (!key || seen.has(key)) continue;
     seen.add(key);
@@ -306,7 +324,7 @@ function entries(markdown: string): Entry[] {
     }
     out.push(block.length > 0 ? { key, values: block, list: true } : { key, values: [""], list: false });
   }
-  return out;
+  return { entries: out, modelled };
 }
 
 export function parseKnowledgeMarkdown(
@@ -403,7 +421,21 @@ const YAML_NULL = /^(?:~|null|Null|NULL)$/;
  * by catalog id and drops `noam_*`.
  */
 export function frontmatterEntries(markdown: string): Array<{ key: string; values: string[] }> {
-  return entries(markdown).map(({ key, values }) => ({
+  return entryValues(entries(markdown));
+}
+
+/**
+ * {@link frontmatterEntries}, or null when the frontmatter holds anything this
+ * parser does not model (a nested mapping, a block scalar, a line that is no
+ * key): for a caller that must not guess at what such a block says.
+ */
+export function frontmatterEntriesStrict(markdown: string): Array<{ key: string; values: string[] }> | null {
+  const scan = scanEntries(markdown);
+  return scan.modelled ? entryValues(scan.entries) : null;
+}
+
+function entryValues(list: Entry[]): Array<{ key: string; values: string[] }> {
+  return list.map(({ key, values }) => ({
     key,
     values: values.flatMap((raw) => {
       // An UNQUOTED YAML null (`null`/`Null`/`NULL`/`~`, or empty) is not a

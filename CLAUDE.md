@@ -2198,7 +2198,8 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   approved-first, and for a published-only reader the approved text, name and headings only), NEVER
   from the search index's passage text: the index only says which sections ranked (matched by text
   prefix and block id), and they go first, then the page's other sections by the words they share with
-  the question while they fit `ASK_PAGE_CHARS` (4000) a page, inside `ASK_MAX_CONTEXT_CHARS`. The open
+  the question while they fit `ASK_PAGE_CHARS` (4000) a page (its title, heading paths, block ids and
+  properties counted in), inside `ASK_MAX_CONTEXT_CHARS`. The open
   note is still sent whole. A citation adds the cited passage's `headingPath` and `blockId` (null for a
   page sent whole) and `passages` (every cited passage of that page); one citation per page, as before.
   **Follow-ups** (`retrievalQuery`): a question that opens like a continuation, points back with a
@@ -2206,8 +2207,11 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   question added (never an answer turn); no model is asked, the model still gets the question as asked,
   and the vector side embeds the question alone (`searchNotes`/`hybridSearch` `embedText`), so no text
   goes anywhere it did not before. A retrieved page also sends its frontmatter as a
-  `<properties-<suffix>>` element (`noam_*` keys left out, ≤ `ASK_PROPERTIES_CHARS` 600), from the same
-  read: passages hold the body only. The open note
+  `<properties-<suffix>>` element of its own (also for a page with no passage), from the same read:
+  passages hold the body only. Keys and values are read by `knowledge/markdown.ts
+  frontmatterEntriesStrict` (quoted keys unquoted, so `"noam_cover"` is dropped like `noam_cover`),
+  `noam_*` keys left out, ≤ `ASK_PROPERTIES_CHARS` 600; a frontmatter that parser does not model (a nested
+  mapping, a block scalar, a line that is no key) sends no properties at all. The open note
   is approved-first as well: a `draft` one answers from its approved text (`readApprovedNote`, whose
   refusal also refuses the ask) and its live text goes along ONLY as a separate `editing_draft`
   element the prompt says is not an answer source, the baseline suggestions are planned against.
@@ -2243,8 +2247,13 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   still honours `ANTHROPIC_CUSTOM_HEADERS` from the host env (extra request headers only; it cannot
   change the destination or the credential) — leave it unset unless a proxy needs it. Budget: per-user
   `ASK_REQUESTS_PER_MINUTE` counted over `ask_audit` (cross-instance) plus this process's in-flight
-  asks, `ASK_MAX_QUESTION_CHARS`, `ASK_MAX_CONTEXT_CHARS` (open note ≤ half; 12k per retrieved note),
-  12 history turns; a `selection` needs `docId`. `ask_audit` is append-only (UPDATE/DELETE/TRUNCATE
+  asks, `ASK_MAX_QUESTION_CHARS`, `ASK_MAX_CONTEXT_CHARS` (open note ≤ half; `ASK_PAGE_CHARS` per
+  retrieved page), 12 history turns. `ASK_MAX_CONTEXT_CHARS` bounds everything in the prompt that came
+  from the workspace's pages, as rendered: each source's title, every passage's heading path, block id
+  and text, properties, the open note and its editing draft, the change diff and a typed or page style.
+  It does NOT cover the fixed scaffolding (tag names and attributes, a few dozen characters per element),
+  the system prompt, the question and selection (`ASK_MAX_QUESTION_CHARS` each) or `history` (12 turns of
+  at most `ASK_MAX_QUESTION_CHARS`); a `selection` needs `docId`. `ask_audit` is append-only (UPDATE/DELETE/TRUNCATE
   refused; `resetDb` disables the TRUNCATE trigger like `egress_audit`'s): who, org, vault, open doc,
   the doc ids SENT, model, outcome `ok|refused|rate_limited|error` + reason, sizes and tokens — never the
   question, selection, history or answer. Known gaps: `history` is client-supplied and ungated (it is
@@ -2458,8 +2467,10 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   submit | send_back }` (`knowledge/review.ts`, no governance policy needed; "Verify and publish" is the
   existing approvals POST) and `POST /api/orgs/:orgId/kb-status { docIds }` (≤ 500). The sync-token mint
   answers a published-only page with 403 `published_only`. MCP: `list_knowledge_base`, `submit_for_review`.
-  Known gaps: readers' search and Ask do not reach published knowledge base pages yet (they are outside the
-  live readable set); moving a note INTO a knowledge base does not close a reader's open socket (it is
+  A published-only reader's web search, MCP `search_notes` and Ask reach published pages through their
+  current approval only (the hybrid retrieval's `approved` set since #202; the Ask reads them with
+  `read_approved_note` alone, `tests/hybrid-search.test.ts` "published-only knowledge base readers"); MCP
+  `query_knowledge` does not (live readable set only). Known gaps: moving a note INTO a knowledge base does not close a reader's open socket (it is
   re-resolved at the next connect, ≤ `SYNC_TOKEN_TTL_SECONDS`), and neither does removing a page's verifier or
   demoting an admin; the share panel still lists grants, not the published-only reading; draft writers are
   decided at the knowledge base's own folder, so someone with edit only on a subfolder reads published text

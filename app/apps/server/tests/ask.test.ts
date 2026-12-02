@@ -176,6 +176,25 @@ async function fixture() {
 const ask = (user: TestUser | null, org: string, body: unknown, a = app) =>
   req(user, "POST", `/orgs/${org}/ask`, body, a);
 
+/**
+ * Every character of a message's source elements that came from the workspace,
+ * as rendered: each source's title, each passage's heading path and block id
+ * (escaped, as sent), properties and text. Tag names and fixed attributes are
+ * left out: they are a few dozen characters per element, not page content.
+ */
+function workspaceChars(msg: string): number {
+  const n = /^Tag suffix for this message: ([0-9a-f]+)$/m.exec(msg)![1];
+  const attr = (attrs: string, name: string) => new RegExp(` ${name}="([^"]*)"`).exec(attrs)?.[1].length ?? 0;
+  let total = 0;
+  for (const src of msg.matchAll(new RegExp(`<source-${n} ([^>]*)>\\n([\\s\\S]*?)\\n</source-${n}>`, "g"))) {
+    total += attr(src[1], "title");
+    const inner = [...src[2].matchAll(new RegExp(`<(passage|properties)-${n}([^>]*)>\\n([\\s\\S]*?)\\n</\\1-${n}>`, "g"))];
+    if (inner.length === 0) total += src[2].length;
+    for (const el of inner) total += attr(el[2], "heading") + attr(el[2], "block") + el[3].length;
+  }
+  return total;
+}
+
 async function auditRows(org: string) {
   const { rows } = await pool.query("SELECT * FROM ask_audit WHERE org_id = $1 ORDER BY id", [org]);
   return rows;
@@ -497,11 +516,8 @@ describe("web Ask", () => {
     const tiny = makeApp({ limits: { maxContextChars: 30 } });
     const r = await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault }, tiny);
     expect(r.status).toBe(200);
-    // Note text only: a retrieved page's passages, without their tags.
-    const sourcesText = [...fake.requests[0].messages.at(-1)!.content.matchAll(/<source-[0-9a-f]+ [^>]*>\n([\s\S]*?)\n<\/source-[0-9a-f]+>/g)]
-      .map((m) => m[1].replace(/<\/?passage-[0-9a-f]+[^>]*>\n?/g, "").trim())
-      .join("");
-    expect(sourcesText.length).toBeLessThanOrEqual(30);
+    // Everything from the workspace in the sources (titles, headings, text) fits the cap.
+    expect(workspaceChars(fake.requests[0].messages.at(-1)!.content)).toBeLessThanOrEqual(30);
     expect(fake.requests[0].messages.at(-1)!.content).toContain('truncated="true"');
   });
 
@@ -1202,6 +1218,60 @@ describe("web Ask", () => {
       expect(fake.sent()).not.toContain("Draft-walrus");
       expect(fake.sent()).not.toContain("lucide:rocket");
       expect(fake.sent()).not.toContain("noam_presentation_version");
+    });
+
+    it("the context cap counts titles, heading paths and block ids, not only passage text", async () => {
+      const f = await fixture();
+      const deep = (n: number) => `${"Deep heading words ".repeat(5)}${n}`;
+      let doc = "# Handbook of many sections\n\n";
+      for (let i = 1; i <= 12; i++) doc += `## ${deep(i)}\n\n### ${deep(i)} more ^block-with-a-long-id-${i}\n\nThe launch budget part ${i}.\n\n`;
+      expect((await call(f.token, "create_note", { vaultId: f.vault, relPath: "Team/Handbook of many sections.md", content: doc })).isError).toBe(false);
+      for (const cap of [400, 1_500]) {
+        fake.requests = [];
+        const res = await ask(f.member, f.org, { question: "launch budget part", vaultId: f.vault }, makeApp({ limits: { maxContextChars: cap } }));
+        expect(res.status, res.text).toBe(200);
+        const msg = fake.requests[0].messages.at(-1)!.content;
+        expect(msg).toContain("Deep heading words");
+        expect(workspaceChars(msg), `cap ${cap}`).toBeLessThanOrEqual(cap);
+      }
+    });
+
+    it("properties: quoted noam_* keys are dropped, and frontmatter the parser does not model sends none", async () => {
+      const f = await fixture();
+      const quoted =
+        `---\nstatus: Blocked\n"noam_cover": preset:aurora\n'noam_icon': lucide:rocket\nowner: "Ada"\n---\n# Plan\n\nThe launch budget is forty thousand.\n`;
+      await call(f.token, "update_note", { docId: f.plan, content: quoted });
+      const nested = "---\nstatus: Planned\nmeta:\n  owner: Ada\n  secret: nested-walrus\n---\n# Hiring\n\nThe launch budget for hiring is okapi-seven.\n";
+      await call(f.token, "update_note", { docId: f.hr, content: nested });
+      const res = await ask(f.member, f.org, { question: "What is the launch budget?", vaultId: f.vault });
+      expect(res.status, res.text).toBe(200);
+      const msg = lastMsg();
+      expect(msg).toMatch(/<properties-[0-9a-f]+>\nstatus: Blocked\nowner: Ada\n<\/properties-[0-9a-f]+>/);
+      for (const leak of ["noam_cover", "noam_icon", "preset:aurora", "lucide:rocket"]) expect(fake.sent()).not.toContain(leak);
+      // The nested mapping is outside what the frontmatter parser models: no properties for that page at all.
+      expect(fake.sent()).toContain("okapi-seven");
+      expect(fake.sent()).not.toContain("nested-walrus");
+      expect(fake.sent()).not.toContain("status: Planned");
+    });
+
+    it("properties go in their own element even for a page with no passage", async () => {
+      const f = await fixture();
+      const only = await call(f.token, "create_note", { vaultId: f.vault, relPath: "Team/Card.md", content: "---\nstatus: Blocked\nowner: Ada\n---\n" });
+      expect(only.isError, only.text).toBe(false);
+      await runAsk(
+        {
+          provider: fake,
+          docWriter: writer,
+          limits: { ...defaultAskLimits(), perMinute: 1000 },
+          reads: { searchNotes: async () => [{ docId: only.data.docId }] as unknown as Awaited<ReturnType<typeof searchNotes>> },
+        },
+        { userId: f.member.userId, orgId: f.org },
+        { question: "Which card is blocked?", vaultId: f.vault },
+      );
+      const msg = lastMsg();
+      const n = nonceOf(msg);
+      const body = new RegExp(`<source-${n} id="S1"[^>]*>\\n([\\s\\S]*?)\\n</source-${n}>`).exec(msg)![1];
+      expect(body).toBe(`<properties-${n}>\nstatus: Blocked\nowner: Ada\n</properties-${n}>`);
     });
 
     it("a heading is data: it cannot forge a passage, a source or an attribute", async () => {

@@ -1238,6 +1238,21 @@ describe("review round 3", () => {
     expect(rows[0].doc_ids.slice(0, 6)).toEqual(primary);
     expect(rows[0].doc_ids.slice(6).every((d) => d === promoted)).toBe(true);
     expect(rows[0].context_chars).toBeGreaterThan(6 * (ASK_PAGE_CHARS - 600));
+    // What each source actually carried, read off the request: S1..S6 are the six
+    // primary pages in their own order, each with its full page share of its own text.
+    const msg = provider.requests.at(-1)!.messages.at(-1)!.content;
+    const n = /^Tag suffix for this message: ([0-9a-f]+)$/m.exec(msg)![1];
+    const sources = [...msg.matchAll(new RegExp(`<source-${n} id="(S\\d+)" title="([^"]*)"[^>]*>\\n([\\s\\S]*?)\\n</source-${n}>`, "g"))];
+    expect(sources.slice(0, 6).map((m) => [m[1], m[2]])).toEqual([1, 2, 3, 4, 5, 6].map((i) => [`S${i}`, `P${i}`]));
+    for (const [i, m] of sources.slice(0, 6).entries()) {
+      const texts = [...m[3].matchAll(new RegExp(`<passage-${n} [^>]*heading="([^"]*)"[^>]*>\\n([\\s\\S]*?)\\n</passage-${n}>`, "g"))];
+      expect(texts.length, `S${i + 1} has a passage`).toBeGreaterThan(0);
+      const chars = m[2].length + texts.reduce((a, t) => a + t[1].length + t[2].length, 0);
+      expect(chars, `S${i + 1} fills most of its page share`).toBeGreaterThan(ASK_PAGE_CHARS * 0.75);
+      expect(chars, `S${i + 1} stays inside its page share`).toBeLessThanOrEqual(ASK_PAGE_CHARS);
+      for (const t of texts) expect(t[2].startsWith("Primary words."), `S${i + 1} is its own page's text`).toBe(true);
+    }
+    expect(sources.slice(6).every((m) => m[2] === "Promoted")).toBe(true);
   });
 
   it("4: topK marks the primary hits with their own-relevance rank, and only them", async () => {

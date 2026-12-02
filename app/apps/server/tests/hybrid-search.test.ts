@@ -359,7 +359,12 @@ describe("published-only knowledge base readers", () => {
   it("the Ask's passages, headings and page name are the approved ones, never a draft rename (#204)", async () => {
     const f = await kb();
     await pool.query("UPDATE notes SET rel_path = 'Knowledge base/Pricing/Secret rename.md', title = NULL WHERE id = $1", [f.page]);
-    await docWriter.setContent(f.vault, f.page, "# Secret rename\n\n## Marmalade tiers\n\nSilver partners get a 15% margin on every renewal.\n");
+    // The draft also has a property and a block id of its own.
+    await docWriter.setContent(
+      f.vault,
+      f.page,
+      "---\nstatus: Draft-walrus\n---\n# Secret rename\n\n## Marmalade tiers\n\nSilver partners get a 15% margin on every renewal. ^draft-only-block\n",
+    );
     await indexDoc(f.page);
     provider.requests = [];
     const res = await http(f.member, "POST", `/orgs/${f.org}/ask`, { question: "What margin do Silver partners get on a renewal?", vaultId: f.vault });
@@ -367,7 +372,9 @@ describe("published-only knowledge base readers", () => {
     const sent = JSON.stringify(provider.requests);
     expect(sent).toContain("12%");
     expect(sent).toMatch(/heading=\\"Partner pricing\\"/);
-    for (const leak of ["Secret rename", "Marmalade", "15%"]) expect(sent + JSON.stringify(res.body)).not.toContain(leak);
+    const leaks = ["Secret rename", "Marmalade", "15%", "Draft-walrus", "status:", "draft-only-block"];
+    for (const leak of leaks) expect(sent + JSON.stringify(res.body)).not.toContain(leak);
+    expect(res.body.citations.find((c: any) => c.docId === f.page)).toMatchObject({ blockId: null, passages: [{ headingPath: "Partner pricing", blockId: null }] });
     expect(res.body.citations.find((c: any) => c.docId === f.page)).toMatchObject({ title: "Partner pricing", headingPath: "Partner pricing" });
   });
 });

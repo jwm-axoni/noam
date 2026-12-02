@@ -24,6 +24,7 @@ import {
   askCandidates,
   answerRecall,
   citeSupport,
+  citedPassageTextOf,
   percentile,
   chunkSearch,
   draftLeaks,
@@ -291,6 +292,26 @@ describe("retrieval evals", () => {
         expect(stems.some((s) => viaText.includes(`[[${s}]]`)), `${q.id}: ${q.via} links to the answer`).toBe(true);
       }
     }
+  });
+
+  it("passage support credits only the passage the model cited", () => {
+    const heading = "Guide › Benefits";
+    const source = {
+      key: "S2",
+      title: "Guide",
+      properties: "",
+      text: "first part\n\nthird part holds the answer",
+      passages: [
+        { key: "S2.1", heading, text: "first part" },
+        { key: "S2.2", heading, text: "third part holds the answer" },
+      ],
+    };
+    // Two passages under one heading: citing the first earns nothing for the second's answer.
+    expect(citedPassageTextOf(source, ["S2.1"])).toBe("first part");
+    expect(citedPassageTextOf(source, ["S2"])).toBe("first part");
+    expect(citedPassageTextOf(source, ["S2.2", "S3.1"])).toBe("third part holds the answer");
+    expect(citedPassageTextOf(source, ["S9.2"])).toBe("");
+    expect(citedPassageTextOf({ ...source, passages: [] }, ["S2"])).toBe(source.text);
   });
 
   it("the guards catch a leak and a draft answer", async () => {

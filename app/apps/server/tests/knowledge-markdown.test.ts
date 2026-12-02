@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { frontmatterTags, parseKnowledgeCatalog, parseKnowledgeMarkdown } from "../src/knowledge/markdown.js";
+import {
+  frontmatterEntries,
+  frontmatterEntriesStrict,
+  frontmatterTags,
+  parseKnowledgeCatalog,
+  parseKnowledgeMarkdown,
+} from "../src/knowledge/markdown.js";
 
 const catalogNote = `---
 noam_kind: knowledge-schema
@@ -167,5 +173,23 @@ describe("frontmatterTags list items", () => {
     ["tags:\n- 1\n- true\n- null\n- x", ["x"]],
   ])("%j", (body, expected) => {
     expect(frontmatterTags(`---\n${body}\n---\n`)).toEqual(expected);
+  });
+});
+
+describe("frontmatterEntriesStrict", () => {
+  it("reads what frontmatterEntries reads, quoted keys unquoted", () => {
+    const md = `---\nstatus: Blocked\n"noam_cover": preset:x\n'owner': "Ada"\ntags:\n  - a\n  - b\n# a comment\n---\nBody\n`;
+    expect(frontmatterEntriesStrict(md)).toEqual(frontmatterEntries(md));
+    expect(frontmatterEntriesStrict(md)?.map((e) => e.key)).toEqual(["status", "noam_cover", "owner", "tags"]);
+  });
+
+  it("is null for frontmatter it does not model", () => {
+    for (const fm of ["meta:\n  owner: Ada", "notes: |\n  line one\n  line two", "just some words"]) {
+      const md = `---\nstatus: x\n${fm}\n---\nBody\n`;
+      expect(frontmatterEntriesStrict(md), fm).toBeNull();
+      // The lenient reading is unchanged.
+      expect(frontmatterEntries(md).some((e) => e.key === "status")).toBe(true);
+    }
+    expect(frontmatterEntriesStrict("No frontmatter here.\n")).toEqual([]);
   });
 });

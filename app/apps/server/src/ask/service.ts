@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { parseBlocks } from "@noam/contracts/blocks";
 import { chunkMarkdown, type Chunk } from "@noam/contracts/chunks";
 import { config } from "../config.js";
 import { pool } from "../db/pool.js";
@@ -25,6 +24,7 @@ import {
   TONE_INSTRUCTIONS,
   type HelperPrefs,
 } from "../helper/prefs.js";
+import { frontmatterEntriesStrict } from "../knowledge/markdown.js";
 import { lineDiff } from "../reads/diff.js";
 import { changeBaseline } from "../reads/store.js";
 import { acquireAskSlot, recordAsk, type AskOutcome } from "./audit.js";
@@ -291,22 +291,19 @@ interface Source {
 export const ASK_PROPERTIES_CHARS = 600;
 
 /**
- * A page's frontmatter as `key: value` lines, without the fences and without
- * Noam's own `noam_*` keys (icons, covers, database settings). Passages are
- * cut from the body only, and a question is often about a property ("which
- * project is blocked?").
+ * A page's frontmatter as `key: value` lines, read by the shared frontmatter
+ * parser (`knowledge/markdown.ts`, keys unquoted), without Noam's own `noam_*`
+ * keys (icons, covers, database settings). Passages are cut from the body only,
+ * and a question is often about a property ("which project is blocked?"). A
+ * frontmatter the parser does not model (a nested mapping, a block scalar)
+ * sends nothing: its meaning is not guessed at.
  */
 function propertiesOf(text: string): string {
-  const fm = parseBlocks(text).frontmatter?.text ?? "";
-  const out: string[] = [];
-  let skipping = false;
-  for (const line of fm.split(/\r?\n/)) {
-    if (/^---\s*$/.test(line) || line.trim() === "") continue;
-    const top = !/^\s/.test(line);
-    if (top) skipping = /^noam_/.test(line);
-    if (!skipping) out.push(line);
-  }
-  return out.join("\n");
+  const entries = frontmatterEntriesStrict(text) ?? [];
+  return entries
+    .filter((e) => !e.key.startsWith("noam_") && e.values.length > 0)
+    .map((e) => `${e.key}: ${e.values.join(", ")}`)
+    .join("\n");
 }
 
 /**
@@ -481,18 +478,18 @@ function renderSources(nonce: string, sources: Source[]): string {
   if (sources.length === 0) return `<${tag("sources")}>(no notes matched)</${tag("sources")}>`;
   const src = tag("source");
   const psg = tag("passage");
-  const props = (s: Source) => (s.properties ? `<${tag("properties")}>\n${s.properties}\n</${tag("properties")}>\n` : "");
+  const props = (s: Source) => (s.properties ? [`<${tag("properties")}>\n${s.properties}\n</${tag("properties")}>`] : []);
   const body = (s: Source) =>
-    s.passages.length === 0
+    s.passages.length === 0 && !s.properties
       ? s.text
-      : props(s) +
-        s.passages
-          .map(
+      : [
+          ...props(s),
+          ...s.passages.map(
             (p) =>
               `<${psg} id="${p.key}" heading="${escapeAttr(p.headingPath)}"` +
               `${p.blockId ? ` block="${escapeAttr(p.blockId)}"` : ""}${p.truncated ? ' truncated="true"' : ""}>\n${p.text}\n</${psg}>`,
-          )
-          .join("\n");
+          ),
+        ].join("\n");
   return (
     `<${tag("sources")}>\n` +
     sources
@@ -953,6 +950,8 @@ export async function runAsk(
           approved = true;
         }
       }
+      // Its title is workspace text in the source element too.
+      budget -= Math.min(budget, escapeAttr(read.title).length);
       const openCap = Math.floor(limits.maxContextChars / 2);
       const hasDraft = answerText !== read.content;
       const t = take(answerText, hasDraft ? Math.floor(openCap / 2) : openCap);
@@ -1039,22 +1038,33 @@ export async function runAsk(
     const terms = queryTerms(query);
     const addPage = (page: ReadPage, hit: SearchHit["passages"]): void => {
       const key = `S${sources.length + 1}`;
+      // Everything of the page that goes into its source element is charged to
+      // the budget, inside the page's share: its title, then its properties and
+      // each passage's heading path, block id and text, as rendered.
+      const titleCost = escapeAttr(page.title).length;
+      const share = askTuning.passages ? (askTuning.pageChars ?? ASK_PAGE_CHARS) : Infinity;
+      let room = Math.min(budget, limits.maxDocChars, share) - titleCost;
+      if (room <= 0) return;
+      const start = room;
       const passages: Passage[] = [];
       let properties = "";
       let t: { text: string; truncated: boolean };
       if (!askTuning.passages) {
-        t = take(page.text, limits.maxDocChars);
+        t = page.text.length > room ? { text: page.text.slice(0, room), truncated: true } : { text: page.text, truncated: false };
+        room -= t.text.length;
       } else {
-        properties = take(propertiesOf(page.text), ASK_PROPERTIES_CHARS).text;
-        let room = Math.min(limits.maxDocChars, askTuning.pageChars ?? ASK_PAGE_CHARS);
+        properties = propertiesOf(page.text).slice(0, Math.min(ASK_PROPERTIES_CHARS, room));
+        room -= properties.length;
         for (const c of rankChunks(page.text, page.title, hit ?? [], terms)) {
+          const head = escapeAttr(c.heading).length + (c.blockId ? escapeAttr(c.blockId).length : 0);
+          const fits = room - head;
           // The best passage may be cut to fit; any other goes whole or not at all.
-          if (passages.length > 0 && c.text.length > Math.min(room, budget)) continue;
-          const p = take(c.text, room);
-          if (!p.text) break;
-          room -= p.text.length;
-          passages.push({ key: `${key}.${passages.length + 1}`, headingPath: c.heading, blockId: c.blockId, ...p });
-          if (p.truncated || room <= 0) break;
+          if (fits <= 0 || (passages.length > 0 && c.text.length > fits)) continue;
+          const text = c.text.slice(0, fits);
+          room -= head + text.length;
+          const truncated = text.length < c.text.length;
+          passages.push({ key: `${key}.${passages.length + 1}`, headingPath: c.heading, blockId: c.blockId, text, truncated });
+          if (truncated || room <= 0) break;
         }
         t = {
           text: [properties, ...passages.map((p) => p.text)].filter(Boolean).join("\n\n"),
@@ -1062,6 +1072,7 @@ export async function runAsk(
         };
       }
       if (t.text.length === 0) return;
+      budget -= titleCost + (start - room);
       sources.push({ key, ...page, open: false, ...t, passages, properties });
     };
     const primary = hits.filter((h) => h.primaryRank !== undefined).sort((a, b) => a.primaryRank! - b.primaryRank!);
