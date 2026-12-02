@@ -60,4 +60,25 @@ describe("pre-render theme boot", () => {
 
     expect(document.documentElement.dataset.themePreset).toBe("black");
   });
+
+  // A stored mode keeps the script off matchMedia, which jsdom does not have.
+  it("paints Serenity when no palette has been chosen", () => {
+    localStorage.setItem("cbk-theme", "light");
+    boot();
+    expect(document.documentElement.dataset.themePreset).toBe("serenity");
+  });
+
+  it("falls back to Serenity for an unknown stored palette", () => {
+    localStorage.setItem("cbk-theme", "dark");
+    localStorage.setItem("noam-theme-preset", "downloaded-script-theme");
+    boot();
+    expect(document.documentElement.dataset.themePreset).toBe("serenity");
+  });
+
+  it.each(["serenity", "graphite"])("keeps a chosen %s palette", (preset) => {
+    localStorage.setItem("cbk-theme", "light");
+    localStorage.setItem("noam-theme-preset", preset);
+    boot();
+    expect(document.documentElement.dataset.themePreset).toBe(preset);
+  });
 });

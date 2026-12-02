@@ -18,6 +18,7 @@ import "@fontsource/jetbrains-mono/600.css";
 import "./styles/tokens.css";
 import "./styles/theme-presets.css";
 import "./styles/graphite-chrome.css";
+import "./styles/serenity-chrome.css";
 
 import { lazy, Suspense } from "react";
 import App from "./App";

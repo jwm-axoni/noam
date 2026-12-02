@@ -2,6 +2,8 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_THEME_PRESET,
+  THEME_PRESETS,
   getThemeAccent,
   getThemeMode,
   getThemePreset,
@@ -39,10 +41,25 @@ describe("theme preferences", () => {
     expect(localStorage.getItem("noam-theme-preset")).toBeNull();
   });
 
-  it("uses Graphite when no old or new palette preference exists", () => {
+  it("uses Serenity when no old or new palette preference exists", () => {
+    initTheme();
+    expect(DEFAULT_THEME_PRESET).toBe("serenity");
+    expect(getThemePreset()).toBe("serenity");
+    expect(document.documentElement.dataset.themePreset).toBe("serenity");
+  });
+
+  it("offers Serenity first and keeps Graphite selectable", () => {
+    expect(THEME_PRESETS[0]).toMatchObject({ id: "serenity", label: "Serenity" });
+    expect(THEME_PRESETS.map((preset) => preset.id)).toContain("graphite");
+
+    setThemePreset("graphite");
     initTheme();
     expect(getThemePreset()).toBe("graphite");
     expect(document.documentElement.dataset.themePreset).toBe("graphite");
+
+    setThemePreset("serenity");
+    expect(localStorage.getItem("noam-theme-preset")).toBe("serenity");
+    expect(document.documentElement.dataset.themePreset).toBe("serenity");
   });
 
   it("stores palette and display mode independently", () => {
@@ -101,8 +118,8 @@ describe("theme preferences", () => {
   it("ignores an unknown stored palette", () => {
     localStorage.setItem("noam-theme-preset", "downloaded-script-theme");
     initTheme();
-    expect(getThemePreset()).toBe("graphite");
-    expect(document.documentElement.dataset.themePreset).toBe("graphite");
+    expect(getThemePreset()).toBe("serenity");
+    expect(document.documentElement.dataset.themePreset).toBe("serenity");
   });
 
 });

@@ -51,6 +51,14 @@
   --web-panel-width: 336px;
   --web-bar-height: 44px;
 }
+/* Serenity's violet wash is softer than the shell's 17% (theme-presets.css).
+   Still mixed from --accent, so an independent accent choice keeps its own. */
+:root[data-shell="web"][data-theme-preset="serenity"] {
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+:root[data-shell="web"][data-theme-preset="serenity"][data-theme="dark"] {
+  --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
+}
 
 
 /* ---- Sign-in (mockup A: one centred card on the app canvas) ---- */

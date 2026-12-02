@@ -26,22 +26,37 @@ describe("Appearance palette controls", () => {
   });
 
   it("uses roving focus and arrow keys to choose a palette", async () => {
-    // Graphite is the default palette, so it holds the roving tab stop.
+    // Serenity is the default palette, so it holds the roving tab stop.
+    const serenity = container.querySelector<HTMLButtonElement>(
+      '[data-theme-preset-id="serenity"]',
+    );
+    const noam = container.querySelector<HTMLButtonElement>('[data-theme-preset-id="noam"]');
+    expect(serenity?.getAttribute("aria-checked")).toBe("true");
+    expect(serenity?.tabIndex).toBe(0);
+    expect(noam?.tabIndex).toBe(-1);
+
+    serenity?.focus();
+    await act(async () => {
+      serenity?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(localStorage.getItem("noam-theme-preset")).toBe("noam");
+    expect(noam?.getAttribute("aria-checked")).toBe("true");
+    expect(noam?.tabIndex).toBe(0);
+    expect(document.activeElement).toBe(noam);
+
+    // Graphite is still one of the palettes.
     const graphite = container.querySelector<HTMLButtonElement>(
       '[data-theme-preset-id="graphite"]',
     );
     const black = container.querySelector<HTMLButtonElement>('[data-theme-preset-id="black"]');
-    expect(graphite?.tabIndex).toBe(0);
-    expect(black?.tabIndex).toBe(-1);
-
     graphite?.focus();
+    await act(async () => graphite?.click());
+    expect(localStorage.getItem("noam-theme-preset")).toBe("graphite");
     await act(async () => {
       graphite?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     });
     expect(localStorage.getItem("noam-theme-preset")).toBe("black");
     expect(black?.getAttribute("aria-checked")).toBe("true");
-    expect(black?.tabIndex).toBe(0);
-    expect(document.activeElement).toBe(black);
   });
 
   it("changes accent by keyboard without changing palette or mode", async () => {

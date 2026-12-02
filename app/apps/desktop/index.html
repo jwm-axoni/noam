@@ -22,10 +22,10 @@
           // person has not chosen a palette yet, preserve the old full-world
           // preference without copying it into the new storage key.
           var p = localStorage.getItem("noam-theme-preset");
-          if (!/^(noam|paper-ink|sea|terracotta|moss|minimal|graphite|black)$/.test(p || "")) {
+          if (!/^(serenity|noam|paper-ink|sea|terracotta|moss|minimal|graphite|black)$/.test(p || "")) {
             var legacy = localStorage.getItem("context.accentTheme");
             p = legacy === "violet" ? "noam" : legacy === "ink" ? "paper-ink" :
-              /^(sea|terracotta|moss)$/.test(legacy || "") ? legacy : "graphite";
+              /^(sea|terracotta|moss)$/.test(legacy || "") ? legacy : "serenity";
           }
           document.documentElement.setAttribute("data-theme-preset", p);
           document.documentElement.setAttribute(

@@ -52,4 +52,34 @@ describe("theme CSS behavior", () => {
     root.dataset.headingColor = "plain";
     expect(token("--heading-2-color")).toBe("var(--text-primary)");
   });
+
+  it("keeps an independent accent and Plain headings above Serenity", () => {
+    const root = document.documentElement;
+    root.dataset.themePreset = "serenity";
+    root.dataset.headingColor = "themed";
+    root.removeAttribute("data-theme-accent");
+
+    root.dataset.theme = "light";
+    expect(token("--accent")).toBe("#6542a2");
+    expect(token("--heading-3-color")).toBe("#4b3a7a");
+    root.dataset.themeAccent = "green";
+    expect(token("--accent")).toBe("#277a4e");
+
+    root.dataset.theme = "dark";
+    expect(token("--accent")).toBe("#6fcf97");
+    root.dataset.headingColor = "plain";
+    expect(token("--heading-3-color")).toBe("var(--text-primary)");
+    // The palette's own surfaces are untouched by either override.
+    expect(token("--bg-surface")).toBe("#1c1b20");
+  });
+
+  it("still paints Graphite when it is picked", () => {
+    const root = document.documentElement;
+    root.removeAttribute("data-theme-accent");
+    root.dataset.headingColor = "themed";
+    root.dataset.theme = "light";
+    root.dataset.themePreset = "graphite";
+    expect(token("--bg-surface")).toBe("#fafaf9");
+    expect(token("--accent")).toBe("#2a6fc4");
+  });
 });
