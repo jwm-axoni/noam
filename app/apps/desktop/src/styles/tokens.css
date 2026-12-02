@@ -104,6 +104,9 @@
   /* Verified is blue everywhere, never green (the verified lock's pick A shield). */
   --verified-ink: #1f63d6;
   --verified-soft: color-mix(in srgb, var(--verified-ink) 11%, var(--bg-surface));
+  /* Home's "Approved text used" pill: amber, the answer came from an older approved version. */
+  --home-approved-text-bg: #fcf1dc;
+  --home-approved-text-ink: #8a5a12;
   --warning: #d98a00;
   --warning-soft: #fff4e0;
 
@@ -359,6 +362,8 @@
   --success-soft: rgba(48, 164, 108, 0.18);
   --verified-ink: #7fa9f2;
   --verified-soft: color-mix(in srgb, var(--verified-ink) 16%, var(--bg-surface));
+  --home-approved-text-bg: #3a2f1c;
+  --home-approved-text-ink: #e3bf7f;
   --warning: #f0b429;
   --warning-soft: rgba(240, 180, 41, 0.16);
 
@@ -439,6 +444,8 @@
     --success-soft: rgba(48, 164, 108, 0.18);
     --verified-ink: #7fa9f2;
     --verified-soft: color-mix(in srgb, var(--verified-ink) 16%, var(--bg-surface));
+    --home-approved-text-bg: #3a2f1c;
+    --home-approved-text-ink: #e3bf7f;
     --warning: #f0b429;
     --warning-soft: rgba(240, 180, 41, 0.16);
 

@@ -193,6 +193,11 @@ function shownName(name: string | null | undefined): string {
   return n.ok ? n.name : HELPER_NAME_DEFAULT;
 }
 
+/** The helper's name as shown (Home's answer byline): the default when the saved one is unusable. */
+export function helperDisplayName(name: string | null | undefined): string {
+  return shownName(name);
+}
+
 /** The Ask card's greeting. */
 export function helperGreeting(name: string | null | undefined): string {
   return `Hi, I'm ${shownName(name)}. What can I help with on this page?`;

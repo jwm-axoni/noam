@@ -14,6 +14,7 @@ import {
   fromWire,
   helperLoadNotice,
   helperBubbleText,
+  helperDisplayName,
   helperGreeting,
   helperPlaceholder,
   instructionsPageLabel,
@@ -152,6 +153,8 @@ describe("helperModel", () => {
     expect(helperPlaceholder("Biscuit")).toBe("Ask Biscuit anything…");
     expect(helperGreeting("")).toBe("Hi, I'm Peekaboo. What can I help with on this page?");
     expect(helperBubbleText(null)).toBe("Ask Peekaboo anything");
+    expect(helperDisplayName(" Biscuit ")).toBe("Biscuit");
+    expect(helperDisplayName("")).toBe("Peekaboo");
   });
 
   it("wire: unknown values fall back, PUT sends the whole draft trimmed", () => {

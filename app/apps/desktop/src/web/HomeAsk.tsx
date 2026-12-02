@@ -1,17 +1,22 @@
-// The Ask box in the Home banner (picked option B). A big question box with
-// suggested questions; the answer opens in place under it with its sources as
-// cards on the right, and follow-ups carry the earlier turns as `history`.
-// Home has no open note, so every ask goes without a docId. Every decision is
-// in the pure `./homeAskModel` (and the shared `./askModel`).
+// The Ask bar in Home's welcome card (Serenity refresh, PR 2: option A on the
+// desktop, option B below 700 px). A pill box with suggested questions under
+// it; the answer opens in a soft card under the bar, with a "<helper> · from N
+// approved pages" byline and its sources listed by name (no numbers in the
+// text, no numbered badges, no revision ids: the owner's picks), and
+// follow-ups carry the earlier turns as `history`. Home has no open note, so
+// every ask goes without a docId. Every decision is in the pure
+// `./homeAskModel` (and the shared `./askModel`).
 
 import { SHIELD_FILLED } from "./VerifiedShield";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiError, type ApiClient } from "../lib/api";
 import { ASK_MAX_QUESTION_CHARS, askErrorMessage, historyFor, type AskStatus, type AskTurn } from "./askModel";
+import { useHelperPrefs } from "./HelperPrefs";
+import { helperDisplayName } from "./helperModel";
 import {
   FOLLOW_UP_PLACEHOLDER,
   HOME_ASK_SUGGESTIONS,
-  SOURCES_FOOT,
+  answerByline,
   answerParts,
   approvalLookups,
   canSend,
@@ -21,7 +26,6 @@ import {
   latestCitations,
   showSuggestions,
   sourceCards,
-  sourcesHeading,
   type HomeAskNote,
   type LiveApproval,
   type SourceCard,
@@ -149,6 +153,8 @@ export function HomeAsk({
   const cards = useMemo(() => sourceCards(latestCitations(turns), notes, statuses), [turns, notes, statuses]);
   const busy = turns.some((t) => t.state === "asking");
   const blocked = availability.kind === "blocked" ? availability.notice : null;
+  const { saved: helper } = useHelperPrefs();
+  const byline = answerByline(helperDisplayName(helper.name), cards);
 
   return (
     <div className={`web-home-ask${open ? " is-open" : ""}`}>
@@ -183,6 +189,9 @@ export function HomeAsk({
           title="Ask (Enter)"
           disabled={!canSend(availability, question, [])}
         >
+          <span className="web-home-ask-send-word" aria-hidden="true">
+            Ask
+          </span>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M5 12h14M13 6l6 6-6 6" />
           </svg>
@@ -205,38 +214,40 @@ export function HomeAsk({
       )}
       {open && (
         <section className="web-home-ask-answer" aria-label="Answer" aria-live="polite">
-          <div className="web-home-ask-main">
-            {turns.map((t, i) => (
-              <div key={t.id} className="web-home-ask-turn">
-                {i > 0 && <p className="web-home-ask-q">{t.question}</p>}
-                {t.state === "asking" && <p className="web-home-ask-quiet">Thinking…</p>}
-                {t.state === "failed" && (
-                  <p className="web-home-ask-error" role="alert">
-                    {t.error}
-                  </p>
-                )}
-                {t.state === "answered" && t.reply && (
-                  <AnswerText
-                    text={t.reply.answer}
-                    cards={i === turns.length - 1 || !turns.slice(i + 1).some((x) => x.state === "answered") ? cards : []}
-                    notes={notes}
-                    onOpen={onOpenNote}
-                  />
-                )}
-              </div>
-            ))}
-            <input
-              className="web-home-ask-follow"
-              aria-label="Ask a follow-up"
-              placeholder={FOLLOW_UP_PLACEHOLDER}
-              value={followUp}
-              maxLength={ASK_MAX_QUESTION_CHARS}
-              disabled={busy || availability.kind !== "ready"}
-              onChange={(e) => setFollowUp(e.target.value)}
-              onKeyDown={onFollowUpKey}
-            />
-          </div>
-          {cards.length > 0 && <Sources cards={cards} onOpen={onOpenNote} />}
+          {turns.map((t, i) => (
+            <div key={t.id} className="web-home-ask-turn">
+              {i > 0 && <p className="web-home-ask-q">{t.question}</p>}
+              {t.state === "asking" && <p className="web-home-ask-quiet">Thinking…</p>}
+              {t.state === "failed" && (
+                <p className="web-home-ask-error" role="alert">
+                  {t.error}
+                </p>
+              )}
+              {t.state === "answered" && t.reply && (
+                <>
+                  {/* The newest answer carries the byline and its sources; an earlier one is just its text. */}
+                  {t.id === answerId && byline && (
+                    <p className="web-home-ask-by">
+                      {ICON.sparkle}
+                      <span>{byline}</span>
+                    </p>
+                  )}
+                  <AnswerText text={t.reply.answer} notes={notes} onOpen={onOpenNote} />
+                  {t.id === answerId && cards.length > 0 && <Sources cards={cards} onOpen={onOpenNote} />}
+                </>
+              )}
+            </div>
+          ))}
+          <input
+            className="web-home-ask-follow"
+            aria-label="Ask a follow-up"
+            placeholder={FOLLOW_UP_PLACEHOLDER}
+            value={followUp}
+            maxLength={ASK_MAX_QUESTION_CHARS}
+            disabled={busy || availability.kind !== "ready"}
+            onChange={(e) => setFollowUp(e.target.value)}
+            onKeyDown={onFollowUpKey}
+          />
         </section>
       )}
     </div>
@@ -245,12 +256,10 @@ export function HomeAsk({
 
 function AnswerText({
   text,
-  cards,
   notes,
   onOpen,
 }: {
   text: string;
-  cards: readonly SourceCard[];
   notes: readonly HomeAskNote[];
   onOpen: (docId: string) => void;
 }) {
@@ -259,17 +268,14 @@ function AnswerText({
     <div className="web-home-ask-text">
       {paragraphs.map((para, pi) => (
         <p key={pi}>
-          {answerParts(para, cards, notes).map((p, i) => {
+          {answerParts(para, notes).map((p, i) => {
             if (p.kind === "text") return p.bold ? <strong key={i}>{p.text}</strong> : <span key={i}>{p.text}</span>;
             if (!p.docId) return <span key={i}>{p.label}</span>;
             const docId = p.docId;
             return (
-              <span key={i} className="web-home-ask-linkcite">
-                <button type="button" className="web-home-ask-link" onClick={() => onOpen(docId)}>
-                  {p.label}
-                </button>
-                {p.cite !== null && <sup className="web-home-ask-cite">{p.cite}</sup>}
-              </span>
+              <button key={i} type="button" className="web-home-ask-link" onClick={() => onOpen(docId)}>
+                {p.label}
+              </button>
             );
           })}
         </p>
@@ -278,32 +284,26 @@ function AnswerText({
   );
 }
 
+/** The sources by name: a quiet row each, with where it lives and its approval pill. */
 function Sources({ cards, onOpen }: { cards: readonly SourceCard[]; onOpen: (docId: string) => void }) {
   return (
-    <aside className="web-home-ask-sources" aria-label="Sources">
-      <h3>{sourcesHeading(cards.length)}</h3>
-      <ol>
-        {cards.map((c) => (
-          <li key={c.docId}>
-            <button type="button" className="web-home-ask-card" onClick={() => onOpen(c.docId)}>
-              <span className="web-home-ask-card-n" aria-hidden="true">
-                {c.n}
+    <ul className="web-home-ask-sources" aria-label="Sources">
+      {cards.map((c) => (
+        <li key={c.docId}>
+          <button type="button" className="web-home-ask-card" onClick={() => onOpen(c.docId)}>
+            <span className="web-home-ask-card-body">
+              <span className="web-home-ask-card-title" title={c.title}>
+                {c.title}
               </span>
-              <span className="web-home-ask-card-body">
-                <span className="web-home-ask-card-title" title={c.title}>
-                  {c.title}
-                </span>
-                {c.place && <span className="web-home-ask-card-place">{c.place}</span>}
-              </span>
-              <span className={`web-home-ask-card-badge is-${c.badge.tone}`}>
-                {c.badge.tone === "approved" && SHIELD_FILLED}
-                {c.badge.label}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ol>
-      <p className="web-home-ask-foot">{SOURCES_FOOT}</p>
-    </aside>
+              {c.place && <span className="web-home-ask-card-place">{c.place}</span>}
+            </span>
+            <span className={`web-home-ask-card-badge is-${c.badge.tone}`}>
+              {c.badge.tone === "approved" && SHIELD_FILLED}
+              {c.badge.label}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }

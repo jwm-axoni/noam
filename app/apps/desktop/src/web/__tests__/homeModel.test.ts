@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { HomeFeatured, HomeNewsPost, WhatsNewItem } from "../../lib/homeTypes";
 import {
   bannerFootnote,
-  bannerMonogram,
   cardCover,
   featuredCards,
+  featuredMeta,
+  homeDateLine,
+  homeGreeting,
+  homeTrailSub,
+  welcomeLine,
   initials,
   newsRow,
   shortDate,
@@ -195,12 +199,14 @@ describe("newsRow", () => {
     postedAt: "2026-11-25T10:00:00Z",
     ...over,
   });
-  it("reads 'News · <team> · <date>' like the mockup", () => {
+  it("reads '<team> · <date>' like the picked Serenity mockup, with the date and team apart for the phone's date column", () => {
     const r = newsRow(post(), [handbook], handbook);
-    expect(r.meta).toBe("News · People team · Nov 25");
+    expect(r.meta).toBe("People team · Nov 25");
+    expect(r.date).toBe("Nov 25");
+    expect(r.team).toBe("People team");
     expect(r.body).toBe("Payroll runs early.");
     expect(r.open).toBeNull();
-    expect(newsRow(post({ group: null, body: " " }), [handbook], handbook)).toMatchObject({ meta: "News · Nov 25", body: null });
+    expect(newsRow(post({ group: null, body: " " }), [handbook], handbook)).toMatchObject({ meta: "Nov 25", team: null, body: null });
   });
   it("opens its page in the page's vault, an https link outside, and nothing for a page the reader can't open", () => {
     expect(newsRow(post({ target: { kind: "note", docId: "d", vaultId: "v2", restricted: false } }), [handbook, eng], handbook).open).toEqual({
@@ -227,10 +233,52 @@ describe("banner", () => {
     );
     expect(bannerFootnote({ title: "Hi", body: "", updatedBy: null, updatedAt: null })).toBe("Shown to everyone");
   });
-  it("monogram is the first letter or digit", () => {
-    expect(bannerMonogram("acme corp")).toBe("A");
-    expect(bannerMonogram("  #42 team")).toBe("4");
-    expect(bannerMonogram("")).toBe("N");
+});
+
+describe("welcome card (Serenity option A)", () => {
+  // Local time: the reader's clock decides, so build dates from local parts.
+  const at = (h: number, m = 0) => new Date(2026, 11, 2, h, m);
+  it("greets by the reader's local time and first name", () => {
+    expect(homeGreeting("Elena Vance", at(9))).toBe("Good morning, Elena.");
+    expect(homeGreeting("Elena Vance", at(11, 59))).toBe("Good morning, Elena.");
+    expect(homeGreeting("Elena Vance", at(12))).toBe("Good afternoon, Elena.");
+    expect(homeGreeting("Elena Vance", at(17, 59))).toBe("Good afternoon, Elena.");
+    expect(homeGreeting("Elena Vance", at(18))).toBe("Good evening, Elena.");
+    expect(homeGreeting("Elena Vance", at(2))).toBe("Good evening, Elena.");
+    expect(homeGreeting("Elena Vance", at(5))).toBe("Good morning, Elena.");
+  });
+  it("has no name part when the name is missing, blank or an email address", () => {
+    expect(homeGreeting(null, at(9))).toBe("Good morning.");
+    expect(homeGreeting("   ", at(14))).toBe("Good afternoon.");
+    expect(homeGreeting("elena@example.com", at(20))).toBe("Good evening.");
+  });
+  it("the phone's line under the greeting is the workspace and the day", () => {
+    expect(homeDateLine("Northstar Studio", new Date(2026, 11, 1, 9))).toBe("Northstar Studio · Tuesday, December 1");
+    expect(homeDateLine("  ", new Date(2026, 10, 29, 9))).toBe("Sunday, November 29");
+  });
+  it("the line under the greeting is the admin's message, else the default welcome", () => {
+    const banner = (body: string) => ({ title: "Ignored", body, updatedBy: null, updatedAt: null });
+    expect(welcomeLine(banner("Start with the links below."), false, false)).toEqual({ text: "Start with the links below.", kind: "admin" });
+    // The banner's title is not drawn on Home any more.
+    expect(welcomeLine(banner("  "), false, true).text).not.toContain("Ignored");
+    expect(welcomeLine(banner("  "), false, true).kind).toBe("default");
+    expect(welcomeLine(null, false, false).kind).toBe("default");
+    // Only an admin on a Home nobody set up is told what to put there.
+    expect(welcomeLine(null, true, true).text).toMatch(/^Greet everyone/);
+    expect(welcomeLine(null, true, false).text).toMatch(/^Everything you need/);
+    expect(welcomeLine(banner(""), false, true).text).toMatch(/^Everything you need/);
+  });
+  it("the top bar names the space after Home", () => {
+    expect(homeTrailSub({ kind: "company", name: "Acme" })).toBe("Company space");
+    expect(homeTrailSub({ kind: "team", name: "Sales" })).toBe("Sales");
+    expect(homeTrailSub({ kind: "personal", name: "My notes" })).toBe("My notes");
+    expect(homeTrailSub(null)).toBe("Company space");
+  });
+  it("a Featured row on the phone reads 'team · owner'", () => {
+    const [c] = featuredCards([featured()]);
+    expect(featuredMeta(c)).toBe("Leadership · Riley Chen");
+    const [noTeam] = featuredCards([featured({ team: null })]);
+    expect(featuredMeta(noTeam)).toBe("Riley Chen");
   });
 });
 

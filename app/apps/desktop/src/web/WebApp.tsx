@@ -89,6 +89,7 @@ import { INBOX_ICON, useNeedsReview } from "./ReviewPage";
 import { InboxColumn, useToSort } from "./Inbox";
 import { inboxBadge } from "./inboxModel";
 import { HomePage } from "./HomePage";
+import { homeTrailSub } from "./homeModel";
 import { HomeSubPageView, homeSubPageLabel } from "./HomeSections";
 import { TeamHome, useTeamHome } from "./TeamHome";
 import { homeTrail } from "./teamHomeModel";
@@ -1199,6 +1200,8 @@ function WebWorkspace({
 
   // ---- The sidebar sheet (phone width), Search, New note, Properties ------
   const [sheetOpen, setSheetOpen] = useState(false);
+  // The top bar's slot Home's Edit home button is portalled into.
+  const [homeBarSlot, setHomeBarSlot] = useState<HTMLSpanElement | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [propsMode, setPropsMode] = useState<PropertiesMode>(() => readPropertiesMode());
@@ -2305,7 +2308,13 @@ function WebWorkspace({
                           onSelect: i < all.length - 1 && t.opens ? () => pickTeam(t.groupId) : undefined,
                         })),
                       }
-                    : { label: "Home", icon: ICON.home }
+                    : {
+                        label: "Home",
+                        icon: ICON.home,
+                        sub: homeTrailSub(currentSpace),
+                        // Home portals its Edit home button in here (owners/admins only).
+                        action: <span ref={setHomeBarSlot} className="web-topbar-slot" />,
+                      }
                   : showSpaceSettings
                     ? { label: "Space settings", icon: ICON.gear }
                   : showFactory
@@ -2618,6 +2627,8 @@ function WebWorkspace({
                 onNewNote={() => void newNote()}
                 onInvite={() => openTool("people")}
                 navigate={navigate}
+                userName={user.name || null}
+                topBarSlot={homeBarSlot}
               />
             ) : kbShowsPublished && kbNote?.published && topNote ? (
               <>
