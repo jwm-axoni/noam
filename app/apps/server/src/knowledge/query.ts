@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type pg from "pg";
 import { config } from "../config.js";
 import { pgText } from "../db/text.js";
@@ -115,18 +115,22 @@ function stable(value: unknown): string {
  * A cursor the server signed: `<base64url JSON>.<HMAC-SHA256 of it>`. Used by
  * `query_knowledge` and the web search (`http/routes/search.ts`), so no
  * caller can choose a cursor's fields (a position, the moment a ranking was
- * judged at) by editing one.
+ * judged at) by editing one. The MAC also covers `bind`, the person and
+ * workspace it was handed to, so a cursor opens only for them.
  */
-export function sealCursor(payload: unknown): string {
+export function sealCursor(payload: unknown, bind: string): string {
   const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  return `${body}.${cursorSignature(body)}`;
+  return `${body}.${cursorSignature(body, bind)}`;
 }
 
-/** The payload of a cursor {@link sealCursor} made, or null for anything else (forged, edited, too long). */
-export function openCursor(value: string, maxLength = 8_192): unknown {
+/** The payload of a cursor {@link sealCursor} made for `bind`, or null for anything else (forged, edited, someone else's, too long). */
+export function openCursor(value: string, bind: string, maxLength = 8_192): unknown {
   if (value.length > maxLength) return null;
   const [body, checksum, extra] = value.split(".");
-  if (!body || !checksum || extra !== undefined || cursorSignature(body) !== checksum) return null;
+  if (!body || !checksum || extra !== undefined) return null;
+  const want = Buffer.from(cursorSignature(body, bind), "utf8");
+  const got = Buffer.from(checksum, "utf8");
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
   try {
     return JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as unknown;
   } catch {
@@ -134,16 +138,21 @@ export function openCursor(value: string, maxLength = 8_192): unknown {
   }
 }
 
+/** What a cursor is bound to: the person (or credential actor) and the workspace collection. */
+export function cursorBind(actorId: string, vaultId: string): string {
+  return `${actorId}\u0000${vaultId}`;
+}
+
 function encodeCursor(payload: CursorPayload): string {
-  return sealCursor(payload);
+  return sealCursor(payload, cursorBind(payload.actorId, payload.vaultId));
 }
 
-function cursorSignature(body: string): string {
-  return createHmac("sha256", config.jwtSecret).update(body, "utf8").digest("base64url");
+function cursorSignature(body: string, bind: string): string {
+  return createHmac("sha256", config.jwtSecret).update(`${bind}\u0000${body}`, "utf8").digest("base64url");
 }
 
-function decodeCursor(value: string): CursorPayload {
-  const opened = openCursor(value);
+function decodeCursor(value: string, bind: string): CursorPayload {
+  const opened = openCursor(value, bind);
   if (opened === null) {
     throw new KnowledgeQueryError("cursor_expired", "The query cursor is invalid");
   }
@@ -352,7 +361,7 @@ export function createKnowledgeQuery(
     let cursorRankHash: string | undefined;
     let rankAt = Date.now();
     if (query.page?.cursor) {
-      const cursor = decodeCursor(query.page.cursor);
+      const cursor = decodeCursor(query.page.cursor, cursorBind(scope.actorId, scope.vaultId));
       cursorRankHash = cursor.rankHash;
       if (cursor.rankAt !== undefined) rankAt = cursor.rankAt;
       if (

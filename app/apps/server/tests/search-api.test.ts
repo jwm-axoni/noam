@@ -248,8 +248,10 @@ describe("search API", () => {
       expect(new Set(seen).size).toBe(seen.length);
       expect([...seen].sort()).toEqual([...want].sort());
 
-      // A cursor past the end still reports the total.
-      const past = encodeSearchCursor({ h: queryFingerprint("pagination"), s: "-1", t: "0", d: "0" });
+      // A cursor past the end (of this same ranking) still reports the total.
+      const first = await search(f.alice, f.vault, `q=pagination&limit=3`);
+      const held = JSON.parse(Buffer.from(String(first.body.nextCursor).split(".")[0]!, "base64url").toString("utf8"));
+      const past = encodeSearchCursor({ ...held, s: "-1", t: "0", d: "0" }, f.alice.userId, f.vault);
       const end = await search(f.alice, f.vault, `q=pagination&cursor=${past}`);
       expect(end.body).toEqual({ items: [], nextCursor: null, total: 7 });
     });
@@ -265,8 +267,8 @@ describe("search API", () => {
         ["q=a&limit=51", "invalid_limit"],
         ["q=a&limit=abc", "invalid_limit"],
         ["q=a&cursor=garbage", "invalid_cursor"],
-        [`q=a&cursor=${encodeSearchCursor({ h: queryFingerprint("b"), s: "1", t: "1", d: "x" })}`, "invalid_cursor"],
-        [`q=a&cursor=${encodeSearchCursor({ h: queryFingerprint("a"), s: "1", t: "1", d: "x\u0000" })}`, "invalid_cursor"],
+        [`q=a&cursor=${encodeSearchCursor({ h: queryFingerprint("b"), s: "1", t: "1", d: "x" }, f.alice.userId, f.vault)}`, "invalid_cursor"],
+        [`q=a&cursor=${encodeSearchCursor({ h: queryFingerprint("a"), s: "1", t: "1", d: "x\u0000" }, f.alice.userId, f.vault)}`, "invalid_cursor"],
       ];
       for (const [query, code] of cases) {
         const res = await search(f.alice, f.vault, query);

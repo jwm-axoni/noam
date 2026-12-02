@@ -137,6 +137,12 @@ export interface HybridPage {
   graph?: { fromDocId: string; via: "link" | "relationship"; linkedOnly: boolean };
   /** Its relevance without any graph lift (after signals): what `topK` picks direct hits by. */
   directScore?: number;
+  /**
+   * Set only by `topK` with `beyond` (the Ask): one of the `k` primary hits,
+   * and its place among them by its own relevance. A page without it came in
+   * on top of them (linked-only, or lifted by a link from further down).
+   */
+  primaryRank?: number;
   /** The reading the page was searched in. */
   reading: ChunkReading;
   /** `published` = the caller may read only its approved text. */
@@ -422,7 +428,8 @@ export async function hybridSearch(opts: {
  * then up to `beyond` pages the graph lifted that did not make those `k` (a
  * linked-only page, or a direct match a link raised from further down) come
  * on top, each only if it ranks before the last of the direct ones. The
- * result keeps the final ranking's order.
+ * result keeps the final ranking's order; each direct page carries its place
+ * among the direct ones (`primaryRank`), which is the order the Ask reads them.
  */
 export function topK(ranked: HybridPage[], k: number, beyond: number): HybridPage[] {
   if (beyond <= 0) return ranked.slice(0, k);
@@ -432,6 +439,7 @@ export function topK(ranked: HybridPage[], k: number, beyond: number): HybridPag
     .sort((a, b) => own(b) - own(a) || (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0))
     .slice(0, k);
   const kept = new Set(direct.map((p) => p.docId));
+  const rank = new Map(direct.map((p, i) => [p.docId, i]));
   // Fewer than k direct hits: there is no k-th to rank before, every lifted page may join.
   const floor = direct.length < k ? -Infinity : Math.min(...direct.map((p) => p.score));
   let linked = 0;
@@ -441,7 +449,7 @@ export function topK(ranked: HybridPage[], k: number, beyond: number): HybridPag
     kept.add(p.docId);
     linked++;
   }
-  return ranked.filter((p) => kept.has(p.docId));
+  return ranked.filter((p) => kept.has(p.docId)).map((p) => (rank.has(p.docId) ? { ...p, primaryRank: rank.get(p.docId)! } : p));
 }
 
 const byScore = (a: HybridPage, b: HybridPage) => b.score - a.score || (a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0);

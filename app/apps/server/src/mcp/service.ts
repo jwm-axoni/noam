@@ -2505,6 +2505,8 @@ export async function searchNotes(
       revision: best?.revision ?? null,
       // Found through a link or relationship from another result, not by its own words.
       ...(p.graph?.linkedOnly ? { linkedFrom: p.graph.fromDocId, via: p.graph.via } : {}),
+      // Internal (the Ask's `linkedBeyondK` only): one of its primary hits, and its own-relevance place.
+      ...(opts.linkedBeyondK && p.primaryRank !== undefined ? { primaryRank: p.primaryRank } : {}),
       passages: p.passages.map((x) => ({
         headingPath: x.headingPath,
         blockId: x.blockId,
@@ -2516,7 +2518,10 @@ export async function searchNotes(
       ...(gov && p.access === "live" ? { freshness: gov.freshness(p.docId) } : {}),
     });
   }
-  return out;
+  // A page here only through a link is shown only beside the page that led to
+  // it: when that seed went (deleted since the search), the link goes with it.
+  const returned = new Set(out.map((r) => r.docId));
+  return out.filter((r) => !("linkedFrom" in r) || returned.has(r.linkedFrom as string));
 }
 
 /** Pages a `near` query seeds from: the filters then narrow them (a result page holds at most 50). */

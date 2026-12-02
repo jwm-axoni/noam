@@ -1355,7 +1355,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   per page), the vector list 100 distinct pages whatever `passagesPerPage` (`searchChunkVectors` `maxPages`, in SQL, so each
   keeps its best `passagesPerPage` chunks; after an index scan picks the pages, an exact pass over those pages
   only refills their passages), and an index scan short of `k` always falls back to the exact scan. A `?k=` call with no `limit`/`cursor` reaches the legacy `{ results }`
-  search in `graph.ts`, on the same ranking and sets (published-only pages, no hidden kinds). `GET /api/vaults/:vaultId/personal-space`
+  search in `graph.ts`, over the same sets (published-only pages, no hidden kinds) and the same fused ranking, but
+  with neither graph expansion nor ranking signals (see Graph-aware retrieval below). `GET /api/vaults/:vaultId/personal-space`
   returns `{ folderId, path }` or 404 `no_personal_space` and never creates (`findPersonalSpace`). Proofs:
   `tests/search-api.test.ts`, `tests/hybrid-search.test.ts`; latency `pnpm run bench:hybrid` (opt-in).
   **Graph-aware retrieval** (#203): web search, MCP `search_notes` and the Ask (`hybridSearch` `graph` +
@@ -1366,26 +1367,34 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   target is never reached; of two pages with the linked name, the one nearest the linking page. A seed's links
   come from the text the caller is SERVED of it: a seed searched in its approved reading (published-only, or
   approved-first for MCP and the Ask) follows its current approval's links only, never `note_links` /
-  `note_relationships` (the draft's); a published-only neighbor is looked up and matched by its approved name, its
-  identity is its approval's `noam_document_id` read off its whole frontmatter (up to `APPROVED_FRONTMATTER_CHARS`,
-  64 KB; a frontmatter that does not close inside that makes every id it mentions count as shared, so none of them
-  resolves), uniqueness is counted the same way, and it needs an approval, so an unpublished rename or a draft
-  claiming an id moves nothing for that reader; a legacy approval with no stored name is found under the name
-  `publishedFace` gives it, "Untitled" included. A note deleted after the readable set was taken is no relationship
-  target (the identity lookup joins live notes) and no web result (the web's time and detail queries skip it). The
-  rows read are bounded: one 20 000-character head per seed (`LINK_SCAN_CHARS`), its first `MAX_EDGES_PER_SEED`
-  (50) links each checked by one `note_links` primary-key probe, and its first 50 relationships through a
-  per-seed `LIMIT`, so at most seeds × 50 rows of each kind; resolving the link names and ids then reads only
-  pages of the caller's sets whose name or text matches one of them. The neighbors are one more fused RRF list,
+  `note_relationships` (the draft's), read from that approval's first `LINK_SCAN_CHARS` only (one
+  `note_approvals_doc_idx` probe per seed, `ORDER BY id DESC LIMIT 1`, never its history). A published-only
+  neighbor is reached by a WIKILINK only, looked up and matched by its approved name and needing an approval, so an
+  unpublished rename moves nothing for that reader; a legacy approval with no stored name is found under the name
+  `publishedFace` gives it, "Untitled" included. A typed relationship resolves only among pages the caller reads
+  LIVE, by their indexed identity (`note_knowledge_identities`), exactly one holder or nothing: `query_knowledge`
+  traversal's rule, whose readable set is live only. So a published-only page is never a relationship target and
+  its approved ids are not counted (no approval is read to resolve one, and no draft can move one); known gap: a
+  relationship from a page the caller reads to an id that only a published-only page holds is not followed, and
+  one whose id a page read live AND a published-only page both hold resolves to the live one. A note deleted after
+  the readable set was taken is no relationship target (the identity lookup joins live notes) and no web result
+  (the web's time and detail queries skip it). The rows read are bounded: one 20 000-character head per seed
+  (`LINK_SCAN_CHARS`), its first `MAX_EDGES_PER_SEED` (50) links each checked by one `note_links` primary-key
+  probe on `(from_doc, to_title)` alone, and its first 50 relationships through a per-seed `LIMIT`, so at most
+  seeds × 50 rows of each kind; resolving link names then reads only pages of the caller's sets whose name (or, for
+  a legacy approval with no stored name, its first 8 000 characters) matches one, one current approval each. The neighbors are one more fused RRF list,
   each capped at `belowSeed` (0.98) of the LOWEST seed's score, so the top direct hits keep their places. A neighbor
   the query matched none of the words of is `graph.linkedOnly` (`search_notes` marks it `linkedFrom` + `via`); a
   direct match a link raised is still a direct hit. The Ask (`hybridSearch` `neighborsBeyondK`, `topK`) gives its
   six DIRECT slots to the six pages with the best relevance of their own (`directScore`, no graph lift), so a link
   never pushes out a direct hit, then takes up to `ASK_LINKED_BEYOND_K` (3) more pages the graph lifted (linked-only,
   or a direct match a link raised from further down) that rank before the sixth direct one (any rank when there are
-  fewer than six); and it reads every direct hit, charging the context budget, before any linked-only one, so a
-  linked page only gets what the direct ones leave (a direct hit is still cut to `maxDocChars` and to whatever
-  budget is left when it is read).
+  fewer than six). Each of the six carries `primaryRank` (its place by its own relevance; `search_notes` passes it
+  only for the Ask's internal `linkedBeyondK`), and the Ask reads and budgets those six FIRST, in that order, then
+  the pages the graph lifted (direct ones, then linked-only), so a lifted or linked page only gets what the six
+  leave (a primary hit is still cut to `maxDocChars` and to whatever budget is left when it is read).
+  `search_notes` drops a linked-only result whose seed it did not return (deleted since the search), so
+  `linkedFrom` always names a returned row.
   Then the ranking signals (`index/ranking-signals.ts`): helpful votes, views (180 days, decayed over 90) and recency
   for time questions only (a published-only page by its approval's time) are on; `verified` (approved text served), `stale` and `structure` (inbound links from pages the caller reads live) are
   implemented and tested but weighted 0, because the ablation found each cost a kind of question
@@ -1393,10 +1402,13 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   ±`SIGNAL_CAP` (0.5%), so they only break near-ties; page ranks are competition ranks, so a true tie stays one.
   Signals are judged at one moment per search (`hybridSearch` `now`, which usage and recency read instead of SQL
   `now()`; usage reads the 180 days ENDING at that moment, never more): the web search cursor carries it (`n`) and
-  is signed with the `query_knowledge` cursor's HMAC (`knowledge/query.ts sealCursor` / `openCursor`), so an edited
-  cursor is 400 `invalid_cursor` and the client cannot pick the moment; time passing between pages therefore never
-  drops a row below its own cursor. A vote or view landing between two pages can still move a near-tie (the web
-  cursor is a keyset position, not a snapshot). MCP
+  a hash of every ranked row (`r`, `rankHashOf`: id, score bucket, time), and is signed with the `query_knowledge`
+  cursor's HMAC (`knowledge/query.ts sealCursor` / `openCursor`, which also bind the person and the vault into the
+  MAC, `cursorBind`, and compare it with `timingSafeEqual`), so an edited cursor or one replayed by someone else is
+  400 `invalid_cursor` and the client cannot pick the moment. A later page whose ranking differs from page one's
+  (a vote, a view, an edit, a delete, time passing past what `n` pins) is 400 `invalid_cursor` too, never a
+  repeated or skipped row; the web app reads page one only. The next cursor starts after the last row SHOWN (a row
+  deleted between the time and detail queries is not named in it, and the hash leaves it out). MCP
   `query_knowledge` takes `near` (≤ 1000 chars): its candidates are what `search_notes` would rank for that text
   inside the tool's readable set, i.e. pages read LIVE only (a published-only knowledge base page is not in it, as
   for every `query_knowledge` filter, since its property filters and evidence read the live text; the tool

@@ -754,7 +754,7 @@ export async function runAsk(
     );
 
     // 2. Retrieval, as the caller, through search_notes' gates.
-    let hits: Array<{ docId: string; access?: "live" | "published"; linkedFrom?: string }>;
+    let hits: Array<{ docId: string; access?: "live" | "published"; linkedFrom?: string; primaryRank?: number }>;
     try {
       // The open note goes along as the question's context: a selection chip
       // puts its text and name in the question, so it must not reach an
@@ -768,6 +768,7 @@ export async function runAsk(
         docId: string;
         access?: "live" | "published";
         linkedFrom?: string;
+        primaryRank?: number;
       }>;
     } catch (err) {
       if (err instanceof McpToolError) throw toAskError(err, "vault");
@@ -777,9 +778,13 @@ export async function runAsk(
     // 3. Each hit's text, approved-first, through read_note / read_approved_note.
     // A refusal of either read drops the note entirely: the draft never stands
     // in for an approved text the caller may not send. Every direct hit is read
-    // (and charged to the budget) before any page that is here only through a
-    // link: a long linked page takes only what the direct ones leave.
-    const ordered = [...hits.filter((h) => !h.linkedFrom), ...hits.filter((h) => h.linkedFrom)];
+    // (and charged to the budget) before any page a link brought in: the
+    // primary hits first, in their own-relevance order (`primaryRank`), then
+    // the rest in rank order with linked-only pages last, so a long lifted or
+    // linked page takes only what the primary ones leave.
+    const primary = hits.filter((h) => h.primaryRank !== undefined).sort((a, b) => a.primaryRank! - b.primaryRank!);
+    const rest = hits.filter((h) => h.primaryRank === undefined);
+    const ordered = [...primary, ...rest.filter((h) => !h.linkedFrom), ...rest.filter((h) => h.linkedFrom)];
     for (const hit of ordered) {
       if (budget <= 0) break;
       if (sources.some((s) => s.docId === hit.docId)) continue;

@@ -10,7 +10,7 @@ import { createHashedEmbedder } from "../src/index/embedders/hashed.js";
 import { fingerprintOf, type EmbedOptions } from "../src/index/embedders/types.js";
 import type { EmbedderFactory } from "../src/index/embedding-settings.js";
 import { expandOneHop, linkKey, resolveLinkKeys } from "../src/index/graph-expansion.js";
-import { GRAPH, hybridSearch, publishedFace, setQueryEmbedderFactory, setRetrievalTuning } from "../src/index/hybrid-search.js";
+import { GRAPH, hybridSearch, publishedFace, setQueryEmbedderFactory, setRetrievalTuning, topK } from "../src/index/hybrid-search.js";
 import {
   DEFAULT_SIGNAL_WEIGHTS,
   NO_SIGNALS,
@@ -690,7 +690,7 @@ describe("review round 1", () => {
     expect(pages.map((p) => p.docId)).not.toContain(roadmap);
   });
 
-  it("1b: a draft copying an approved target's document id never hides it from a published-only reader", async () => {
+  it("1b: no draft changes a published-only reader's relationships (published-only pages are never relationship targets)", async () => {
     const f = await publishedKb('---\nnoam_relationships: ["depends_on:doc-vendors"]\n---\n# Partner pricing\n\nSilver partners get a 12% margin.\n');
     const vendors = await f.add("Vendors", "---\nnoam_document_id: doc-vendors\n---\n# Vendors\n\nSuppliers.\n");
     const other = await f.add("Other", "# Other\n\nUnrelated.\n");
@@ -698,7 +698,8 @@ describe("review round 1", () => {
     await docWriter.setContent(f.vault, other, "---\nnoam_document_id: doc-vendors\n---\n# Other\n\nUnrelated.\n");
     await docWriter.setContent(f.vault, vendors, "# Vendors\n\nSuppliers, draft.\n");
     const pages = await memberSearch(f, "silver partners margin");
-    expect(pages.find((p) => p.docId === vendors)?.graph).toEqual({ fromDocId: f.seed, via: "relationship", linkedOnly: true });
+    expect(pages[0].docId).toBe(f.seed);
+    expect(pages.find((p) => p.docId === vendors)?.graph).toBeUndefined();
     expect(pages.find((p) => p.docId === other)?.graph).toBeUndefined();
   });
 
@@ -810,7 +811,10 @@ describe("review round 1", () => {
       const first = (judged.at(-1) as Date).getTime();
       // Sixty days pass on the server between the two pages.
       clock.mockReturnValue(first + 60 * 86_400_000);
+      const calls = judged.length;
       const two = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1&cursor=${one.body.nextCursor}`);
+      // Page two ran its own recency query, and judged it at page one's moment.
+      expect(judged.length).toBeGreaterThan(calls);
       expect((judged.at(-1) as Date).getTime()).toBe(first);
       expect(two.body.items.map((i: any) => i.docId)).toEqual([old]);
     } finally {
@@ -1007,8 +1011,12 @@ describe("review round 2", () => {
 
   it("3: the link and relationship queries read at most the per-seed cap, however big the hubs", async () => {
     const f = await fixture();
-    const links = Array.from({ length: 150 }, (_, i) => `[[Shared ${i}]]`).join(" ");
-    const hubs = await Promise.all([0, 1, 2].map((h) => f.note(`Hub ${h}.md`, `# Hub ${h}\n\n${links}\n`)));
+    // Every hub holds all 150 names, each hub's first 50 different: a query over
+    // (any seed, any of the 150 first names) would hand out 3 × 150 rows.
+    const names = Array.from({ length: 150 }, (_, i) => `[[Shared ${i}]]`);
+    const hubs = await Promise.all(
+      [0, 1, 2].map((h) => f.note(`Hub ${h}.md`, `# Hub ${h}\n\n${[...names.slice(h * 50), ...names.slice(0, h * 50)].join(" ")}\n`)),
+    );
     const rels = Array.from({ length: 500 }, (_, i) => `"rel:doc-${i}"`).join(", ");
     const relHub = await f.note("Rel hub.md", `---\nnoam_relationships: [${rels}]\n---\n# Rel hub\n\nRelated.\n`);
     const { live, approved } = await chunkReadingsFor(f.member.userId, f.vault);
@@ -1063,7 +1071,7 @@ describe("review round 2", () => {
     return { ...f, add };
   }
 
-  it("4: an approved id read past a long frontmatter still makes a duplicate a duplicate", async () => {
+  it("4: a published-only page is never a relationship target, however long its frontmatter", async () => {
     const f = await publishedOnly();
     const filler = (n: number) => Array.from({ length: n }, (_, i) => `field_${i}: some ordinary property value here`).join("\n");
     const seed = await f.add("Partner pricing", '---\nnoam_relationships: ["depends_on:doc-x", "depends_on:doc-y"]\n---\n# Partner pricing\n\nSilver partners get a 12% margin.\n');
@@ -1115,5 +1123,206 @@ describe("review round 2", () => {
     const pages = (await searchAs(f, f.member, "silver partners margin")).pages;
     expect(pages[0].docId).toBe(seed);
     expect(pages.find((p) => p.docId === plain)?.graph).toMatchObject({ fromDocId: seed, via: "link" });
+  });
+});
+
+/** Review round 3 on #242: each test reproduces one finding. */
+describe("review round 3", () => {
+  /** A knowledge base the member reads as published only. */
+  async function publishedOnly() {
+    const f = await fixture();
+    await pool.query("DELETE FROM shares WHERE org_id = $1 AND resource_type = 'vault'", [f.org]);
+    await seedVaultGrant(f.org, "view");
+    const made = await http(f.owner, "POST", `/vaults/${f.vault}/knowledge-base`, {});
+    const kbFolder = made.body.folderId as string;
+    const add = async (name: string, text: string) => {
+      const id = await f.note(`Knowledge base/${name}.md`, text, kbFolder, f.owner.userId);
+      expect((await http(f.owner, "POST", `/notes/${id}/approvals`, { expectedRevision: revisionOf(text) })).status).toBe(201);
+      return id;
+    };
+    return { ...f, add };
+  }
+
+  /** Runs `expandOneHop` in one transaction and reports the rows each table handed out (pg_stat_xact). */
+  async function rowsRead(opts: Omit<Parameters<typeof expandOneHop>[0], "db">) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const counts = async () => {
+        const { rows } = await client.query<{ relname: string; read: string }>(
+          `SELECT relname, (coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0))::text AS read FROM pg_stat_xact_user_tables`,
+        );
+        return new Map(rows.map((r) => [r.relname, Number(r.read)]));
+      };
+      const before = await counts();
+      const db = { query: (text: string, params?: unknown[]) => client.query(text, params as unknown[]) } as unknown as typeof pool;
+      const out = await expandOneHop({ ...opts, db });
+      const after = await counts();
+      await client.query("ROLLBACK");
+      const read: Record<string, number> = {};
+      for (const [k, v] of after) read[k] = v - (before.get(k) ?? 0);
+      return { out, read };
+    } finally {
+      client.release();
+    }
+  }
+
+  it("1-3: an approved seed reads its current approval only, and no other approval is read to resolve its relationships", async () => {
+    const f = await publishedOnly();
+    const ids = Array.from({ length: 50 }, (_, i) => `doc-${i}`);
+    const rels = ids.map((d) => `"depends_on:${d}"`).join(", ");
+    const SEED = `---\nnoam_relationships: [${rels}]\n---\n# Partner pricing\n\nSilver partners get a 12% margin.\n`;
+    // A long approval history before the current one.
+    const seed = await f.note("Knowledge base/Partner pricing.md", SEED, (await pool.query("SELECT folder_id FROM knowledge_bases LIMIT 1")).rows[0].folder_id, f.owner.userId);
+    await pool.query(
+      `INSERT INTO note_approvals (doc_id, vault_id, revision, content, rel_path)
+       SELECT $1, $2, 'old-' || g, $3, 'Knowledge base/Partner pricing.md' FROM generate_series(1, 200) g`,
+      [seed, f.vault, SEED],
+    );
+    expect((await http(f.owner, "POST", `/notes/${seed}/approvals`, { expectedRevision: revisionOf(SEED) })).status).toBe(201);
+    // Published-only pages whose frontmatter the old SQL recognizer misread (a BOM, a `...` fence, none in 64 KB),
+    // each naming every id.
+    const huge = `field: ${"x".repeat(70_000)}`;
+    for (let i = 0; i < 20; i++) {
+      const fm = i % 3 === 0 ? `﻿---\nnoam_document_id: doc-${i}\n---\n` : i % 3 === 1 ? `---\nnoam_document_id: doc-${i}\n...\n` : `---\nnoam_document_id: doc-${i}\n${huge}\n`;
+      await f.add(`Holder ${i}`, `${fm}# Holder ${i}\n\n${ids.join(" ")}\n`);
+    }
+    // One page the member reads live (outside the knowledge base) holds doc-49: it is the one relationship that resolves.
+    const liveTarget = await f.note("Vendors.md", "---\nnoam_document_id: doc-49\n---\n# Vendors\n\nSuppliers.\n");
+    await seedShare(f.org, "file", liveTarget, f.member.userId, "view");
+    const { live, approved } = await chunkReadingsFor(f.member.userId, f.vault);
+    expect(approved.has(seed)).toBe(true);
+    expect(live.has(liveTarget)).toBe(true);
+    const { out, read } = await rowsRead({
+      vaultId: f.vault,
+      seeds: [{ docId: seed, access: "published", reading: "approved", relPath: "Knowledge base/Partner pricing.md" }],
+      live,
+      approved,
+      relevance: new Map(),
+      perSeed: GRAPH.perSeed,
+      max: GRAPH.max,
+      publishFace: publishedFace,
+    });
+    // One current approval for the one seed: never its history, never another page's approval.
+    expect(read.note_approvals ?? 0, "approval rows read").toBeLessThanOrEqual(1);
+    // A published-only page is not a relationship target; the page read live is.
+    expect(out).toEqual([{ docId: liveTarget, fromDocId: seed, via: "relationship" }]);
+  });
+
+  it("4: the Ask reads its six primary hits, in their own order, before a graph-promoted seventh", async () => {
+    const f = await fixture();
+    const text = (n: string, len: number) => `# ${n}\n\n${"Primary words. ".repeat(Math.floor(len / 15))} end-${n}-marker\n`;
+    const primary = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => f.note(`P${i}.md`, text(`p${i}`, 7_000))));
+    const promoted = await f.note("Promoted.md", text("promoted", 12_000));
+    const before = provider.requests.length;
+    // The ranking search_notes hands back: the promoted direct match lifted into fourth place.
+    const order = [primary[0], primary[1], primary[2], promoted, primary[3], primary[4], primary[5]];
+    const reads = {
+      searchNotes: (async () =>
+        order.map((docId) => ({ docId, access: "live", ...(docId === promoted ? {} : { primaryRank: primary.indexOf(docId) }) }))) as unknown as typeof searchNotes,
+    };
+    await runAsk(
+      { provider, docWriter, limits: { ...defaultAskLimits(), perMinute: 1000 }, reads },
+      { userId: f.member.userId, orgId: f.org },
+      { question: "primary words", vaultId: f.vault },
+    );
+    const sent = JSON.stringify(provider.requests.slice(before));
+    for (const i of [1, 2, 3, 4, 5, 6]) expect(sent, `p${i} whole`).toContain(`end-p${i}-marker`);
+  });
+
+  it("4: topK marks the primary hits with their own-relevance rank, and only them", async () => {
+    const page = (docId: string, score: number, directScore: number, lifted: boolean) =>
+      ({ docId, score, directScore, access: "live", reading: "live", passages: [], ...(lifted ? { graph: { fromDocId: "a", via: "link", linkedOnly: false } } : {}) }) as any;
+    const ranked = [page("a", 10, 10, false), page("b", 9, 9, false), page("lift", 8.5, 1, true), page("c", 8, 8, false)];
+    const out = topK(ranked, 3, 3);
+    expect(out.map((p) => [p.docId, p.primaryRank])).toEqual([["a", 0], ["b", 1], ["lift", undefined], ["c", 2]]);
+  });
+
+  it("5a: the web cursor names the last row returned, never one deleted before it was shown", async () => {
+    const f = await fixture();
+    const ids = [];
+    for (const [i, n] of ["one", "two", "three"].entries()) {
+      ids.push(await f.note(`${n}.md`, `# Ocelot ${n}\n\n${"ocelot ".repeat(6 - i * 2)}trail.\n`));
+    }
+    const q = encodeURIComponent("ocelot trail");
+    const control = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=2`);
+    const [, second] = control.body.items.map((i: any) => i.docId);
+    expect(second).toBeTruthy();
+    const original = pool.query.bind(pool);
+    let fired = false;
+    const spy = vi.spyOn(pool, "query").mockImplementation((async (text: unknown, params?: unknown[]) => {
+      if (!fired && typeof text === "string" && text.includes("approved_content")) {
+        fired = true;
+        await original("UPDATE notes SET deleted_at = now() WHERE id = $1", [second]);
+      }
+      return original(text as string, params as unknown[]);
+    }) as unknown as typeof pool.query);
+    try {
+      const res = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=2`);
+      expect(fired).toBe(true);
+      expect(res.body.items.map((i: any) => i.docId)).not.toContain(second);
+      expect(res.body.nextCursor).toBeTruthy();
+      const body = JSON.parse(Buffer.from(String(res.body.nextCursor).split(".")[0]!, "base64url").toString("utf8"));
+      expect(body.d).not.toBe(second);
+      expect(JSON.stringify(res.body)).not.toContain(second);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("5b: search_notes never names a seed it did not return, nor keeps a page only that seed led to", async () => {
+    const f = await fixture();
+    const { seed, runbook, budget, vendors } = await linkedPages(f);
+    const targets = [runbook, budget, vendors];
+    const original = pool.query.bind(pool);
+    let fired = false;
+    const spy = vi.spyOn(pool, "query").mockImplementation((async (text: unknown, params?: unknown[]) => {
+      if (!fired && typeof text === "string" && text.includes("AS live_title")) {
+        fired = true;
+        await original("UPDATE notes SET deleted_at = now() WHERE id = $1", [seed]);
+      }
+      return original(text as string, params as unknown[]);
+    }) as unknown as typeof pool.query);
+    try {
+      const { token } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "reader");
+      const m = await mcp(token, "search_notes", { vaultId: f.vault, query: "zephyr launch" });
+      expect(fired).toBe(true);
+      const ids = m.data.results.map((r: any) => r.docId);
+      expect(ids).not.toContain(seed);
+      for (const r of m.data.results) if (r.linkedFrom) expect(ids, r.docId).toContain(r.linkedFrom);
+      for (const t of targets) expect(ids, t).not.toContain(t);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("6: a web search cursor works only for the person and workspace it was handed to", async () => {
+    const f = await fixture();
+    for (const n of ["A", "B"]) await f.note(`${n}/Ibex.md`, `# Ibex ${n}\n\nThe latest ibex trail notes.\n`, await seedFolder(f.vault, null, n, n));
+    const q = encodeURIComponent("latest ibex trail");
+    const one = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1`);
+    const cursor = encodeURIComponent(one.body.nextCursor as string);
+    expect((await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1&cursor=${cursor}`)).status).toBe(200);
+    const other = await http(f.editor, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1&cursor=${cursor}`);
+    expect(other.status).toBe(400);
+    expect(other.body.code).toBe("invalid_cursor");
+  });
+
+  it("thread: a web search cursor is refused when a vote changed the ranking between pages", async () => {
+    const f = await fixture();
+    const made = [];
+    for (const n of ["A", "B"]) made.push(await f.note(`${n}/Ibex.md`, `# Ibex ${n}\n\nThe ibex trail notes.\n`, await seedFolder(f.vault, null, n, n)));
+    const q = encodeURIComponent("ibex trail");
+    const one = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1`);
+    const shown = one.body.items[0].docId as string;
+    // The page already shown is voted not helpful: its score drops below its own cursor.
+    await pool.query(
+      `INSERT INTO page_feedback (doc_id, user_id, vault_id, helpful) SELECT $1, u, $2, false FROM unnest($3::text[]) u`,
+      [shown, f.vault, [f.owner.userId, f.editor.userId, f.member.userId]],
+    );
+    const two = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${q}&limit=1&cursor=${encodeURIComponent(one.body.nextCursor)}`);
+    expect(two.status, JSON.stringify(two.body)).toBe(400);
+    expect(two.body.code).toBe("invalid_cursor");
+    void made;
   });
 });
