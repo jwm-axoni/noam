@@ -2320,7 +2320,8 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   refused; `resetDb` disables the TRUNCATE trigger like `egress_audit`'s): who, org, vault, open doc,
   the doc ids SENT, model, outcome `ok|refused|rate_limited|error` + reason, sizes and tokens — never the
   question, selection, history or answer. **Streamed answers** (#204, server only; no client uses it yet):
-  the same POST with `Accept: text/event-stream` (an explicit one: fetch's `*/*` stays JSON). Everything up
+  the same POST with `Accept: text/event-stream` (an explicit one with q > 0: fetch's `*/*` and
+  `text/event-stream;q=0` stay JSON). Everything up
   to the model call runs unchanged and a refusal there is the same status + JSON; from the model call on
   the body is SSE: `sources { citations }` (every source sent, in the citation shape, each with all its
   sent passages), then `delta { text }` pieces of the ANSWER only (`ask/answer-stream.ts` decodes the
@@ -2330,8 +2331,12 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   ...extra }` with the JSON route's code (`ask_provider_error`, `ask_refused`, `internal_error`) after
   which the deltas are void. Citations, suggestions and the run-taint withholding are decided on the
   complete output and arrive only in `done`. `AskProvider.stream` (optional; a provider without it
-  answers in one piece) is `messages.stream` with the same request; a client that goes away cancels the
-  body, which aborts the upstream call, frees the slot and is audited `error` / `client_aborted`.
+  answers in one piece, and a disconnect drops its late result) is `messages.stream` with the same request,
+  under ONE overall deadline, the JSON call's timeout (the SDK's own stops at the response headers, so an
+  upstream sending only pings is cut there: `error` event, audited `provider_timeout`). A client that goes
+  away (before the model too) cancels the body, which aborts the upstream call, frees the slot and is
+  audited `error` / `client_aborted`; deltas that are not the start of the parsed answer (a duplicate
+  `answer` key) end in an `error` event (`stream_mismatch`), never a `done` that says something else.
   `text/event-stream` is outside Hono's compress filter; the response sends `Cache-Control: no-cache,
   no-transform` and `X-Accel-Buffering: no` (a reverse proxy must not buffer it). Proofs: `tests/ask.test.ts`
   ("streamed answers"), `tests/ask-answer-stream.test.ts`. Known gaps: `history` is client-supplied and ungated (it is

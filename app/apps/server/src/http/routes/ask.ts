@@ -104,9 +104,20 @@ export function createAskRoutes(deps: AskRouteDeps): Hono {
   return routes;
 }
 
-/** Only an explicit `text/event-stream`: fetch's default `Accept: *\/*` stays JSON. */
+/**
+ * Only an explicit `text/event-stream` with q > 0: fetch's default `Accept: *\/*`
+ * stays JSON, and so does `text/event-stream;q=0` (the caller refused it).
+ */
 function wantsStream(accept: string | undefined): boolean {
-  return !!accept && /(^|,)\s*text\/event-stream\s*(;|,|$)/i.test(accept);
+  if (!accept) return false;
+  return accept.split(",").some((range) => {
+    const [type, ...params] = range.split(";").map((part) => part.trim());
+    if (type.toLowerCase() !== "text/event-stream") return false;
+    const q = params.find((p) => /^q\s*=/i.test(p));
+    if (q === undefined) return true;
+    const value = Number(q.slice(q.indexOf("=") + 1).trim());
+    return Number.isFinite(value) && value > 0;
+  });
 }
 
 /**
@@ -128,6 +139,8 @@ async function streamAsk(
 ): Promise<Response> {
   const abort = new AbortController();
   requestSignal?.addEventListener("abort", () => abort.abort(), { once: true });
+  // A client gone before this point fires no abort event: catch it here.
+  if (requestSignal?.aborted) abort.abort();
 
   const encoder = new TextEncoder();
   let controller: ReadableStreamDefaultController<Uint8Array> | null = null;

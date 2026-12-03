@@ -811,6 +811,29 @@ async function managedTaintAllowsSuggestions(
 
 type Take = (text: string, cap: number) => { text: string; truncated: boolean };
 
+/**
+ * `p`, or a rejection with code `aborted` as soon as `signal` aborts: a
+ * provider without `stream` may not stop when asked, and the ask must not wait
+ * for it (holding the asker's slot). Its late result or error is dropped.
+ */
+function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new AskProviderError("aborted"));
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(v);
+      },
+      (err: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 /** The style element for `prefs`; never throws for a refused page (the default tone stands in). */
 async function resolveStyle(prefs: HelperPrefs, ctx: McpContext, reads: AskReads, take: Take): Promise<StyleContext> {
   const preset = (tone: keyof typeof TONE_INSTRUCTIONS, audit: StyleContext["audit"] = tone): StyleContext => ({
@@ -1167,6 +1190,8 @@ export async function runAsk(
       if (!hooks) {
         reply = await provider.complete(modelReq);
       } else {
+        // A client already gone (it left while the ask was being read) never starts the model.
+        if (hooks.signal.aborted) throw new AskProviderError("aborted");
         hooks.onSources(
           citationsOf(
             sources,
@@ -1179,7 +1204,7 @@ export async function runAsk(
         });
         reply = provider.stream
           ? await provider.stream(modelReq, { signal: hooks.signal, onText: decode })
-          : await provider.complete(modelReq);
+          : await untilAborted(provider.complete(modelReq, { signal: hooks.signal }), hooks.signal);
       }
     } catch (err) {
       if (hooks?.signal.aborted) {
@@ -1198,8 +1223,15 @@ export async function runAsk(
       throw new AskError(502, "ask_provider_error");
     }
     // The pieces streamed join to the final answer: what the decoder did not
-    // see (a provider without `stream`) is sent now, in one piece.
-    if (hooks && parsed.answer.startsWith(streamed) && parsed.answer.length > streamed.length) {
+    // see (a provider without `stream`) is sent now, in one piece. Pieces that
+    // are not the start of the answer the output parses to (a duplicate
+    // `answer` key: the decoder streamed the first, JSON.parse kept the last)
+    // can never be followed by a `done` that says something else.
+    if (hooks && parsed.answer !== streamed) {
+      if (!parsed.answer.startsWith(streamed)) {
+        await finish("error", "stream_mismatch");
+        throw new AskError(502, "ask_provider_error");
+      }
       hooks.onAnswerDelta(parsed.answer.slice(streamed.length));
     }
 

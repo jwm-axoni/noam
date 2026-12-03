@@ -1550,8 +1550,15 @@ describe("web Ask", () => {
           return { event, data: data === undefined ? undefined : JSON.parse(data) };
         });
     }
-    async function streamAsk(user: TestUser | null, org: string, body: unknown, a = app, accept = "text/event-stream") {
-      const headers: Record<string, string> = { "content-type": "application/json", accept };
+    async function streamAsk(
+      user: TestUser | null,
+      org: string,
+      body: unknown,
+      a = app,
+      accept = "text/event-stream",
+      extra: Record<string, string> = {},
+    ) {
+      const headers: Record<string, string> = { "content-type": "application/json", accept, ...extra };
       if (user) headers.authorization = `Bearer ${user.token}`;
       const res = await a.fetch(
         new Request(`http://local/api/orgs/${org}/ask`, { method: "POST", headers, body: JSON.stringify(body) }),
@@ -1583,7 +1590,8 @@ describe("web Ask", () => {
       const f = await fixture();
       fake.reply = answerAll;
       const body = { question: "What is the launch budget?", vaultId: f.vault, docId: f.plan };
-      const s = await streamAsk(f.member, f.org, body);
+      // Asked for gzip, as browsers do: the stream must still not be compressed (review round 1).
+      const s = await streamAsk(f.member, f.org, body, app, "text/event-stream", { "accept-encoding": "gzip" });
       expect(s.status, s.text).toBe(200);
       expect(s.contentType).toBe("text/event-stream; charset=utf-8");
       expect(s.headers.get("cache-control")).toBe("no-cache, no-transform");
@@ -1622,6 +1630,26 @@ describe("web Ask", () => {
       expect(JSON.stringify(rows)).not.toContain("forty thousand**");
     });
 
+    it("the stream is never compressed, while the JSON answer still is (review round 1)", async () => {
+      const f = await fixture();
+      fake.reply = (r) => ({ ...answerAll(r), answer: ANSWER.repeat(40) });
+      const body = { question: "What is the launch budget?", vaultId: f.vault };
+      const s = await streamAsk(f.member, f.org, body, app, "text/event-stream", { "accept-encoding": "gzip" });
+      expect(s.contentType).toBe("text/event-stream; charset=utf-8");
+      expect(s.headers.get("content-encoding")).toBeNull();
+      expect(s.events.at(-1)!.event).toBe("done");
+      const gz = await app.fetch(
+        new Request(`http://local/api/orgs/${f.org}/ask`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${f.member.token}`, "accept-encoding": "gzip" },
+          body: JSON.stringify(body),
+        }),
+      );
+      expect(gz.status).toBe(200);
+      expect(gz.headers.get("content-encoding")).toBe("gzip");
+      await gz.arrayBuffer();
+    });
+
     it("a provider without stream answers in one piece, still sources first", async () => {
       const f = await fixture();
       const plain: AskProvider = { model: MODEL, complete: (r) => fake.complete(r) };
@@ -1630,6 +1658,21 @@ describe("web Ask", () => {
       expect(s.events.map((e) => e.event)).toEqual(["sources", "delta", "done"]);
       expect(s.events[1].data.text).toBe(ANSWER);
       expect(s.events[2].data.answer).toBe(ANSWER);
+    });
+
+    it("Accept q-values decide: a refused text/event-stream stays JSON (review round 1)", async () => {
+      const f = await fixture();
+      const body = { question: "launch budget", vaultId: f.vault };
+      for (const accept of ["application/json, text/event-stream;q=0", "text/event-stream; q=0.0", "text/event-stream;q=0, */*"]) {
+        const r = await streamAsk(f.member, f.org, body, app, accept);
+        expect(r.contentType, accept).toMatch(/^application\/json/);
+        expect(r.json.answer).toBe("Here is what the notes say.");
+      }
+      for (const accept of ["text/event-stream", "text/event-stream;q=0.5, application/json;q=0.1", "application/json;q=0.9, TEXT/EVENT-STREAM"]) {
+        const r = await streamAsk(f.member, f.org, body, app, accept);
+        expect(r.contentType, accept).toBe("text/event-stream; charset=utf-8");
+        expect(r.events.at(-1)!.event).toBe("done");
+      }
     });
 
     it("callers that do not ask for the stream get the JSON body unchanged", async () => {
@@ -1772,6 +1815,75 @@ describe("web Ask", () => {
       fake.beforeChunk = null;
       const next = await streamAsk(f.member, f.org, { question: "launch budget", vaultId: f.vault }, limited);
       expect(next.events.at(-1)!.event).toBe("done");
+    });
+
+    it("a client already gone when the stream starts never starts the model, frees the slot, is audited (review round 1)", async () => {
+      const f = await fixture();
+      const limited = makeApp({ limits: { perMinute: 2 } });
+      const gone = new AbortController();
+      gone.abort();
+      await limited.fetch(
+        new Request(`http://local/api/orgs/${f.org}/ask`, {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "text/event-stream", authorization: `Bearer ${f.member.token}` },
+          body: JSON.stringify({ question: "launch budget", vaultId: f.vault }),
+          signal: gone.signal,
+        }),
+      ).then((r) => r.text()).catch(() => undefined);
+      const rows = await waitForAudit(f.org, 1);
+      expect(fake.requests).toHaveLength(0);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ outcome: "error", reason: "client_aborted" });
+      // The slot was freed: one audited ask + nothing in flight leaves room for one more of 2.
+      expect((await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault }, limited)).status).toBe(200);
+    });
+
+    it("a provider without stream: a client that goes away is audited at once and the late answer dropped (review round 1)", async () => {
+      const f = await fixture();
+      let signalSeen: AbortSignal | undefined;
+      let finish!: () => void;
+      const late = new Promise<void>((r) => (finish = r));
+      const plain: AskProvider = {
+        model: MODEL,
+        complete: async (r, opts) => {
+          signalSeen = opts?.signal;
+          await late;
+          return fake.complete(r);
+        },
+      };
+      const limited = makeApp({ provider: plain, limits: { perMinute: 2 } });
+      const res = await limited.fetch(
+        new Request(`http://local/api/orgs/${f.org}/ask`, {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "text/event-stream", authorization: `Bearer ${f.member.token}` },
+          body: JSON.stringify({ question: "launch budget", vaultId: f.vault }),
+        }),
+      );
+      const reader = res.body!.getReader();
+      let seen = "";
+      while (!seen.includes("event: sources")) seen += new TextDecoder().decode((await reader.read()).value);
+      await reader.cancel();
+      const rows = await waitForAudit(f.org, 1);
+      expect(rows).toMatchObject([{ outcome: "error", reason: "client_aborted" }]);
+      expect(signalSeen?.aborted).toBe(true);
+      // The slot is free before the provider ever answers.
+      expect((await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault }, makeApp({ limits: { perMinute: 2 } }))).status).toBe(200);
+      finish();
+      await new Promise((r) => setTimeout(r, 50));
+      expect((await auditRows(f.org)).map((r) => r.outcome)).toEqual(["error", "ok"]);
+    });
+
+    it("an answer the deltas do not join to ends in an error event, never a different done (review round 1)", async () => {
+      const f = await fixture();
+      // Duplicate keys: the decoder streams the first answer, JSON.parse keeps the last.
+      fake.reply = () => '{"answer":"first text","answer":"second text","cited":[],"suggestions":[]}';
+      const s = await streamAsk(f.member, f.org, { question: "launch budget", vaultId: f.vault });
+      expect(deltasOf(s.events).join("")).toBe("first text");
+      expect(s.events.map((e) => e.event)).not.toContain("done");
+      expect(s.events.at(-1)).toEqual({ event: "error", data: { error: "ask_provider_error" } });
+      expect((await auditRows(f.org)).at(-1)).toMatchObject({ outcome: "error", reason: "stream_mismatch" });
+      // The JSON route is unchanged: it answers with what JSON.parse keeps.
+      expect((await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault })).body.answer).toBe("second text");
     });
 
     it("streamed asks count against the rate limit, and a limited one is plain JSON 429", async () => {
@@ -2014,6 +2126,46 @@ describe("web Ask", () => {
         const last = text.split("\n\n").filter(Boolean).at(-1)!;
         expect(last).toBe(`event: error\ndata: ${JSON.stringify({ error: code })}`);
       }
+    });
+
+    it("an upstream that sends headers then only pings is cut at the deadline (review round 1)", async () => {
+      const f = await fixture();
+      let upstreamSignal: AbortSignal | undefined;
+      const pinging = (async (_url: string | URL | Request, init?: RequestInit) => {
+        upstreamSignal = init?.signal ?? undefined;
+        const enc = new TextEncoder();
+        let timer: ReturnType<typeof setInterval>;
+        const body = new ReadableStream<Uint8Array>({
+          start(ctrl) {
+            ctrl.enqueue(enc.encode(`event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { id: "m", type: "message", role: "assistant", model: MODEL, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } })}\n\n`));
+            timer = setInterval(() => ctrl.enqueue(enc.encode(`event: ping\ndata: {"type":"ping"}\n\n`)), 20);
+            const stop = () => {
+              clearInterval(timer);
+              ctrl.error(new DOMException("aborted", "AbortError"));
+            };
+            if (upstreamSignal?.aborted) stop();
+            else upstreamSignal?.addEventListener("abort", stop, { once: true });
+          },
+          cancel() {
+            clearInterval(timer);
+          },
+        });
+        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+      }) as typeof fetch;
+      const provider = createAnthropicAskProvider({ apiKey: KEY, model: MODEL, fetch: pinging, maxRetries: 0, timeoutMs: 300 });
+      const limited = makeApp({ provider, limits: { perMinute: 2 } });
+      const started = Date.now();
+      const text = await Promise.race([
+        (await streamReq(limited, f.member, f.org, { question: "launch budget", vaultId: f.vault })).text(),
+        new Promise<string>((r) => setTimeout(() => r("TIMED OUT"), 4000)),
+      ]);
+      expect(text).not.toBe("TIMED OUT");
+      expect(Date.now() - started).toBeLessThan(3000);
+      expect(text.split("\n\n").filter(Boolean).at(-1)).toBe(`event: error\ndata: ${JSON.stringify({ error: "ask_provider_error" })}`);
+      expect(upstreamSignal?.aborted).toBe(true);
+      expect((await auditRows(f.org)).at(-1)).toMatchObject({ outcome: "error", reason: "provider_timeout" });
+      // The slot was freed.
+      expect((await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault }, makeApp({ limits: { perMinute: 2 } }))).status).toBe(200);
     });
 
     it("a client that goes away aborts the upstream request", async () => {

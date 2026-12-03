@@ -46,11 +46,12 @@ export interface AskStreamOptions {
 
 export interface AskProvider {
   readonly model: string;
-  complete(req: AskModelRequest): Promise<AskModelReply>;
+  /** `signal` (a streamed ask's client) aborts the call; the JSON route passes none. */
+  complete(req: AskModelRequest, opts?: { signal?: AbortSignal }): Promise<AskModelReply>;
   stream?(req: AskModelRequest, opts: AskStreamOptions): Promise<AskModelReply>;
 }
 
-export type AskProviderErrorCode = "provider_error" | "refused" | "truncated" | "aborted";
+export type AskProviderErrorCode = "provider_error" | "refused" | "truncated" | "aborted" | "timeout";
 
 export class AskProviderError extends Error {
   constructor(
@@ -107,6 +108,7 @@ export interface AnthropicAskOptions {
 }
 
 export function createAnthropicAskProvider(opts: AnthropicAskOptions): AskProvider {
+  const timeoutMs = opts.timeoutMs ?? 120_000;
   const client = new Anthropic({
     apiKey: opts.apiKey,
     // Pinned, never read from the SDK's own env vars (ANTHROPIC_BASE_URL,
@@ -116,7 +118,7 @@ export function createAnthropicAskProvider(opts: AnthropicAskOptions): AskProvid
     authToken: null,
     baseURL: opts.baseURL ?? "https://api.anthropic.com",
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
-    timeout: opts.timeoutMs ?? 120_000,
+    timeout: timeoutMs,
     maxRetries: opts.maxRetries ?? 2,
     // Explicit, never `ANTHROPIC_LOG`: at debug/info the SDK logs requests,
     // and a request here is note text. `warn` logs no bodies.
@@ -155,26 +157,46 @@ export function createAnthropicAskProvider(opts: AnthropicAskOptions): AskProvid
   };
   return {
     model: opts.model,
-    async complete(req) {
+    async complete(req, callOpts) {
       let response: Anthropic.Message;
       try {
-        response = await client.messages.create(params(req));
+        response = await client.messages.create(
+          params(req),
+          callOpts?.signal ? { signal: callOpts.signal } : undefined,
+        );
       } catch (err) {
-        throw failed(err);
+        throw failed(err, callOpts?.signal);
       }
       return replyOf(response);
     },
     async stream(req, { signal, onText }) {
+      // The SDK's `timeout` stops counting once the response headers arrive,
+      // so an upstream that then sends only pings would hold the ask (and the
+      // asker's slot) forever. The whole streamed call gets the same budget
+      // the JSON call has, from the first byte sent to the last received.
+      const upstream = new AbortController();
+      const forward = () => upstream.abort();
+      if (signal.aborted) upstream.abort();
+      else signal.addEventListener("abort", forward, { once: true });
+      let timedOut = false;
+      const deadline = setTimeout(() => {
+        timedOut = true;
+        upstream.abort();
+      }, timeoutMs);
       let response: Anthropic.Message;
       try {
         // The same request as `complete`, streamed. The SDK's raw-schema
         // structured output is not parsed here (no `parse` on the format), so
         // the final message is exactly what `create` would have returned.
-        const s = client.messages.stream(params(req), { signal });
+        const s = client.messages.stream(params(req), { signal: upstream.signal });
         s.on("text", (delta) => onText(delta));
         response = await s.finalMessage();
       } catch (err) {
+        if (timedOut && !signal.aborted) throw new AskProviderError("timeout");
         throw failed(err, signal);
+      } finally {
+        clearTimeout(deadline);
+        signal.removeEventListener("abort", forward);
       }
       return replyOf(response);
     },
