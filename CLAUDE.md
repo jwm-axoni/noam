@@ -2319,8 +2319,23 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   at most `ASK_MAX_QUESTION_CHARS`); a `selection` needs `docId`. `ask_audit` is append-only (UPDATE/DELETE/TRUNCATE
   refused; `resetDb` disables the TRUNCATE trigger like `egress_audit`'s): who, org, vault, open doc,
   the doc ids SENT, model, outcome `ok|refused|rate_limited|error` + reason, sizes and tokens — never the
-  question, selection, history or answer. Known gaps: `history` is client-supplied and ungated (it is
-  the caller's own earlier answers); no streaming (JSON only); no reranking (not built, #204) and no
+  question, selection, history or answer. **Streamed answers** (#204, server only; no client uses it yet):
+  the same POST with `Accept: text/event-stream` (an explicit one: fetch's `*/*` stays JSON). Everything up
+  to the model call runs unchanged and a refusal there is the same status + JSON; from the model call on
+  the body is SSE: `sources { citations }` (every source sent, in the citation shape, each with all its
+  sent passages), then `delta { text }` pieces of the ANSWER only (`ask/answer-stream.ts` decodes the
+  `answer` string out of the structured-output JSON as it arrives; structured outputs keep required
+  properties in schema order, so it streams from the first token; the model's JSON, `cited` and
+  suggestions never stream), then one `done` whose data is exactly the JSON body, or one `error { error,
+  ...extra }` with the JSON route's code (`ask_provider_error`, `ask_refused`, `internal_error`) after
+  which the deltas are void. Citations, suggestions and the run-taint withholding are decided on the
+  complete output and arrive only in `done`. `AskProvider.stream` (optional; a provider without it
+  answers in one piece) is `messages.stream` with the same request; a client that goes away cancels the
+  body, which aborts the upstream call, frees the slot and is audited `error` / `client_aborted`.
+  `text/event-stream` is outside Hono's compress filter; the response sends `Cache-Control: no-cache,
+  no-transform` and `X-Accel-Buffering: no` (a reverse proxy must not buffer it). Proofs: `tests/ask.test.ts`
+  ("streamed answers"), `tests/ask-answer-stream.test.ts`. Known gaps: `history` is client-supplied and ungated (it is
+  the caller's own earlier answers); no SSE keep-alive comment while the model has not written yet; no reranking (not built, #204) and no
   retrieval loop (#246); a 403 vs 404 on the open note tells a
   member whether an id exists in the vault (parity with MCP `read_note`); the per-user slot is a
   per-process promise chain (cross-instance it relies on the `ask_audit` count); retrieval does not

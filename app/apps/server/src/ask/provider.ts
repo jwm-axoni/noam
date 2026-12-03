@@ -13,6 +13,12 @@ import Anthropic from "@anthropic-ai/sdk";
  *     through the MCP read layer. It never reads notes itself.
  *   - It returns the model's raw text (JSON per {@link ASK_OUTPUT_SCHEMA});
  *     the service parses and validates it. It writes nothing anywhere.
+ *   - `stream` (optional) is the same request, streamed: each chunk of that
+ *     raw text goes to `onText` as it arrives (the service passes on only the
+ *     answer's characters, `answer-stream.ts`), and it resolves to the same
+ *     reply `complete` would. Aborting `signal` cancels the upstream call and
+ *     rejects with code `aborted`. A provider without it answers a streamed
+ *     ask in one piece.
  *   - Its errors carry a code, never the upstream message: an SDK error can
  *     quote the request, and nothing upstream says reaches a client.
  */
@@ -33,12 +39,18 @@ export interface AskModelReply {
   usage?: { inputTokens: number; outputTokens: number };
 }
 
+export interface AskStreamOptions {
+  signal: AbortSignal;
+  onText: (chunk: string) => void;
+}
+
 export interface AskProvider {
   readonly model: string;
   complete(req: AskModelRequest): Promise<AskModelReply>;
+  stream?(req: AskModelRequest, opts: AskStreamOptions): Promise<AskModelReply>;
 }
 
-export type AskProviderErrorCode = "provider_error" | "refused" | "truncated";
+export type AskProviderErrorCode = "provider_error" | "refused" | "truncated" | "aborted";
 
 export class AskProviderError extends Error {
   constructor(
@@ -115,34 +127,56 @@ export function createAnthropicAskProvider(opts: AnthropicAskOptions): AskProvid
     // destination or a body.
     openTelemetry: false,
   });
+  const params = (req: AskModelRequest) => ({
+    model: opts.model,
+    max_tokens: req.maxTokens,
+    system: req.system,
+    messages: req.messages,
+    output_config: { format: { type: "json_schema" as const, schema: ASK_OUTPUT_SCHEMA } },
+  });
+  const failed = (err: unknown, signal?: AbortSignal): AskProviderError => {
+    if (err instanceof Anthropic.APIUserAbortError || signal?.aborted) return new AskProviderError("aborted");
+    if (err instanceof Anthropic.APIError) {
+      return new AskProviderError("provider_error", typeof err.status === "number" ? err.status : undefined);
+    }
+    return new AskProviderError("provider_error");
+  };
+  const replyOf = (response: Anthropic.Message): AskModelReply => {
+    if (response.stop_reason === "refusal") throw new AskProviderError("refused");
+    if (response.stop_reason === "max_tokens") throw new AskProviderError("truncated");
+    const text = response.content
+      .filter((b): b is Anthropic.TextBlock => b.type === "text")
+      .map((b) => b.text)
+      .join("");
+    return {
+      text,
+      usage: { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens },
+    };
+  };
   return {
     model: opts.model,
     async complete(req) {
       let response: Anthropic.Message;
       try {
-        response = await client.messages.create({
-          model: opts.model,
-          max_tokens: req.maxTokens,
-          system: req.system,
-          messages: req.messages,
-          output_config: { format: { type: "json_schema", schema: ASK_OUTPUT_SCHEMA } },
-        });
+        response = await client.messages.create(params(req));
       } catch (err) {
-        if (err instanceof Anthropic.APIError) {
-          throw new AskProviderError("provider_error", typeof err.status === "number" ? err.status : undefined);
-        }
-        throw new AskProviderError("provider_error");
+        throw failed(err);
       }
-      if (response.stop_reason === "refusal") throw new AskProviderError("refused");
-      if (response.stop_reason === "max_tokens") throw new AskProviderError("truncated");
-      const text = response.content
-        .filter((b): b is Anthropic.TextBlock => b.type === "text")
-        .map((b) => b.text)
-        .join("");
-      return {
-        text,
-        usage: { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens },
-      };
+      return replyOf(response);
+    },
+    async stream(req, { signal, onText }) {
+      let response: Anthropic.Message;
+      try {
+        // The same request as `complete`, streamed. The SDK's raw-schema
+        // structured output is not parsed here (no `parse` on the format), so
+        // the final message is exactly what `create` would have returned.
+        const s = client.messages.stream(params(req), { signal });
+        s.on("text", (delta) => onText(delta));
+        response = await s.finalMessage();
+      } catch (err) {
+        throw failed(err, signal);
+      }
+      return replyOf(response);
     },
   };
 }
