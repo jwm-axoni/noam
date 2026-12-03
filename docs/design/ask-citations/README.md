@@ -20,10 +20,20 @@ Where each decision lives:
   over the shared block parser `@noam/contracts/blocks`. A heading is named by the server chunker's own
   `headingText` (re-exported beside the excerpt in `@noam/contracts/excerpt`), so `## Equipment ##` reads
   `Equipment` on both sides. Of several headings with the same trail, the one whose passage the excerpt quotes
-  wins. The passage is lit only while the whole excerpt (its ellipsis aside) is still the section's text as
-  whole tokens: an excerpt that was not cut must end at a word's end (`$60` never lights `$600`), and one the
-  server cut must start at a word's start. The whole section is searched, so a passage deep in a long list
-  lights too, and the page scrolls to it when it is more than 12 lines below its heading.
+  wins. The section is read the way the server reads a passage of it, with the same shared functions: the
+  chunker's units (`sectionUnits`, so thematic breaks are dropped and a very long list is read in pieces), each
+  as one `plainLine`, joined by spaces. The quote is lit where the server could have cut that excerpt from it:
+  starting at a word, and either quoted whole up to a word's end or cut there by the same `cutExcerpt`. So
+  `$60…` never lights `$600` and `600 a year.` never lights `1600 a year.`, while a quote whose passage grew
+  since (a paragraph added on the Draft side) or that the Ask's budget cut at a space still lights. The light
+  covers the lines the quote is on, overlap from the passage before included, and the page scrolls there when it
+  is more than 12 lines below its heading. Only the cited section, or the sections with its heading trail, is read.
+  Known gaps, each failing safe (the page opens at the heading, nothing lit): a budget cut that fell inside a
+  word or right before punctuation ("Notify Finance" from "Notify Finance, then file the receipt."), since
+  accepting that end would let `$600` light `$600,000`; an excerpt with nothing to search (`…` from a
+  placeholder paragraph); and a quote whose plain text differs from the units' (a `%%` comment across two
+  paragraphs, an overlap that starts inside a link). Already so on `main`: under repeated headings, the first
+  section that holds the quoted words wins.
 - The scroll and the light: `lib/editor/sectionJump.ts`, decorations and a scroll only. It is on the live editor,
   the reading view and a knowledge base page's Published side.
 - The drawing: `src/web/AskSources.tsx`, used by `AskShared.tsx` (rail and card chips) and `HomeAsk.tsx` (cards).

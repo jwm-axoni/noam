@@ -42,6 +42,8 @@ describe("HomeScreen", () => {
   }
 
   beforeEach(() => {
+    // "2h ago" is only that between 02:00 and midnight: pin the clock to midday.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 5, 15, 12, 0) });
     vi.mocked(ipc.listRecentNotes).mockResolvedValue([
       { id: "1", path: "Product/Launch plan.md", title: "Launch plan", mtime: nowSec() - 300 },
       { id: "2", path: "Product/_noam-folder.md", title: "x", mtime: nowSec() - 310, kind: "folder-presentation" },
@@ -69,6 +71,7 @@ describe("HomeScreen", () => {
     container.remove();
     useStore.setState(initial, true);
     vi.clearAllMocks();
+    vi.useRealTimers();
   });
 
   it("names the vault and lists recent notes by filename, newest first", async () => {

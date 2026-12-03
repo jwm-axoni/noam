@@ -1,7 +1,8 @@
 // A passage as one short line of plain text: what the web Ask shows under a
-// cited section (#204), and what the web matches against the page it opens to
-// light the passage. ONE contract for both sides (the server cuts the excerpt,
-// the web compares the page's text with it), so a change here changes both.
+// cited section (#204), and what the web reads the page it opens with to light
+// the passage. ONE contract for both sides (the server cuts the excerpt of a
+// chunk, the web reads the section with the same `plainLine` and looks for
+// where the same `cutExcerpt` could have cut it), so a change here changes both.
 //
 // Markdown markers are dropped, not rendered: links and images keep their
 // text, emphasis, code ticks, list and quote markers, callout types, `^id`
@@ -200,16 +201,17 @@ export function plainLine(markdown) {
  */
 export function passageExcerpt(markdown, max = EXCERPT_MAX_CHARS) {
   const line = plainLine(markdown);
-  if (!line) return null;
+  return line ? cutExcerpt(line, max) : null;
+}
+
+/**
+ * A plain line as an excerpt: the line itself when it fits in `max` characters, else its first words cut
+ * at a word (a hard cut when no space falls past the middle) with an ellipsis. The one definition of the
+ * cut, for the server's excerpt and the web's reading of it (#256).
+ */
+export function cutExcerpt(line, max = EXCERPT_MAX_CHARS) {
   if (line.length <= max) return line;
   const room = line.slice(0, max - 1);
   const at = room.lastIndexOf(" ");
   return `${(at > max / 2 ? room.slice(0, at) : room).replace(/[\s,;:.–—-]+$/, "")}…`;
-}
-
-/** An excerpt as compared with a page's text: its ellipsis gone. Null for none. */
-export function excerptBody(excerpt) {
-  if (typeof excerpt !== "string") return null;
-  const body = excerpt.replace(/…$/, "").trim();
-  return body ? body : null;
 }

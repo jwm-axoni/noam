@@ -2,19 +2,20 @@
 // pure, over the page's text, so it runs the same in the live editor, the
 // reading view and a knowledge base page's Published side. The block model is
 // the shared one (`@noam/contracts/blocks`, the `^id` anchors agents and the
-// page editor use); a heading is named by the server chunker's own function
-// and the passage compared as one plain line the way the server cut the
-// excerpt (both from `@noam/contracts/excerpt`), so the two sides agree.
+// page editor use), and a heading is named by the server chunker's own
+// function, so the two sides agree on where a section is.
 //
 // Found by the block id first, then by the heading trail (of several headings
 // with that trail, the one whose passage the excerpt quotes), else nothing
-// (the page then simply opens at its top). The passage is lit only while the
-// WHOLE excerpt is still its text; a changed passage scrolls to its heading,
-// unlit. Matching is by whole tokens and over the whole section (see
-// `quoteAt`).
+// (the page then simply opens at its top). The section is read the way the
+// server reads a passage of it, from the same shared functions (the chunker's
+// units, `plainLine`, the excerpt's cut), and the quote is lit only where the
+// server could have cut that excerpt from it, bounded at both ends (see
+// `quoteAt`). Only the candidate sections are read.
 
 import { parseBlocks, type Block } from "@noam/contracts/blocks";
-import { excerptBody, headingText, plainLine } from "@noam/contracts/excerpt";
+import { sectionUnits } from "@noam/contracts/chunks";
+import { cutExcerpt, EXCERPT_MAX_CHARS, headingText, plainLine } from "@noam/contracts/excerpt";
 
 /** What a cited section says about itself (a citation's `passages` entry). */
 export interface SectionTarget {
@@ -40,80 +41,107 @@ export function headingTrail(headingPath: string): string[] {
     .filter((s) => s !== "");
 }
 
-/** Blocks up to the next heading of any level, from `start`. */
-function runFrom(blocks: readonly Block[], start: number): Block[] {
-  const out: Block[] = [];
-  for (let i = start; i < blocks.length && blocks[i].kind !== "heading"; i++) out.push(blocks[i]);
-  return out;
+/** A stretch of the page and its words as one plain line. */
+interface Part {
+  from: number;
+  to: number;
+  plain: string;
 }
 
-/** A letter or digit: a quote may not start or end in the middle of a run of them. */
-const WORD_CHAR = /[\p{L}\p{N}]/u;
-const inWord = (text: string, i: number) => i >= 0 && i < text.length && WORD_CHAR.test(text[i]);
+/**
+ * The section heading `h` starts (-1: the page's opening text) as the server
+ * reads a passage of it: each unit its chunks are packed from (`sectionUnits`:
+ * blocks, or the pieces of an oversized one; thematic breaks left out) as one
+ * plain line, joined by spaces, the way `passageExcerpt` reads a chunk's text.
+ * Each unit is read once; only the units a quote touches are read again, line
+ * by line, to narrow the light (`narrow`).
+ */
+function sectionParts(text: string, blocks: readonly Block[], h: number): Part[] {
+  return sectionUnits(text, blocks, h).flatMap((u) => {
+    const plain = plainLine(u.text);
+    return plain ? [{ from: u.start, to: u.end, plain }] : [];
+  });
+}
+
+/** The excerpt as searched: its ellipsis gone. */
+const searchedText = (excerpt: string) => excerpt.replace(/…$/, "");
 
 /**
- * Where the quote is in `text`: the first place it occurs as whole tokens. A
- * quote that was not cut must END at a token boundary (`$60` never lights
- * `$600`); one the server cut (it ended in an ellipsis) must START at one.
+ * Where in a section's plain line the server could have cut `excerpt` from,
+ * or -1. An excerpt is `cutExcerpt` of a passage's plain line, and a passage
+ * starts where a unit or its overlap starts: the line's start or right after a
+ * space. So the excerpt must start there, and either be the whole passage,
+ * ending at the line's end or before a space (`600 a year.` never lights
+ * `1600 a year.`, `$60` never `$600`), or be what the same cut makes of the
+ * line from there (`…$60…` never lights `$600`). A passage the server sent
+ * whole lights on an unchanged page; so does one a later edit grew, and one
+ * the Ask's budget cut at a space. A budget cut that fell inside a word or
+ * right before punctuation lights nothing (`$600` must never light
+ * `$600,000`). An excerpt with nothing to search (`…`, blanks) matches
+ * nowhere. Linear: every step moves past the place before, and each place the
+ * quote occurs costs at most `EXCERPT_MAX_CHARS`.
  */
-export function quoteAt(text: string, quote: { body: string; cut: boolean }): number {
-  for (let at = text.indexOf(quote.body); at >= 0; at = text.indexOf(quote.body, at + 1)) {
-    const ok = quote.cut ? !inWord(text, at - 1) : !inWord(text, at + quote.body.length);
-    if (ok) return at;
+function quoteAt(line: string, excerpt: string): number {
+  const body = searchedText(excerpt);
+  if (!body.trim()) return -1;
+  for (let at = line.indexOf(body); at >= 0; ) {
+    const end = at + excerpt.length;
+    const startsWord = at === 0 || line[at - 1] === " ";
+    if (startsWord && line.startsWith(excerpt, at) && (end === line.length || line[end] === " ")) return at;
+    if (startsWord && cutExcerpt(line.slice(at, at + EXCERPT_MAX_CHARS + 1)) === excerpt) return at;
+    const next = line.indexOf(body, at + 1);
+    if (next <= at) break;
+    at = next;
   }
   return -1;
 }
 
-/** Each part's start in `parts` joined by single spaces, empty parts left out (-1). */
-function joinParts(parts: readonly string[]): { text: string; starts: number[] } {
-  let text = "";
-  const starts = parts.map((p) => {
-    if (!p) return -1;
-    if (text) text += " ";
-    const at = text.length;
-    text += p;
-    return at;
-  });
-  return { text, starts };
-}
-
-/** The indexes of the parts the span [at, end) touches. */
-function partsTouched(starts: readonly number[], lengths: readonly number[], at: number, end: number): number[] {
-  return starts.flatMap((s, i) => (s >= 0 && s < end && s + lengths[i] > at ? [i] : []));
-}
-
 /**
- * Where the whole quote is in a run of blocks, or null. The run's text is each
- * block as one plain line (`plainLine`, the same cleanup the server's excerpt
- * had), joined by a space: the shape `passageExcerpt` gives a passage that
- * spans a paragraph and a list. The whole run is searched. Inside one block of
- * several lines (a long list) only the lines the quote covers are lit.
+ * The lines of `part` that plain characters [a, b) of it are on, when its
+ * lines read line by line the same as the whole part; else the whole part.
  */
-function litIn(run: readonly Block[], quote: { body: string; cut: boolean }): SectionSpot["lit"] {
-  const plain = run.map((b) => plainLine(b.text));
-  const { text, starts } = joinParts(plain);
-  const at = quoteAt(text, quote);
-  if (at < 0) return null;
-  const end = at + quote.body.length;
-  const touched = partsTouched(starts, plain.map((p) => p.length), at, end);
-  if (touched.length === 0) return null;
-  const first = run[touched[0]];
-  const last = run[touched[touched.length - 1]];
-  if (touched.length === 1 && first.text.includes("\n")) {
-    // The lines of that block, each as plain text: when they join to the block's own text, narrow to them.
-    const lines = first.text.split("\n");
-    const lineParts = joinParts(lines.map((l) => plainLine(l)));
-    if (lineParts.text === plain[touched[0]]) {
-      const offset = at - starts[touched[0]];
-      const hit = partsTouched(lineParts.starts, lines.map((l) => plainLine(l).length), offset, offset + quote.body.length);
-      if (hit.length) {
-        const lineStart = (k: number) => first.startOffset + lines.slice(0, k).reduce((n, l) => n + l.length + 1, 0);
-        const lastLine = hit[hit.length - 1];
-        return { from: lineStart(hit[0]), to: lineStart(lastLine) + lines[lastLine].length };
-      }
-    }
+function narrow(text: string, part: Part, a: number, b: number): { from: number; to: number } {
+  const lines: Part[] = [];
+  let at = part.from;
+  for (const line of text.slice(part.from, part.to).split("\n")) {
+    const plain = plainLine(line);
+    if (plain) lines.push({ from: at, to: at + line.length, plain });
+    at += line.length + 1;
   }
-  return { from: first.startOffset, to: last.endOffset };
+  const t = lines.map((l) => l.plain).join(" ") === part.plain ? touched(lines, a, b) : null;
+  return t ? { from: lines[t.first].from, to: lines[t.last].to } : { from: part.from, to: part.to };
+}
+
+/** The first and last of `parts` (joined by spaces) that plain characters [a, b) touch, each with where it starts. */
+function touched(parts: readonly Part[], a: number, b: number): { first: number; firstAt: number; last: number; lastAt: number } | null {
+  let first = -1;
+  let firstAt = 0;
+  let last = -1;
+  let lastAt = 0;
+  let pos = 0;
+  for (let i = 0; i < parts.length; i++) {
+    if (pos < b && pos + parts[i].plain.length > a) {
+      if (first < 0) [first, firstAt] = [i, pos];
+      [last, lastAt] = [i, pos];
+    }
+    pos += parts[i].plain.length + 1;
+  }
+  return first < 0 ? null : { first, firstAt, last, lastAt };
+}
+
+/** The lines the quote covers, from the line it starts on to the line it ends on, or null. */
+function litIn(text: string, parts: readonly Part[], excerpt: string): SectionSpot["lit"] {
+  const at = quoteAt(parts.map((p) => p.plain).join(" "), excerpt);
+  if (at < 0) return null;
+  const end = at + searchedText(excerpt).length;
+  const hit = touched(parts, at, end);
+  if (!hit) return null;
+  const first = parts[hit.first];
+  const last = parts[hit.last];
+  return {
+    from: narrow(text, first, at - hit.firstAt, first.plain.length).from,
+    to: narrow(text, last, 0, end - hit.lastAt).to,
+  };
 }
 
 /**
@@ -149,21 +177,23 @@ function headingsFor(blocks: readonly Block[], trail: readonly string[]): number
 
 export function locateSection(text: string, target: SectionTarget): SectionSpot | null {
   const { blocks } = parseBlocks(text);
-  const body = excerptBody(target.excerpt);
-  const quote = body ? { body, cut: (target.excerpt ?? "").trim().endsWith("\u2026") } : null;
-  const lightRun = (start: number) => (quote ? litIn(runFrom(blocks, start), quote) : null);
+  const excerpt = target.excerpt || null;
+  /** The quote lit in the section block `i` is in (from its heading, or the page's start, to the next heading). */
+  const lightSection = (i: number): SectionSpot["lit"] => {
+    if (!excerpt) return null;
+    let h = i;
+    while (h >= 0 && blocks[h].kind !== "heading") h--;
+    return litIn(text, sectionParts(text, blocks, h), excerpt);
+  };
   const atHeading = (h: number, lit: SectionSpot["lit"]): SectionSpot => ({ scrollTo: scrollFor(text, blocks[h].startOffset, lit), lit });
 
   if (target.blockId) {
     const i = blocks.findIndex((x) => x.id === target.blockId);
-    if (i >= 0 && blocks[i].kind === "heading") return atHeading(i, lightRun(i + 1));
+    if (i >= 0 && blocks[i].kind === "heading") return atHeading(i, lightSection(i));
     if (i >= 0) {
-      if (!quote) return { scrollTo: blocks[i].startOffset, lit: { from: blocks[i].startOffset, to: blocks[i].endOffset } };
-      // The id names a block of the passage, not its first one: the server cuts the
-      // excerpt from the passage's start, so search the whole section the block is in.
-      let start = i;
-      while (start > 0 && blocks[start - 1].kind !== "heading") start--;
-      const lit = lightRun(start);
+      if (!excerpt) return { scrollTo: blocks[i].startOffset, lit: { from: blocks[i].startOffset, to: blocks[i].endOffset } };
+      // The id names a block of the passage, not always its first one: the passage is found in the block's section.
+      const lit = lightSection(i);
       return { scrollTo: lit ? lit.from : blocks[i].startOffset, lit };
     }
   }
@@ -173,16 +203,15 @@ export function locateSection(text: string, target: SectionTarget): SectionSpot 
     if (found.length === 0) return null;
     // Two headings with the same trail: the one whose passage the excerpt quotes.
     for (const h of found) {
-      const lit = lightRun(h + 1);
+      const lit = lightSection(h);
       if (lit) return atHeading(h, lit);
     }
     return { scrollTo: blocks[found[0]].startOffset, lit: null };
   }
-  // The page's opening text (no heading above it but the title): found only by its words.
-  if (!quote) return null;
-  for (let i = 0; i < blocks.length; i++) {
-    if (blocks[i].kind === "heading" || (i > 0 && blocks[i - 1].kind !== "heading")) continue;
-    const lit = lightRun(i);
+  // The page's opening text (no heading above it but the title): found only by its words, in any section.
+  for (let h = -1; excerpt && h < blocks.length; h++) {
+    if (h >= 0 && blocks[h].kind !== "heading") continue;
+    const lit = lightSection(h);
     if (lit) return { scrollTo: lit.from, lit };
   }
   return null;
