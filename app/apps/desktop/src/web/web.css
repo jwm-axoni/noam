@@ -6214,6 +6214,14 @@ a.web-home-tile:focus-visible,
   width: 15px;
   height: 15px;
 }
+/* The rail's Ask header draws the person's mascot where the sparkle was, in the same line box. */
+.web-drawer-title-icon.is-mascot {
+  margin: -2px 0;
+}
+.web-drawer-title-icon.is-mascot svg {
+  width: 18px;
+  height: 18px;
+}
 .web-drawer-title-sub {
   font-weight: 500;
   color: var(--text-tertiary);

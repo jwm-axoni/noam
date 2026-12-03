@@ -8,7 +8,7 @@
 // suggested changes as a numbered diff with Apply / Reject.
 
 import { SHIELD_FILLED } from "./VerifiedShield";
-import { useCallback, useEffect, useReducer, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { ApiError, type ApiClient } from "../lib/api";
 import { DiffText } from "../components/review/DiffText";
 import { splitWikilinks } from "../lib/ask/prompt";
@@ -33,7 +33,20 @@ import type { AskBackend } from "../lib/ask/backend";
 import { ASK_WITH_NAMES, localAskError, runLocalAsk, type LocalAskAgent } from "./localAskModel";
 import { citedSections, sectionsFoot, sectionsHead, sourceName } from "./askCitationsModel";
 import { openAtSection, useSourceSections } from "./AskSources";
-import { askLine, draftText, streamDone, streamFailed, streamStarted, streamWrote, type AskStreamProgress } from "./askStreamModel";
+import {
+  answererName,
+  askLine,
+  draftText,
+  followScrollBy,
+  readerFollows,
+  stillFollowing,
+  streamDone,
+  streamFailed,
+  streamStarted,
+  streamWrote,
+  type AskStreamProgress,
+} from "./askStreamModel";
+import { useHelperPrefs } from "./HelperPrefs";
 
 export type AskStatusLoad = { orgId: string; value: AskStatus | null; failed?: boolean };
 
@@ -105,9 +118,24 @@ export function useAskThreads(api: ApiClient, local: LocalAskRunner | null = nul
   const latest = useRef(threads);
   latest.current = threads;
   const nextId = useRef(1);
+  // Who answers on the server route, for the words a failure is put in (one answer, one name).
+  const helper = useHelperPrefs();
+  const helperRef = useRef(helper);
+  helperRef.current = helper;
   const patch = useCallback((key: string, id: number, p: Partial<AskTurn>) => dispatch({ type: "patch", key, id, patch: p }), []);
-  // The server asks still in flight, so Stop and Start over can end them.
+  // A streamed answer's events land only while their turn is still being answered.
+  const land = useCallback((key: string, id: number, p: Partial<AskTurn>) => dispatch({ type: "stream", key, id, patch: p }), []);
+  // The server asks still in flight, so Stop and Start over can end them. Closing the
+  // card or rail or leaving the note does not: the conversation lives as long as the
+  // signed-in app, and the answer is there on return. Signing out reloads the page,
+  // which ends them; anything else that unmounts the app ends them here.
   const running = useRef(new Map<number, { key: string; stop: AbortController }>());
+  useEffect(() => {
+    const all = running.current;
+    return () => {
+      for (const r of all.values()) r.stop.abort();
+    };
+  }, []);
   const stop = useCallback((key: string, id: number) => {
     const r = running.current.get(id);
     if (r && r.key === key) r.stop.abort();
@@ -135,7 +163,7 @@ export function useAskThreads(api: ApiClient, local: LocalAskRunner | null = nul
           question: q,
           ...(input.label ? { label: input.label } : {}),
           ...(selection ? { quote: selection } : {}),
-          ...(runner ? { who: ASK_WITH_NAMES[runner.agent] } : {}),
+          ...(runner ? { who: ASK_WITH_NAMES[runner.agent], local: true } : {}),
           state: "asking",
         },
       });
@@ -180,26 +208,27 @@ export function useAskThreads(api: ApiClient, local: LocalAskRunner | null = nul
             signal: halt.signal,
             onSources: (citations) => {
               progress = streamStarted(citations, input.docId);
-              patch(key, id, { stream: progress });
+              land(key, id, { stream: progress });
             },
             onDelta: (text) => {
               progress = streamWrote(progress, text);
-              patch(key, id, { stream: progress });
+              land(key, id, { stream: progress });
             },
           },
         )
         .then(
-          (reply) => patch(key, id, streamDone(reply)),
+          (reply) => land(key, id, streamDone(reply)),
           (err: unknown) => {
             const body = err instanceof ApiError ? (err.body as { error?: string; reason?: string } | undefined) : undefined;
             const status = err instanceof ApiError ? err.status : 0;
-            patch(key, id, streamFailed({ stopped: halt.signal.aborted, status, code: body?.error, reason: body?.reason }));
+            const name = answererName({}, { name: helperRef.current.saved.name, status: helperRef.current.status });
+            land(key, id, streamFailed({ stopped: halt.signal.aborted, status, code: body?.error, reason: body?.reason, name }));
           },
         )
         .finally(() => running.current.delete(id));
       return id;
     },
-    [api, patch],
+    [api, patch, land],
   );
   return { threads, send, patch, stop, clear };
 }
@@ -212,6 +241,8 @@ export function useAskThreads(api: ApiClient, local: LocalAskRunner | null = nul
 export async function applyAskTurn(
   editHandle: MutableRefObject<LiveEditHandle | null>,
   turn: AskTurn,
+  /** Who answered (`answererName`), for the refusal's words. */
+  name: string,
 ): Promise<Pick<AskTurn, "changes" | "error">> {
   const suggestions = turn.reply?.suggestions ?? [];
   const handle = editHandle.current;
@@ -224,11 +255,12 @@ export async function applyAskTurn(
     liveRevision,
     suggestions,
     planned: ops !== null,
+    name,
   });
   // The text may have moved while the hash was computed.
   // The view may also have been rebuilt (a reconnect, a note switch) meanwhile.
   if (refusal || !handle || !ops || editHandle.current !== handle || handle.text() !== text) {
-    return { changes: "stale", error: refusal ?? "This page changed after Claude read it. Ask again to get changes for the current text." };
+    return { changes: "stale", error: refusal ?? `This page changed after ${name} read it. Ask again to get changes for the current text.` };
   }
   try {
     handle.apply(ops);
@@ -263,14 +295,16 @@ export function AskTurnView({
 }) {
   const t = turn;
   const others = t.reply ? t.reply.citations.filter((c) => c.docId !== docId) : [];
-  const withheld = t.reply ? withheldMessage(t.reply.suggestionsWithheld) : null;
+  const helper = useHelperPrefs();
+  const name = answererName(t, { name: helper.saved.name, status: helper.status });
+  const withheld = t.reply ? withheldMessage(t.reply.suggestionsWithheld, name) : null;
   const line = askLine(t);
   return (
     <div className="web-ask-turn">
       {t.quote && <SelectionQuote text={t.quote} />}
       <p className="web-ask-question">{t.label ?? t.question}</p>
       <div className="web-ask-reply">
-        <AskWhoLine who={t.who ?? "Claude"} line={line} onStop={onStop} />
+        <AskWhoLine who={name} line={line} onStop={onStop} />
         {t.state === "asking" && !t.stream && <p className="muted">Thinking…</p>}
         {t.state === "asking" && t.stream?.text && <AnswerText text={draftText(t.stream.text)} onOpen={onOpenLink} writing />}
         {t.state === "stopped" && (
@@ -297,8 +331,59 @@ export function AskTurnView({
   );
 }
 
+/** The nearest element that scrolls (itself included), else the page. */
+function scrollParent(el: HTMLElement): HTMLElement {
+  for (let n: HTMLElement | null = el; n; n = n.parentElement) {
+    const o = getComputedStyle(n).overflowY;
+    if (o === "auto" || o === "scroll") return n;
+  }
+  return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
+}
+
 /**
- * The turn's "Claude" line. While the answer is read and written it says so
+ * Keep the newest text of an answer being written in view, only while the
+ * reader is at its end (`askStreamModel.ts readerFollows`); someone who
+ * scrolled up to read is left where they are. The end is the writing caret
+ * under `root`. `turnId` starts each answer followed; `text` changes with
+ * every piece. Never animated.
+ */
+export function useFollowWriting(root: RefObject<HTMLElement | null>, turnId: number | null, text: string) {
+  const following = useRef(true);
+  const lastTop = useRef<number | null>(null);
+  const scroller = useRef<HTMLElement | null>(null);
+  const detach = useRef<(() => void) | null>(null);
+  const view = (s: HTMLElement) => (s === document.scrollingElement ? window.innerHeight : Math.min(s.getBoundingClientRect().bottom, window.innerHeight));
+  useEffect(() => {
+    following.current = true;
+    lastTop.current = null;
+  }, [turnId]);
+  useEffect(() => () => detach.current?.(), []);
+  useLayoutEffect(() => {
+    const caret = root.current?.querySelector<HTMLElement>(".web-ask-caret");
+    if (!caret) return;
+    const s = scrollParent(caret);
+    if (scroller.current !== s) {
+      scroller.current = s;
+      lastTop.current = null;
+      const target: HTMLElement | Window = s === document.scrollingElement ? window : s;
+      const onScroll = () => {
+        const c = root.current?.querySelector<HTMLElement>(".web-ask-caret");
+        if (c) following.current = readerFollows({ endBottom: c.getBoundingClientRect().bottom, viewBottom: view(s) });
+        lastTop.current = s.scrollTop;
+      };
+      detach.current?.();
+      target.addEventListener("scroll", onScroll, { passive: true });
+      detach.current = () => target.removeEventListener("scroll", onScroll);
+    }
+    following.current = stillFollowing({ following: following.current, lastTop: lastTop.current, nowTop: s.scrollTop });
+    const by = followScrollBy({ endBottom: caret.getBoundingClientRect().bottom, viewBottom: view(s), following: following.current });
+    if (by > 0) s.scrollTop += by;
+    lastTop.current = s.scrollTop;
+  }, [root, text]);
+}
+
+/**
+ * The turn's answerer line (the person's helper, or this Mac's tool). While the answer is read and written it says so
  * ("· reading 4 pages", "· writing", the pages' names in its tooltip) and ends
  * in Stop; once settled it is just the name, as today.
  */

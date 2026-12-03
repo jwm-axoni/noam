@@ -15,11 +15,14 @@
 //    ask; a rate limit is said in plain words. Without the routes answered,
 //    the panel says Ask isn't set up. 390 px renders without horizontal scroll.
 // 4. Streamed answers (picked option B, docs/design/streaming-answers/): the
-//    browser answers as an event stream with a visible delay. The Claude line
+//    browser answers as an event stream with a visible delay. The helper's line
 //    reads "reading N pages" then "writing" with Stop; the finished turn is the
 //    JSON path's turn exactly; Stop keeps the text, marked stopped, and never
 //    goes back as history; an error event mid-stream discards the text. The
-//    three states are shot at 1280 and 390 px, light and dark.
+//    three states are shot at 1280 and 390 px, light and dark. A long answer
+//    keeps its newest text in view while the reader is at its end, and leaves a
+//    reader who scrolled up where they are. The line and the panel header name
+//    the person's helper (Peekaboo, then a new name saved through /api/me/helper).
 // Fails on any uncaught page error or console error.
 //
 // Env: DATABASE_URL (a scratch db; it is WIPED), WEB_E2E_PORT (4380).
@@ -139,6 +142,10 @@ try {
       (id) => fetch(`/api/notes/${id}/approval`, { credentials: "include" }).then((r) => r.json()),
       body.docId,
     );
+    if (mode === "long") {
+      const answer = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of a long answer about the rota and its weeks.`).join("\n\n");
+      return route.fulfill({ json: { answer, model: "claude-sonnet-5-5", citations: [], suggestions: [] } });
+    }
     return route.fulfill({
       json: {
         answer: "The rota runs on a **two-week** cycle, see [[Parental leave]] for time off. I suggest a three-week cycle and a line about holidays.",
@@ -174,6 +181,15 @@ try {
   await panel.waitFor({ timeout: 10000 });
   check("the rail opens Ask on this page", (await panel.locator(".web-drawer-title").innerText()).includes("on this page"));
   check("the footer names the model and the server", (await panel.locator(".web-ask-foot").innerText()).includes("claude-sonnet-5-5"));
+  const askTitle = await panel.locator(".web-drawer-title").boundingBox();
+  const headMascot = await panel.locator(".web-drawer-title .ask-mascot").boundingBox();
+  check("the panel header draws the person's mascot where the sparkle was, 18 px and still", !!headMascot && Math.round(headMascot.width) === 18 && (await panel.locator(".web-drawer-title svg").count()) === 1 && !(await panel.locator(".web-drawer-title .ask-mascot").getAttribute("data-awake")), JSON.stringify(headMascot));
+  check("…inside the title's line, centred on it", !!askTitle && !!headMascot && Math.abs(headMascot.y + headMascot.height / 2 - (askTitle.y + askTitle.height / 2)) <= 2, JSON.stringify({ askTitle, headMascot }));
+  await page.locator('[data-drawer-toggle="info"]').click();
+  const infoTitle = await page.locator('.web-drawer[data-tab="info"] .web-drawer-title').boundingBox();
+  check("…and the header keeps the height the other tools' headers have", !!infoTitle && Math.abs(infoTitle.height - askTitle.height) < 0.5, JSON.stringify({ infoTitle, askTitle }));
+  await page.locator('[data-drawer-toggle="ask"]').click();
+  await panel.waitFor({ timeout: 10000 });
 
   // ── An answer with suggested changes ──────────────────────────────────────
   const input = panel.getByRole("textbox", { name: "Ask about this page" });
@@ -220,7 +236,7 @@ try {
   await page.keyboard.type(" Edited.");
   await panel.locator(".web-ask-changes").nth(1).getByRole("button", { name: "Apply changes" }).click();
   await panel.locator(".web-ask-changes").nth(1).locator(".web-ask-error").waitFor({ timeout: 10000 });
-  check("an Apply after the page changed is refused in plain words", (await panel.locator(".web-ask-changes").nth(1).locator(".web-ask-error").innerText()).includes("changed after Claude read it"));
+  check("an Apply after the page changed is refused in plain words", (await panel.locator(".web-ask-changes").nth(1).locator(".web-ask-error").innerText()).includes("changed after Peekaboo read it"));
   check("…and writes nothing", !(await editor.innerText()).includes("three-week"));
 
   // ── Reject, a refusal, history ────────────────────────────────────────────
@@ -287,7 +303,7 @@ try {
   await input.press("Enter");
   await lastTurn().locator('.web-ask-who.is-streaming [data-ask-status="reading"]').waitFor({ timeout: 10000 });
   const readingLine = await lastTurn().locator(".web-ask-who").innerText();
-  check("before the first word the Claude line reads 'Claude · reading 2 pages' (the open page left out)", readingLine.replace(/\s+/g, " ").includes("Claude · reading 2 pages"), readingLine);
+  check("before the first word the helper's line reads 'Peekaboo · reading 2 pages' (the open page left out)", readingLine.replace(/\s+/g, " ").includes("Peekaboo · reading 2 pages"), readingLine);
   check("…its tooltip names the pages", (await lastTurn().locator(".web-ask-who").getAttribute("title")) === "Parental leave, Holiday calendar");
   check("…Stop is at the end of the line", (await lastTurn().locator(".web-ask-who .web-ask-stop").count()) === 1);
   check("…no answer text, no chips, no 'Thinking…' yet", (await lastTurn().locator(".web-ask-answer, .web-ask-chip").count()) === 0 && !(await lastTurn().innerText()).includes("Thinking"));
@@ -299,7 +315,7 @@ try {
     r?.();
   });
   await lastTurn().locator('[data-ask-status="writing"]').waitFor({ timeout: 10000 });
-  check("while text arrives the line reads 'Claude · writing' with Stop", (await lastTurn().locator(".web-ask-who").innerText()).replace(/\s+/g, " ").includes("Claude · writing") && (await lastTurn().locator(".web-ask-stop").count()) === 1);
+  check("while text arrives the line reads 'Peekaboo · writing' with Stop", (await lastTurn().locator(".web-ask-who").innerText()).replace(/\s+/g, " ").includes("Peekaboo · writing") && (await lastTurn().locator(".web-ask-stop").count()) === 1);
   const partial = await lastTurn().locator(".web-ask-answer").innerText();
   check("…the text written so far shows, with a soft caret", partial.length > 0 && partial.length < 60 && (await lastTurn().locator(".web-ask-answer .web-ask-caret").count()) === 1, partial);
   check("…an unfinished **bold is not drawn as raw markup", !partial.includes("*"), partial);
@@ -310,7 +326,7 @@ try {
   await page.screenshot({ path: join(SHOTS, "stream-writing.png") });
   await page.evaluate(() => window.__askStreamRelease());
   await lastTurn().locator(".web-ask-changes").waitFor({ timeout: 10000 });
-  check("done: the line reads 'Claude' again, no Stop", (await lastTurn().locator(".web-ask-who").innerText()).trim() === "Claude" && (await lastTurn().locator(".web-ask-stop, .is-streaming").count()) === 0);
+  check("done: the line reads 'Peekaboo' again, no Stop", (await lastTurn().locator(".web-ask-who").innerText()).trim() === "Peekaboo" && (await lastTurn().locator(".web-ask-stop, .is-streaming").count()) === 0);
   check("done: the cited pages only, under the answer (a page read but not cited is gone)", (await lastTurn().locator(".web-ask-chip").allInnerTexts()).join("|") === "Parental leave");
   check("done: no caret left", (await lastTurn().locator(".web-ask-caret").count()) === 0);
   await page.screenshot({ path: join(SHOTS, "stream-done.png") });
@@ -337,13 +353,72 @@ try {
   check("a stopped turn never goes back as history", hist.length > 0 && !hist.some((h) => h.content === "Stop this one." || h.content === keptText), JSON.stringify(hist.map((h) => h.content.slice(0, 20))));
 
   // An error event mid-stream discards the text and fails with today's words.
-  await page.evaluate(() => Object.assign(window.__askStream, { errorAfter: 3 }));
+  await page.evaluate(() => Object.assign(window.__askStream, { gate: "writing", errorAfter: 3 }));
   await input.fill("Break it.");
   await input.press("Enter");
+  // The text is on screen first, so its going away is what the check sees.
+  await lastTurn().locator(".web-ask-answer", { hasText: "two-wee" }).waitFor({ timeout: 10000 });
+  await page.evaluate(() => window.__askStreamRelease());
   await lastTurn().locator(".web-ask-error").waitFor({ timeout: 10000 });
-  check("an error event fails the turn in today's words", (await lastTurn().locator(".web-ask-error").innerText()) === "Claude couldn't be reached. Try again in a moment.");
+  check("an error event fails the turn in today's words, naming the helper", (await lastTurn().locator(".web-ask-error").innerText()) === "Peekaboo couldn't be reached. Try again in a moment.");
   check("…and the text already shown is gone", (await lastTurn().locator(".web-ask-answer, .web-ask-stop").count()) === 0);
   await page.evaluate(() => Object.assign(window.__askStream, { errorAfter: null }));
+
+  // A long answer follows its newest text while the reader is at its end …
+  const log = panel.locator(".web-ask-log");
+  const caretInView = () =>
+    page.evaluate(() => {
+      const c = document.querySelector('.web-drawer[data-tab="ask"] .web-ask-caret')?.getBoundingClientRect();
+      const l = document.querySelector('.web-drawer[data-tab="ask"] .web-ask-log')?.getBoundingClientRect();
+      return c && l ? c.bottom <= l.bottom + 1 && c.top >= l.top - 1 : null;
+    });
+  mode = "long";
+  await page.evaluate(() => Object.assign(window.__askStream, { chunkMs: 20, chunkChars: 30 }));
+  await input.fill("Tell me everything about the rota.");
+  await input.press("Enter");
+  await lastTurn().locator(".web-ask-answer", { hasText: "Line 25" }).waitFor({ timeout: 20000 });
+  const overflowing = await log.evaluate((el) => el.scrollHeight > el.clientHeight + 200);
+  check("a long answer writes past the list's height", overflowing);
+  check("…and its newest text stays in view while the reader is at the end", (await caretInView()) === true);
+  await lastTurn().locator(".web-ask-changes, .web-ask-who:not(.is-streaming)").first().waitFor({ timeout: 20000 });
+  // … and leaves a reader who scrolled up to read where they are.
+  await input.fill("And again, all of it.");
+  await input.press("Enter");
+  await lastTurn().locator(".web-ask-answer", { hasText: "Line 18" }).waitFor({ timeout: 20000 });
+  await log.evaluate((el) => (el.scrollTop = Math.max(0, el.scrollTop - 400)));
+  const parked = await log.evaluate((el) => el.scrollTop);
+  await lastTurn().locator(".web-ask-answer", { hasText: "Line 32" }).waitFor({ timeout: 20000 });
+  check("a reader who scrolled up is not pulled down while it writes", Math.abs((await log.evaluate((el) => el.scrollTop)) - parked) < 2 && (await caretInView()) === false);
+  await lastTurn().locator(".web-ask-who:not(.is-streaming)").waitFor({ timeout: 20000 });
+  mode = "edit";
+  await page.evaluate(() => Object.assign(window.__askStream, { chunkMs: 40, chunkChars: 14 }));
+
+  // The line names the person's helper: renamed through Your helper, it says the new name.
+  const helperPut = (name) =>
+    page.evaluate(
+      (n) =>
+        fetch("/api/me/helper", {
+          method: "PUT",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: n, color: "theme", accessory: "none", tone: "friendly", customInstructions: null, instructionsDocId: null }),
+        }).then((r) => r.status),
+      name,
+    );
+  check("the helper is renamed through PUT /api/me/helper", (await helperPut("Ziggy")) === 200);
+  await page.reload({ waitUntil: "load" });
+  await page.locator(".cm-content").waitFor({ timeout: 15000 });
+  if (!(await panel.isVisible().catch(() => false))) await page.locator('[data-drawer-toggle="ask"]').click();
+  await panel.locator(".web-ask-compose").waitFor({ timeout: 10000 });
+  await page.evaluate(() => (window.__askStream.gate = "reading"));
+  await input.fill("Who answers now?");
+  await input.press("Enter");
+  await lastTurn().locator('[data-ask-status="reading"]').waitFor({ timeout: 10000 });
+  check("renamed, the line reads 'Ziggy · reading 1 page'", (await lastTurn().locator(".web-ask-who").innerText()).replace(/\s+/g, " ").includes("Ziggy · reading 1 page"));
+  await page.evaluate(() => window.__askStreamRelease());
+  await lastTurn().locator(".web-ask-changes").waitFor({ timeout: 10000 });
+  check("…and plain 'Ziggy' once done", (await lastTurn().locator(".web-ask-who").innerText()).trim() === "Ziggy");
+  check("the default name is put back", (await helperPut("Peekaboo")) === 200);
 
   // The three states at 1280 and 390 px, light and dark, for the parity list.
   for (const [width, height] of [[1280, 820], [390, 844]]) {

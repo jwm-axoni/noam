@@ -63,30 +63,45 @@ stand-in (`web-e2e-ask-stream.mjs`) answers as an event stream with a visible de
 
 ### Parity list (every element of the option B mockup)
 
+The owner's call in PR #263, on top of option B: **the line and the panel header name the person's helper.**
+Where the mockup says "Claude", the built line says the helper's name ("Peekaboo" unless the person renamed it in
+Your helper; the default while their prefs load), and the rail panel's header draws their mascot where the sparkle
+was. Every message that names the answerer on the server route uses the same name. The model line under the box
+("claude-sonnet-5-5 · runs through …") is unchanged, and so is the Mac's local route ("Claude Code").
+
 | Element in the mockup | Built? |
 |---|---|
-| Before the first word: "Claude · reading 4 pages" in the Claude line, with "•••" | Built. The count is the pages sent other than the open one (the chips leave it out too); with only the open page it reads "reading this page" (not drawn, my call). The dots fade gently; still under reduced motion |
+| Before the first word: "Claude · reading 4 pages" in the answerer's line, with "•••" | Built, as "Peekaboo · reading 4 pages" (owner's call above). The count is the pages sent other than the open one (the chips leave it out too); with only the open page it reads "reading this page" (not drawn, my call). The dots fade gently; still under reduced motion |
 | The pages' names in the line's tooltip | Built (`title` on the line) |
-| "Stop" with a small square at the end of the Claude line | Built, in reading and writing, and before the sources arrive |
-| Nothing else while waiting: no spinner, no skeleton, no banner | Built. Before the `sources` event arrives, today's "Thinking…" line stays under the Claude line (that moment is not drawn) |
-| Writing: "Claude · writing", Stop, the text as it is written with a soft caret | Built. The caret blinks softly; it does not blink under reduced motion |
+| "Stop" with a small square at the end of the line | Built, in reading and writing, and before the sources arrive. Not on a turn answered by this Mac's own tool (the local route cannot be stopped and does not stream; it looks as it did before) |
+| Nothing else while waiting: no spinner, no skeleton, no banner | Built. Before the `sources` event arrives, today's "Thinking…" line stays under the line (that moment is not drawn) |
+| Writing: "Claude · writing", Stop, the text as it is written with a soft caret | Built, as "Peekaboo · writing". The caret blinks softly; it does not blink under reduced motion |
 | Markdown drawn as it arrives; a `[[wikilink]]` becomes a link once its `]]` arrives | Built. An unfinished `[[…` is not drawn until it closes and an unclosed `**` shows its words plain (`draftText`) |
-| Done: the line reads "Claude" again; today's "Also looked at" chips under the answer, cited pages only | Built. The finished turn is drawn from `done` only; the rail's browser run proves its markup equals the JSON path's turn |
-| Stop: the turn keeps what was written under a quiet "Stopped"; no changes offered | Built. A stopped turn has no chips and no changes and is never sent as history |
+| Done: the line reads "Claude" again; today's "Also looked at" chips under the answer, cited pages only | Built, as plain "Peekaboo", so the line keeps one name in every state. The finished turn is drawn from `done` only; the rail's browser run proves its markup equals the JSON path's turn |
+| Stop: the turn keeps what was written under a quiet "Stopped"; no changes offered | Built. A stopped turn has no chips and no changes and is never sent as history. Whichever of Stop and `done` lands first wins (`landStream`) |
 | Errors: an `error` event replaces the partial text with today's error line | Built (a broken stream too: today's "Couldn't reach the server") |
-| Home: plain links while writing; source cards only once done | Built. Home's own byline line carries the status and Stop ("Peekaboo · reading 4 pages"); Home has no source numbers since its earlier redesign, so there are none to hold back. Home's line is the same rule applied to Home's byline; Home is not drawn in the mockup |
-| Floating card and phone sheet draw the same turn | Built |
+| The panel header: sparkle, "Ask · on this page", × | Built, with the person's mascot (still, 18 px, in the title's line box) in place of the sparkle (owner's call above) |
+| The composer and the model line under it | Unchanged |
+| The text the mockup shows sits under the line, the rest of the list empty | Built. A long answer keeps its newest text in view while the reader is at its end; a reader who scrolled up is left where they are (not drawn either way) |
+| Floating card: mascot, Start over, Open in panel ↗ | Unchanged, except that Start over can now be pressed while an answer is written: it stops it and clears the conversation |
+| Phone sheet: grip, mascot, Start over, Open in panel, box | Built. On touch the card's mascot also shows today's "✎ Personalize" chip, which the mockup leaves out (unchanged by this PR) |
+| Phone sheet height while writing (about two thirds of the screen in the mockup) | **Not built: taller sheet while writing.** The sheet sizes to its content up to 82% of the screen (`.web-page-ask-card` `max-height: 82vh`), as it does today with a finished answer of that length; this PR does not touch that rule. The mockup draws it taller, with empty space under the text. A long answer grows the sheet as it writes |
+| Home: plain links while writing; source cards only once done | Built. Home's own byline line carries the status and Stop ("Peekaboo · reading 4 pages"); Home has no source numbers since its earlier redesign, so there are none to hold back. Home is not drawn in the mockup |
 | Section popovers only once done | Built (chips exist only once done) |
+
+What stops a request: Stop, Start over (in the card or sheet, also while it writes) and signing out (a full page
+load); on Home also closing the answer, a new question and leaving Home. Closing the card or the rail, leaving the
+note or switching workspace does not: the page's conversation lives as long as the signed-in app, and the answer is
+there when the reader comes back, as it was before streaming.
 
 Not built, and why:
 
 - **The Ask box under a selection keeps its look.** Its answer streams like any other (the same turn shows
   writing in the rail and the card), but the box itself keeps today's "Thinking…" until `done` and has no Stop:
   the mockup does not draw the box, and whether an answer ends as text or as tracked changes is only known at
-  `done`. A turn stopped from the rail or the card shows "Stopped before Claude finished. Nothing was changed."
-  in the box, with Try again and Done.
-- **The log does not follow the text down** as it is written; it scrolls on a new question and on `done`, as
-  today. Not drawn either way.
+  `done`. A turn stopped from the rail or the card leaves the box open with "Stopped before Peekaboo finished.
+  Nothing was changed.", Try again and Done (Stop is not an outside click for the box).
+- **A taller phone sheet while writing** (see the table).
 
 ### Built screens
 

@@ -3,6 +3,7 @@ import {
   applyOps,
   applyRefusal,
   askErrorMessage,
+  withheldMessage,
   boldParts,
   historyFor,
   planAskEdits,
@@ -71,12 +72,12 @@ const sug = (revision: string, docId = "d1"): AskSuggestion => ({
 });
 
 describe("applyRefusal", () => {
-  const base = { editable: true, sameNote: true, liveRevision: "r1", suggestions: [sug("r1")], planned: true };
+  const base = { editable: true, sameNote: true, liveRevision: "r1", suggestions: [sug("r1")], planned: true, name: "Peekaboo" };
   it("allows an apply against the same text", () => {
     expect(applyRefusal(base)).toBeNull();
   });
   it("refuses a page that changed, a read-only page and another page", () => {
-    expect(applyRefusal({ ...base, liveRevision: "r2" })).toMatch(/changed/);
+    expect(applyRefusal({ ...base, liveRevision: "r2" })).toBe("This page changed after Peekaboo read it. Ask again to get changes for the current text.");
     expect(applyRefusal({ ...base, planned: false })).toMatch(/changed/);
     expect(applyRefusal({ ...base, editable: false })).toMatch(/not edit/);
     expect(applyRefusal({ ...base, sameNote: false })).toMatch(/Open this page/);
@@ -110,11 +111,11 @@ describe("historyFor", () => {
 
 describe("messages", () => {
   it("names a refusal in plain words", () => {
-    expect(askErrorMessage(429, "rate_limited")).toMatch(/Wait a moment/);
-    expect(askErrorMessage(403, "egress_blocked", "model_not_approved")).toMatch(/AI rules/);
-    expect(askErrorMessage(403, "egress_blocked")).toMatch(/protected space/);
-    expect(askErrorMessage(0, undefined)).toMatch(/connection/);
-    expect(askErrorMessage(500, "boom")).toMatch(/Try again/);
+    expect(askErrorMessage(429, "rate_limited", undefined, "Claude")).toMatch(/Wait a moment/);
+    expect(askErrorMessage(403, "egress_blocked", "model_not_approved", "Claude")).toMatch(/AI rules/);
+    expect(askErrorMessage(403, "egress_blocked", undefined, "Claude")).toMatch(/protected space/);
+    expect(askErrorMessage(0, undefined, undefined, "Claude")).toMatch(/connection/);
+    expect(askErrorMessage(500, "boom", undefined, "Claude")).toMatch(/Try again/);
   });
   it("says when Ask can't be used here", () => {
     expect(statusMessage({ configured: false, model: null, allowed: false })).toMatch(/isn't set up/);
@@ -130,5 +131,13 @@ describe("boldParts", () => {
       { text: "$750", bold: true },
       { text: ", not *this*", bold: false },
     ]);
+  });
+});
+
+describe("withheldMessage", () => {
+  it("names the person's helper", () => {
+    expect(withheldMessage("managed_taint", "Ziggy")).toBe("Ziggy read protected pages from another space for this answer, so it can't suggest edits here.");
+    expect(withheldMessage("open_note_served_approved_text", "Ziggy")).toMatch(/^Ziggy answered from/);
+    expect(withheldMessage(undefined, "Ziggy")).toBeNull();
   });
 });

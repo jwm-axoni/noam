@@ -9,7 +9,9 @@
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject } from "react";
 import { ASK_MAX_QUESTION_CHARS, statusMessage } from "./askModel";
-import { AskTurnView, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
+import { AskTurnView, applyAskTurn, useFollowWriting, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
+import { answererName } from "./askStreamModel";
+import { useHelperPrefs } from "./HelperPrefs";
 import { threadBusy, threadKey } from "./askThreads";
 import { askFootText } from "./localAskModel";
 import { resolveWikilink } from "./links";
@@ -52,6 +54,11 @@ export function AskPanel({
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: "end" });
   }, [turns.length, turns[turns.length - 1]?.state]);
+  const logRef = useRef<HTMLDivElement>(null);
+  const last = turns[turns.length - 1];
+  useFollowWriting(logRef, last?.id ?? null, last?.stream?.text ?? "");
+  const helper = useHelperPrefs();
+  const nameOf = (t: (typeof turns)[number]) => answererName(t, { name: helper.saved.name, status: helper.status });
 
   const send = (e?: FormEvent) => {
     e?.preventDefault();
@@ -77,7 +84,7 @@ export function AskPanel({
 
   return (
     <div className="web-ask">
-      <div className="web-ask-log" aria-live="polite">
+      <div className="web-ask-log" aria-live="polite" ref={logRef}>
         {st === null && <p className="muted web-ask-note">Loading…</p>}
         {st?.failed && <p className="web-ask-note">Couldn't check whether Ask is set up. Reload to try again.</p>}
         {blocked && <p className="web-ask-note" data-ask-blocked="">{blocked}</p>}
@@ -96,7 +103,7 @@ export function AskPanel({
             onOpenLink={openTarget}
             onOpenNote={onOpenNote}
             canApply={editable}
-            onApply={() => void applyAskTurn(editHandle, t).then((p) => asks.patch(key, t.id, p))}
+            onApply={() => void applyAskTurn(editHandle, t, nameOf(t)).then((p) => asks.patch(key, t.id, p))}
             onReject={() => asks.patch(key, t.id, { changes: "rejected", error: undefined })}
             onStop={() => asks.stop(key, t.id)}
           />

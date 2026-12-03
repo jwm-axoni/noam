@@ -25,6 +25,8 @@ export interface AskTurn {
   quote?: string;
   /** Who answers, when it is not the company's Claude (Ask on this Mac: "Claude Code", "Codex"). */
   who?: string;
+  /** Answered by this Mac's own tool (the local route): never streamed, no Stop. */
+  local?: boolean;
   /** `stopped`: the person pressed Stop while it was written (askStreamModel.ts). */
   state: "asking" | "answered" | "failed" | "stopped";
   reply?: AskReply;
@@ -147,29 +149,31 @@ export function applyRefusal(input: {
   liveRevision: string;
   suggestions: readonly AskSuggestion[];
   planned: boolean;
+  /** Who answered (the person's helper, askStreamModel.ts answererName). */
+  name: string;
 }): string | null {
   if (!input.sameNote) return "Open this page again to apply these changes.";
   if (!input.editable) return "You can read this page but not edit it, so these changes can't be applied.";
   if (input.suggestions.some((s) => s.revision !== input.liveRevision) || !input.planned) {
-    return "This page changed after Claude read it. Ask again to get changes for the current text.";
+    return `This page changed after ${input.name} read it. Ask again to get changes for the current text.`;
   }
   return null;
 }
 
 /** Why there are no suggestions although the person asked for an edit. */
-export function withheldMessage(reason: AskReply["suggestionsWithheld"]): string | null {
+export function withheldMessage(reason: AskReply["suggestionsWithheld"], name: string): string | null {
   switch (reason) {
     case "managed_taint":
-      return "Claude read protected pages from another space for this answer, so it can't suggest edits here.";
+      return `${name} read protected pages from another space for this answer, so it can't suggest edits here.`;
     case "open_note_served_approved_text":
-      return "Claude answered from this page's approved version, so it can't suggest edits to the current draft.";
+      return `${name} answered from this page's approved version, so it can't suggest edits to the current draft.`;
     default:
       return null;
   }
 }
 
-/** A refused or failed ask, in plain words. `code` is the server's `error`. */
-export function askErrorMessage(status: number, code: string | undefined, reason?: string): string {
+/** A refused or failed ask, in plain words. `code` is the server's `error`; `name` is who answers. */
+export function askErrorMessage(status: number, code: string | undefined, reason: string | undefined, name: string): string {
   switch (code) {
     case "rate_limited":
       return "You've asked a lot in the last minute. Wait a moment and try again.";
@@ -189,13 +193,13 @@ export function askErrorMessage(status: number, code: string | undefined, reason
     case "question_too_long":
       return "That question is too long. Shorten it and try again.";
     case "ask_refused":
-      return "Claude declined to answer that.";
+      return `${name} declined to answer that.`;
     case "ask_provider_error":
-      return "Claude couldn't be reached. Try again in a moment.";
+      return `${name} couldn't be reached. Try again in a moment.`;
     case "not_a_member":
       return "You're not a member of this workspace.";
     case "selection_not_in_note":
-      return "The selected text isn't in the copy of this page Claude reads yet. Wait a moment and try again, or select other text.";
+      return `The selected text isn't in the copy of this page ${name} reads yet. Wait a moment and try again, or select other text.`;
     case "selection_too_long":
       return "That selection is too long to ask about. Select less text and try again.";
   }

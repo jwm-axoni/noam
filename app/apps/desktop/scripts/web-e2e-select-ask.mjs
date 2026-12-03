@@ -456,7 +456,7 @@ try {
   b2 = await openBox(page);
   await b2.locator('[data-chip="grammar"]').click();
   await page.locator('.sel-ask[data-state="stale"]').waitFor({ timeout: 10000 });
-  check("edits for another revision are refused in plain words", (await b2.locator(".sel-ask-error").innerText()).includes("This page changed after Claude read it"));
+  check("edits for another revision are refused in plain words", (await b2.locator(".sel-ask-error").innerText()).includes("This page changed after Peekaboo read it"));
   check("…with no spans drawn and no Keep", (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0 && (await b2.getByRole("button", { name: "Keep" }).count()) === 0);
   await page.mouse.move(900, 700);
   await page.screenshot({ path: join(SHOTS, "stale-refused-1280.png") });
@@ -481,7 +481,7 @@ try {
   check("…and the change is still drawn where it was", (await page.locator(".cm-ask-del").allInnerTexts()).join("") === SEL);
   await b2.getByRole("button", { name: "Keep" }).click();
   await b2.locator(".sel-ask-error").waitFor({ timeout: 5000 });
-  check("Keep is refused in plain words", (await b2.locator(".sel-ask-error").innerText()).includes("This page changed after Claude read it"));
+  check("Keep is refused in plain words", (await b2.locator(".sel-ask-error").innerText()).includes("This page changed after Peekaboo read it"));
   check("…and nothing was written", (await docText(page)) === withMate && (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0);
   await mate.close();
   await b2.getByRole("button", { name: "Discard" }).click();
@@ -565,6 +565,24 @@ try {
   check("the rail shows the selection turns, each with its quote", quotes.length >= 5 && quotes.every((t) => t.includes("Submit receipts within")), String(quotes.length));
   check("…the kept one Applied, the discarded ones Rejected", (await panel.locator(".web-ask-pill", { hasText: "Applied" }).count()) === 1 && (await panel.locator(".web-ask-pill", { hasText: "Rejected" }).count()) >= 3);
   await page.screenshot({ path: join(SHOTS, "rail-quotes-1280.png") });
+
+  // ── Stop in the rail while the box waits: the box stays and says so (#263 review) ──
+  b2 = await openBox(page);
+  await page.evaluate(() => (window.__askStream.gate = "reading"));
+  await b2.locator('[data-chip="clearer"]').click();
+  const railStop = panel.locator(".web-ask-turn").last().locator(".web-ask-stop");
+  await railStop.waitFor({ timeout: 10000 });
+  await railStop.click();
+  await b2.locator(".sel-ask-error", { hasText: "Stopped before Peekaboo finished. Nothing was changed." }).waitFor({ timeout: 5000 });
+  check(
+    "Stop in the rail is not an outside click: the box stays, says it stopped and offers Try again",
+    (await b2.count()) === 1 && (await b2.getByRole("button", { name: "Try again" }).count()) === 1 && (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0,
+  );
+  await page.evaluate(() => window.__askStreamRelease());
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "rail-stop-box-1280.png") });
+  await b2.getByRole("button", { name: "Done", exact: true }).click();
+  await b2.waitFor({ state: "detached", timeout: 5000 });
 
   // ── Apply in the rail while the change is pending in the page ─────────────
   b2 = await openBox(page);

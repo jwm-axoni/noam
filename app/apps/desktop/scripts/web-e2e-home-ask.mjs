@@ -146,6 +146,10 @@ try {
     asks.push(body);
     if (mode === "limit") return route.fulfill({ status: 429, json: { error: "rate_limited" } });
     const followUp = (body.history ?? []).length > 0;
+    if (mode === "long") {
+      const answer = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of a long answer about leave and claims.`).join("\n\n");
+      return route.fulfill({ json: { answer, model: "sample-model", citations: [] } });
+    }
     return route.fulfill({
       json: {
         answer: followUp
@@ -349,13 +353,55 @@ try {
   check("…the earlier answer keeps its cards (a stopped turn has none)", (await page.locator(".web-home-ask-card").count()) === 4);
   await page.evaluate(() => {
     window.__askStreamRelease();
+    window.__askStream.gate = "writing";
     window.__askStream.errorAfter = 3;
   });
   await page.locator(".web-home-ask-follow").fill("Break it?");
   await page.locator(".web-home-ask-follow").press("Enter");
+  // The text is on screen first, so its going away is what the check sees.
+  await turnNow().locator(".web-home-ask-text", { hasText: "Book" }).waitFor({ timeout: 10000 });
+  await page.evaluate(() => window.__askStreamRelease());
   await turnNow().locator(".web-home-ask-error").waitFor({ timeout: 10000 });
-  check("an error event mid-stream fails in today's words and drops the text", (await turnNow().locator(".web-home-ask-error").innerText()) === "Claude couldn't be reached. Try again in a moment." && (await turnNow().locator(".web-home-ask-text").count()) === 0);
+  check("an error event mid-stream fails in today's words, naming the helper, and drops the text", (await turnNow().locator(".web-home-ask-error").innerText()) === "Peekaboo couldn't be reached. Try again in a moment." && (await turnNow().locator(".web-home-ask-text").count()) === 0);
   await page.evaluate(() => (window.__askStream.errorAfter = null));
+
+  // A long answer keeps its newest text in view while the reader is at its end, and leaves one who scrolled up.
+  const scrollerOf = () =>
+    page.evaluate(() => {
+      let n = document.querySelector(".web-home-ask-answer");
+      while (n && !/(auto|scroll)/.test(getComputedStyle(n).overflowY)) n = n.parentElement;
+      const s = n ?? document.scrollingElement;
+      const c = document.querySelector(".web-home-ask-answer .web-ask-caret")?.getBoundingClientRect();
+      const bottom = s === document.scrollingElement ? innerHeight : Math.min(s.getBoundingClientRect().bottom, innerHeight);
+      return { top: s.scrollTop, overflow: s.scrollHeight - s.clientHeight, caretInView: c ? c.bottom <= bottom + 1 : null };
+    });
+  const scrollUp = () =>
+    page.evaluate(() => {
+      let n = document.querySelector(".web-home-ask-answer");
+      while (n && !/(auto|scroll)/.test(getComputedStyle(n).overflowY)) n = n.parentElement;
+      const s = n ?? document.scrollingElement;
+      s.scrollTop = Math.max(0, s.scrollTop - 400);
+      return s.scrollTop;
+    });
+  mode = "long";
+  await page.evaluate(() => Object.assign(window.__askStream, { chunkMs: 20, chunkChars: 30 }));
+  await page.locator(".web-home-ask-follow").fill("Tell me everything?");
+  await page.locator(".web-home-ask-follow").press("Enter");
+  await turnNow().locator(".web-home-ask-text", { hasText: "Line 25" }).waitFor({ timeout: 20000 });
+  const followed = await scrollerOf();
+  check("Home: a long answer writes past the screen and its newest text stays in view", followed.overflow > 200 && followed.caretInView === true, JSON.stringify(followed));
+  await turnNow().locator(".web-home-ask-by:not(.is-streaming)").first().waitFor({ timeout: 20000 }).catch(() => {});
+  await page.waitForFunction(() => !document.querySelector(".web-home-ask-answer .web-ask-caret"), null, { timeout: 20000 });
+  await page.locator(".web-home-ask-follow").fill("All of it again?");
+  await page.locator(".web-home-ask-follow").press("Enter");
+  await turnNow().locator(".web-home-ask-text", { hasText: "Line 18" }).waitFor({ timeout: 20000 });
+  const parked = await scrollUp();
+  await turnNow().locator(".web-home-ask-text", { hasText: "Line 32" }).waitFor({ timeout: 20000 });
+  const after = await scrollerOf();
+  check("Home: a reader who scrolled up is not pulled down while it writes", Math.abs(after.top - parked) < 2 && after.caretInView === false, JSON.stringify({ parked, after }));
+  await page.waitForFunction(() => !document.querySelector(".web-home-ask-answer .web-ask-caret"), null, { timeout: 20000 });
+  mode = "answer";
+  await page.evaluate(() => Object.assign(window.__askStream, { chunkMs: 30, chunkChars: 14 }));
   await page.getByRole("button", { name: "Close the answer" }).click();
 
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light", storageState: await context.storageState() });

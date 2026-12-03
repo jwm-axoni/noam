@@ -14,7 +14,8 @@ import { ASK_MAX_QUESTION_CHARS, statusMessage } from "./askModel";
 import { AskMascot } from "./AskMascot";
 import { useHelperPrefs } from "./HelperPrefs";
 import { helperBubbleText, helperGreeting, helperPlaceholder } from "./helperModel";
-import { AskTurnView, SelectionQuote, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
+import { AskTurnView, SelectionQuote, applyAskTurn, useFollowWriting, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
+import { answererName, startOverOffered } from "./askStreamModel";
 import { inSourceSections } from "./AskSources";
 import { threadBusy, threadKey } from "./askThreads";
 import { resolveWikilink } from "./links";
@@ -118,7 +119,8 @@ export function PageAsk({
   /** Open the Personalize window (the chip on the card's mascot); the card closes first. */
   onPersonalize?: () => void;
 }) {
-  const helperName = useHelperPrefs().saved.name;
+  const helper = useHelperPrefs();
+  const helperName = helper.saved.name;
   const st = status && status.orgId === orgId ? status : null;
   const blocked = st?.failed ? "Couldn't check whether Ask is set up. Reload to try again." : st?.value ? statusMessage(st.value) : null;
   const ready = !!st?.value && !blocked;
@@ -149,6 +151,9 @@ export function PageAsk({
   const pillRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const logRef = useRef<HTMLDivElement>(null);
+  const lastTurn = turns[turns.length - 1];
+  useFollowWriting(logRef, lastTurn?.id ?? null, lastTurn?.stream?.text ?? "");
 
   // Esc and a click outside close the card; Esc hands focus back to the pill.
   useEffect(() => {
@@ -256,8 +261,9 @@ export function PageAsk({
               )}
             </span>
             <span className="web-page-ask-head-actions">
-              {turns.length > 0 && (
-                <button type="button" className="web-page-ask-link" onClick={() => asks.clear(key)} disabled={busy}>
+              {startOverOffered(turns) && (
+                // While an answer is written, Start over stops it too.
+                <button type="button" className="web-page-ask-link" onClick={() => asks.clear(key)}>
                   Start over
                 </button>
               )}
@@ -298,7 +304,7 @@ export function PageAsk({
               )}
             </>
           ) : (
-            <div className="web-page-ask-log web-ask-log" aria-live="polite">
+            <div className="web-page-ask-log web-ask-log" aria-live="polite" ref={logRef}>
               {turns.map((t) => (
                 <AskTurnView
                   key={t.id}
@@ -306,7 +312,9 @@ export function PageAsk({
                   docId={docId}
                   onOpenLink={openTarget}
                   onOpenNote={onOpenNote}
-                  onApply={() => void applyAskTurn(editHandle, t).then((p) => asks.patch(key, t.id, p))}
+                  onApply={() =>
+                    void applyAskTurn(editHandle, t, answererName(t, { name: helper.saved.name, status: helper.status })).then((p) => asks.patch(key, t.id, p))
+                  }
                   onReject={() => asks.patch(key, t.id, { changes: "rejected", error: undefined })}
                   onStop={() => asks.stop(key, t.id)}
                   canApply={editable}

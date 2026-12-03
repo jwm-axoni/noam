@@ -165,6 +165,8 @@ function tauriStandIn() {
         const line = note.split("\n").find((l) => /^[A-Z][^#|>*-].{20,}/.test(l.trim()))?.trim() ?? "";
         const edits = line ? [{ title: "Say it shorter", anchor: line, replacement: `${line} (checked on this Mac)`, mode: "replace" }] : [];
         out = { code: 0, cancelled: false, stderr: "", lastMessage: `Here is a **shorter** version of that line.\n\n<noam_edits>\n${JSON.stringify(edits)}\n</noam_edits>` };
+        // The run can be made to take a while, to look at the turn in flight.
+        if (s.agentDelayMs) await new Promise((r) => setTimeout(r, s.agentDelayMs));
       }
       write(s);
       return out;
@@ -252,8 +254,19 @@ try {
   check("the footer says it runs on this Mac", (await panel.locator(".web-ask-foot").innerText()).includes("Claude Code · runs on this Mac"));
   const input = panel.getByRole("textbox", { name: "Ask about this page" });
   check("the box is usable although the server's Ask is not set up", !(await input.isDisabled()));
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem("__tauri_stand_in") || "{}");
+    localStorage.setItem("__tauri_stand_in", JSON.stringify({ ...s, agentDelayMs: 1500 }));
+  });
   await input.fill("Can you make the first line shorter?");
   await input.press("Enter");
+  await panel.locator(".web-ask-turn").last().locator(".muted", { hasText: "Thinking" }).waitFor({ timeout: 10000 });
+  const localLine = await panel.locator(".web-ask-turn").last().locator(".web-ask-who").innerText();
+  check(
+    "a turn on this Mac's tool shows no Stop and no streaming status, as before (#263 review)",
+    (await panel.locator(".web-ask-turn").last().locator(".web-ask-stop, [data-ask-status], .web-ask-caret").count()) === 0 && localLine.trim() === "Claude Code",
+    localLine,
+  );
   await panel.locator(".web-ask-changes").waitFor({ timeout: 15000 });
   check("the answer is labelled Claude Code", (await panel.locator(".web-ask-who").last().innerText()).includes("Claude Code"));
   check("bold in its answer is drawn bold", (await panel.locator(".web-ask-answer strong").last().innerText()) === "shorter");

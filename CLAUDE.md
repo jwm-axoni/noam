@@ -641,14 +641,27 @@ no model key, with suggestions planned against the note's real live revision).
 **Streamed answers** (picked option B "a quiet status line", mockups + parity list in
 `docs/design/streaming-answers/`): every server ask on the web (rail, floating card, Home, selection) goes
 through `ApiClient.askStreamed` (`Accept: text/event-stream`, read by `lib/askStream.ts`; a refusal or a
-server that answers JSON is read as before). While a turn is in flight its Claude line reads "· reading N
-pages" (the open page left out, names in the tooltip) then "· writing", with Stop; the text writes in with a
-soft caret (still under reduced motion). Suggestions, chips, Home's cards, `changes` and `suggestionsWithheld`
-come from `done` only, so the finished turn is today's. An `error` event or a broken stream drops the text and
-fails in today's words; Stop aborts the request (and the model call) and keeps the text under "Stopped", never
-as history. Start over, closing Home's answer and leaving Home abort too. The selection box keeps "Thinking…"
-until `done`. Every decision is in the pure `askStreamModel.ts`; the browser runs' stand-in is
-`scripts/web-e2e-ask-stream.mjs`. The Mac's local route is untouched.
+server that answers JSON is read as before). While a turn is in flight its line reads "<helper> · reading N
+pages" (the open page left out, names in the tooltip) then "<helper> · writing", with Stop; the text writes in
+with a soft caret (still under reduced motion), and the list keeps the newest text in view only while the
+reader is at its end (`readerFollows`; someone who scrolled up is left there; never animated). Suggestions,
+chips, Home's cards, `changes` and `suggestionsWithheld` come from `done` only, so the finished turn is
+today's, and a stream's events land only while their turn is still being answered (`landStream`, the
+reducer's `stream` action: whichever of Stop, an error and `done` lands first wins). An `error` event or a
+broken stream drops the text and fails in today's words; Stop aborts the request (and the model call) and
+keeps the text under "Stopped", never as history. **What stops a request:** Stop, Start over (offered while
+an answer is written too, `startOverOffered`), and signing out (a full page load); on Home, also
+closing the answer, a new question and leaving Home. Closing the card or the rail, leaving the note or
+switching workspace does NOT: the (vault, page) conversation lives as long as the signed-in app, and the
+answer is there on return, as on the JSON path. The selection box keeps "Thinking…" until `done`; Stop in the
+rail or card is a shared turn action there (`SHARED_TURN_ACTIONS`), so the box stays to say it stopped. **The
+answerer is the person's helper** (the owner's call in PR #263): the line, the rail panel's header (the
+person's `AskMascot`, still, 18 px, where the sparkle was) and every message that names the answerer on the
+server route ("… couldn't be reached", "This page changed after … read it", "Stopped before … finished") use
+`askStreamModel.ts answererName` (the helper's name, "Peekaboo" while prefs load or failed). The Mac's local
+route keeps its tool's name, shows no Stop or status and does not stream (`AskTurn.local`). The model line
+under the box still names the model. Every decision is in the pure `askStreamModel.ts`; the browser runs'
+stand-in is `scripts/web-e2e-ask-stream.mjs`.
 **Ask about this page** (picked option B1, a floating pill like Notion's, mockups + parity list in
 `docs/design/ask-b/`, `PageAsk.tsx`): on every note (never Home, settings or the inbox) the mascot ALONE floats
 at the bottom right, like Notion's floating head (the owner's call in PR 2): no circle, pill, background,

@@ -7,6 +7,7 @@
 
 import { askErrorMessage, type AskCitation, type AskReply, type AskTurn } from "./askModel";
 import { sourceName } from "./askCitationsModel";
+import { HELPER_NAME_DEFAULT, helperDisplayName, type HelperLoadStatus } from "./helperModel";
 
 /** What a streamed turn has so far: the pages the answer is read from, and its text. */
 export interface AskStreamProgress {
@@ -40,12 +41,62 @@ export function streamDone(reply: AskReply): Partial<AskTurn> {
  * event, a broken stream, a refusal) discards it and fails with the words a
  * failed ask shows today.
  */
-export function streamFailed(e: { stopped: boolean; status: number; code?: string; reason?: string }): Partial<AskTurn> {
+export function streamFailed(e: { stopped: boolean; status: number; code?: string; reason?: string; name: string }): Partial<AskTurn> {
   if (e.stopped) return { state: "stopped" };
-  return { state: "failed", error: askErrorMessage(e.status, e.code, e.reason), stream: undefined };
+  return { state: "failed", error: askErrorMessage(e.status, e.code, e.reason, e.name), stream: undefined };
 }
 
-/** The Claude line's extra words while a turn is in flight, its tooltip, and whether Stop is offered. */
+/**
+ * A stream's event lands on its turn only while that turn is still being
+ * answered: whichever of Stop, an error and `done` lands first settles it, and
+ * nothing that arrives later changes it.
+ */
+export function landStream(turn: AskTurn, patch: Partial<AskTurn>): AskTurn {
+  return turn.state === "asking" ? { ...turn, ...patch } : turn;
+}
+
+/**
+ * Who answers, as the turn's line and its messages name them (the owner's call
+ * in PR #263): the person's helper ("Peekaboo" unless they renamed it, and the
+ * default while their prefs load or failed), or this Mac's own tool on the
+ * local route, which keeps its own name.
+ */
+export function answererName(turn: Pick<AskTurn, "who" | "local">, helper: { name: string; status: HelperLoadStatus }): string {
+  if (turn.local && turn.who) return turn.who;
+  return helper.status === "ready" ? helperDisplayName(helper.name) : HELPER_NAME_DEFAULT;
+}
+
+/** Start over is offered whenever there is a conversation; while an answer is written it stops it too. */
+export function startOverOffered(turns: readonly AskTurn[]): boolean {
+  return turns.length > 0;
+}
+
+/**
+ * Following the text as it is written: the list keeps the newest text in view
+ * only while the reader is at its end (its bottom within this many pixels of
+ * the visible bottom). Someone who scrolled up to read is left there.
+ */
+export const FOLLOW_SLACK_PX = 48;
+
+export function readerFollows(m: { endBottom: number; viewBottom: number }): boolean {
+  return m.endBottom <= m.viewBottom + FOLLOW_SLACK_PX;
+}
+
+/**
+ * Text can land after the reader scrolled up but before the browser reports
+ * the scroll: a list that moved up since the last pass means they left the
+ * end, whatever the scroll event will say.
+ */
+export function stillFollowing(m: { following: boolean; lastTop: number | null; nowTop: number }): boolean {
+  return m.following && !(m.lastTop !== null && m.nowTop < m.lastTop - 1);
+}
+
+/** How far to scroll so the newest text is in view again: what is hidden below the view, only while following. */
+export function followScrollBy(m: { endBottom: number; viewBottom: number; following: boolean }): number {
+  return m.following && m.endBottom > m.viewBottom ? Math.ceil(m.endBottom - m.viewBottom) : 0;
+}
+
+/** The answerer's line's extra words while a turn is in flight, its tooltip, and whether Stop is offered. */
 export interface AskLine {
   status: string | null;
   title: string | null;
@@ -54,9 +105,10 @@ export interface AskLine {
 
 const pagesWord = (n: number) => `${n} ${n === 1 ? "page" : "pages"}`;
 
-/** Null once the turn has settled: the line reads just "Claude" again, as today. */
-export function askLine(turn: Pick<AskTurn, "state" | "stream">): AskLine | null {
-  if (turn.state !== "asking") return null;
+/** Null once the turn has settled: the line reads just the answerer's name again, as today. */
+export function askLine(turn: Pick<AskTurn, "state" | "stream" | "local">): AskLine | null {
+  // This Mac's own tool answers in one piece and cannot be stopped: its turn looks as it always has.
+  if (turn.state !== "asking" || turn.local) return null;
   const s = turn.stream;
   if (!s) return { status: null, title: null, stop: true };
   const title = s.pages.length ? s.pages.join(", ") : null;

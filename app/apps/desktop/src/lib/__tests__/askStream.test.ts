@@ -33,6 +33,19 @@ describe("the Ask's event-stream decoder", () => {
     ]);
   });
 
+  it("dispatches a last frame that ends exactly at the end of the stream, with CR, CRLF or LF line ends", async () => {
+    const done = { answer: "a", model: "m", citations: [] };
+    for (const eol of ["\r", "\r\n", "\n"]) {
+      const body = `event: sources${eol}data: {"citations":[]}${eol}${eol}event: done${eol}data: ${JSON.stringify(done)}${eol}${eol}`;
+      const d = createSseDecoder();
+      const events = [...d.push(body), ...d.end()];
+      expect(events.map((e) => e.event), JSON.stringify(eol)).toEqual(["sources", "done"]);
+      // Over the network, in one piece and one character at a time.
+      expect(await readAskStream(streamed([body]), { onSources: () => {}, onDelta: () => {} }), JSON.stringify(eol)).toEqual(done);
+      expect(await readAskStream(streamed([...body]), { onSources: () => {}, onDelta: () => {} }), JSON.stringify(eol)).toEqual(done);
+    }
+  });
+
   it("drops a frame cut off before its blank line", () => {
     const d = createSseDecoder();
     expect(d.push("event: done\ndata: {")).toEqual([]);

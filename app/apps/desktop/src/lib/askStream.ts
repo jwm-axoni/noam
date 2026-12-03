@@ -53,10 +53,13 @@ export function createSseDecoder(): { push(chunk: string): SseEvent[]; end(): Ss
       return out;
     },
     end() {
+      const out: SseEvent[] = [];
+      // A CR held back as a possible CRLF was a line end after all (#263 review).
+      if (buffer.endsWith("\r")) line(buffer.slice(0, -1), out);
       buffer = "";
       event = "";
       data = [];
-      return [];
+      return out;
     },
   };
 }
@@ -104,7 +107,7 @@ export async function readAskStream(res: Response, hooks: AskStreamHooks): Promi
   try {
     for (;;) {
       const { value, done } = await reader.read();
-      const events = done ? decoder.end() : decoder.push(text.decode(value, { stream: true }));
+      const events = done ? [...decoder.push(text.decode()), ...decoder.end()] : decoder.push(text.decode(value, { stream: true }));
       for (const e of events) {
         let data: unknown;
         try {

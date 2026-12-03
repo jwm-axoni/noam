@@ -11,10 +11,9 @@ import { SHIELD_FILLED } from "./VerifiedShield";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiError, type ApiClient } from "../lib/api";
 import { ASK_MAX_QUESTION_CHARS, historyFor, type AskStatus, type AskTurn } from "./askModel";
-import { askLine, draftText, streamDone, streamFailed, streamStarted, streamWrote, type AskStreamProgress } from "./askStreamModel";
-import { AskWhoLine } from "./AskShared";
+import { answererName, askLine, draftText, landStream, streamDone, streamFailed, streamStarted, streamWrote, type AskStreamProgress } from "./askStreamModel";
+import { AskWhoLine, useFollowWriting } from "./AskShared";
 import { useHelperPrefs } from "./HelperPrefs";
-import { helperDisplayName } from "./helperModel";
 import {
   FOLLOW_UP_PLACEHOLDER,
   HOME_ASK_SUGGESTIONS,
@@ -97,7 +96,7 @@ export function HomeAsk({
     else setFollowUp("");
     const land = (patch: Partial<AskTurn>) => {
       if (generation.current !== gen) return;
-      setTurns((all) => all.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+      setTurns((all) => all.map((t) => (t.id === id ? landStream(t, patch) : t)));
     };
     running.current?.abort();
     const halt = new AbortController();
@@ -123,7 +122,9 @@ export function HomeAsk({
         (reply) => land(streamDone(reply)),
         (err: unknown) => {
           const body = err instanceof ApiError ? (err.body as { error?: string; reason?: string } | undefined) : undefined;
-          land(streamFailed({ stopped: halt.signal.aborted, status: err instanceof ApiError ? err.status : 0, code: body?.error, reason: body?.reason }));
+          land(
+            streamFailed({ stopped: halt.signal.aborted, status: err instanceof ApiError ? err.status : 0, code: body?.error, reason: body?.reason, name: helperName }),
+          );
         },
       )
       .finally(() => {
@@ -184,8 +185,11 @@ export function HomeAsk({
   const cards = useMemo(() => sourceCards(latestCitations(turns), notes, statuses), [turns, notes, statuses]);
   const busy = turns.some((t) => t.state === "asking");
   const blocked = availability.kind === "blocked" ? availability.notice : null;
-  const { saved: helper } = useHelperPrefs();
-  const helperName = helperDisplayName(helper.name);
+  const helperPrefs = useHelperPrefs();
+  const helperName = answererName({}, { name: helperPrefs.saved.name, status: helperPrefs.status });
+  const answerRef = useRef<HTMLElement>(null);
+  const lastTurn = turns[turns.length - 1];
+  useFollowWriting(answerRef, lastTurn?.id ?? null, lastTurn?.stream?.text ?? "");
   const byline = answerByline(helperName, cards);
 
   return (
@@ -245,7 +249,7 @@ export function HomeAsk({
         </div>
       )}
       {open && (
-        <section className="web-home-ask-answer" aria-label="Answer" aria-live="polite">
+        <section className="web-home-ask-answer" aria-label="Answer" aria-live="polite" ref={answerRef}>
           {turns.map((t, i) => (
             <div key={t.id} className="web-home-ask-turn">
               {i > 0 && <p className="web-home-ask-q">{t.question}</p>}

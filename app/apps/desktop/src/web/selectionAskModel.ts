@@ -187,8 +187,8 @@ export function trackedRanges(docLength: number, ops: readonly TextOp[]): Tracke
   return out;
 }
 
-export const STALE_MESSAGE = "This page changed after Claude read it. Try again to get changes for the current text.";
-export const STOPPED_MESSAGE = "Stopped before Claude finished. Nothing was changed.";
+export const staleMessage = (name: string) => `This page changed after ${name} read it. Try again to get changes for the current text.`;
+export const stoppedMessage = (name: string) => `Stopped before ${name} finished. Nothing was changed.`;
 export const READ_ONLY_MESSAGE = "You can read this page but not edit it, so no changes are offered.";
 
 /** How an answered selection ask is shown in the box. */
@@ -221,24 +221,27 @@ export function selectionOutcome(input: {
   docLength: number;
   /** `planAskEdits` of the turn's suggestions against the editor's text now. */
   ops: readonly TextOp[] | null;
+  /** Who answers (the person's helper), for the box's own lines. */
+  name: string;
 }): SelectionOutcome {
   const t = input.turn;
   if (!t || t.state === "asking") return { kind: "asking" };
   if (t.state === "failed") return { kind: "failed", message: t.error ?? "Something went wrong. Try again." };
-  if (t.state === "stopped") return { kind: "failed", message: STOPPED_MESSAGE };
+  if (t.state === "stopped") return { kind: "failed", message: stoppedMessage(input.name) };
   if (t.changes === "applied" || t.changes === "rejected") return { kind: "settled", changes: t.changes };
   const suggestions: readonly AskSuggestion[] = t.reply?.suggestions ?? [];
   if (suggestions.length === 0) return { kind: "answer", note: null };
   if (!input.editable) return { kind: "answer", note: READ_ONLY_MESSAGE };
-  if (t.changes === "stale" || t.changes === "failed") return { kind: "stale", message: t.error ?? STALE_MESSAGE };
+  if (t.changes === "stale" || t.changes === "failed") return { kind: "stale", message: t.error ?? staleMessage(input.name) };
   const refusal = applyRefusal({
     editable: input.editable,
     sameNote: input.sameNote,
     liveRevision: input.liveRevision,
     suggestions,
     planned: input.ops !== null,
+    name: input.name,
   });
-  if (refusal || !input.ops) return { kind: "stale", message: refusal ? refusal.replace("Ask again", "Try again") : STALE_MESSAGE };
+  if (refusal || !input.ops) return { kind: "stale", message: refusal ? refusal.replace("Ask again", "Try again") : staleMessage(input.name) };
   return { kind: "tracked", ranges: trackedRanges(input.docLength, input.ops) };
 }
 
@@ -287,4 +290,4 @@ export function selectionPending(outcome: SelectionOutcome): boolean {
 }
 
 /** The notice when another question in this page's conversation is still being answered. */
-export const SELECTION_BUSY_MESSAGE = "Claude is still answering another question on this page. Try again in a moment.";
+export const selectionBusyMessage = (name: string) => `${name} is still answering another question on this page. Try again in a moment.`;
