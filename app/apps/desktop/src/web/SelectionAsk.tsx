@@ -19,14 +19,16 @@ import { sha256Text } from "../lib/workflows/packages/bytes";
 import { ASK_MAX_QUESTION_CHARS, planAskEdits, statusMessage } from "./askModel";
 import { AnswerText, CitedChips, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
 import { inSourceSections } from "./AskSources";
+import { answererName } from "./askStreamModel";
+import { useHelperPrefs } from "./HelperPrefs";
 import { threadKey } from "./askThreads";
 import { resolveWikilink } from "./links";
 import type { LiveEditHandle, SelectionAskSession } from "./LiveNote";
 import {
   SELECTION_ASK_PLACEHOLDER,
-  SELECTION_BUSY_MESSAGE,
   SELECTION_TOO_LONG_MESSAGE,
-  STALE_MESSAGE,
+  selectionBusyMessage,
+  staleMessage,
   retrySelectionRequest,
   selectionBoxEffect,
   selectionChipRequest,
@@ -42,8 +44,12 @@ import {
 import type { WebTreeNote } from "./tree";
 import { ICON } from "./WebChrome";
 
-/** The shared turn's Apply / Reject (`AskShared` `Changes`), in the rail and in the card or sheet. */
-const SHARED_TURN_ACTIONS = ".web-ask-change-actions";
+/**
+ * The shared turn's Apply / Reject (`AskShared` `Changes`) and its Stop, in the
+ * rail and in the card or sheet: pressing them settles the turn itself, so the
+ * box stays to say what became of it.
+ */
+const SHARED_TURN_ACTIONS = ".web-ask-change-actions, .web-ask-stop";
 
 export function SelectionAsk({
   session,
@@ -126,11 +132,14 @@ export function SelectionAsk({
 
   const [turnId, setTurnId] = useState<number | null>(null);
   const [request, setRequest] = useState<SelectionRequest | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  // A code, never words: the words name the helper and are made when drawn.
+  const [notice, setNotice] = useState<"busy" | null>(null);
   // Try again found the selected text gone: the box only asks for a new selection.
   const [gone, setGone] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const turn = turnId === null ? undefined : (asks.threads[key] ?? []).find((t) => t.id === turnId);
+  const helper = useHelperPrefs();
+  const name = answererName(turn ?? {}, { name: helper.saved.name, status: helper.status });
 
   // What the answer becomes in the page: worked out against the editor's text
   // right now (its hash, and the plan), then drawn once per turn.
@@ -149,7 +158,7 @@ export function SelectionAsk({
       if (cancelled) return;
       const ops = suggestions.length ? planAskEdits(text, suggestions.map((s) => s.edit)) : null;
       const sameNote = !!h && h.docId === docId && suggestions.every((s) => s.docId === h.docId);
-      const next = selectionOutcome({ turn, editable: !!h && h.editable(), sameNote, liveRevision, docLength: text.length, ops });
+      const next = selectionOutcome({ turn, editable: !!h && h.editable(), sameNote, liveRevision, docLength: text.length, ops, name });
       setOutcome(next);
       if (next.kind === "tracked" && drawnFor.current !== turn.id) {
         // The text may have moved while the hash was computed: then it is refused on Keep.
@@ -162,7 +171,7 @@ export function SelectionAsk({
     return () => {
       cancelled = true;
     };
-  }, [turn, docId, editHandle, session]);
+  }, [turn, docId, editHandle, session, name]);
 
   const now = session.status();
   const pending = !!outcome && selectionPending(outcome);
@@ -184,7 +193,7 @@ export function SelectionAsk({
     if (!ready) return;
     const id = asks.send(key, { orgId, vaultId, docId, question: req.question, label: req.label, selection: req.selection });
     if (id === null) {
-      setNotice(SELECTION_BUSY_MESSAGE);
+      setNotice("busy");
       return;
     }
     setNotice(null);
@@ -387,7 +396,7 @@ export function SelectionAsk({
       <>
         {bar(["discard", "retry"])}
         <p className="sel-ask-error" role="alert">
-          {outcome.kind === "stale" ? outcome.message : STALE_MESSAGE}
+          {outcome.kind === "stale" ? outcome.message : staleMessage(name)}
         </p>
       </>
     );
@@ -416,7 +425,7 @@ export function SelectionAsk({
       {body}
       {notice && (
         <p className="sel-ask-note" role="status">
-          {notice}
+          {notice === "busy" ? selectionBusyMessage(name) : null}
         </p>
       )}
       {showCompose && (

@@ -638,6 +638,36 @@ sha256 still equals every suggestion's `revision` and the edits still plan (`pla
 with the floating card below. Every decision is in the pure `askModel.ts`. Browser proof:
 `scripts/web-e2e-ask.mjs` (review seed; the browser answers the two Ask routes itself because the run has
 no model key, with suggestions planned against the note's real live revision).
+**Streamed answers** (picked option B "a quiet status line", mockups + parity list in
+`docs/design/streaming-answers/`): every server ask on the web (rail, floating card, Home, selection) goes
+through `ApiClient.askStreamed` (`Accept: text/event-stream`, read by `lib/askStream.ts`; a refusal or a
+server that answers JSON is read as before). While a turn is in flight its line reads "<helper> · reading N
+pages" (the open page left out, names in the tooltip) then "<helper> · writing", with Stop; the text writes in
+with a soft caret (still under reduced motion), and the list keeps the newest text in view only while the
+reader is at its end (`readerFollows`; someone who scrolled up is left there; never animated), and when the
+answer settles it goes to the end only for a reader who was there (`scrollOnSettle`; a new question always
+does; Home's answer never moves the page). Suggestions,
+chips, Home's cards, `changes` and `suggestionsWithheld` come from `done` only, so the finished turn is
+today's, and a stream's events land only while their turn is still being answered (`landStream`, the
+reducer's `stream` action: whichever of Stop, an error and `done` lands first wins). An `error` event or a
+broken stream drops the text and fails in today's words; Stop aborts the request (and the model call) and
+keeps the text under "Stopped", never as history. **What stops a request:** Stop, Start over (offered while
+a server answer is written too, `startOverOffered`; off while this Mac's own tool answers, which cannot be
+stopped, `startOverEnabled`), and signing out (a full page load); on Home, also
+closing the answer, a new question and leaving Home. Closing the card or the rail, leaving the note or
+switching workspace does NOT: the (vault, page) conversation lives as long as the signed-in app, and the
+answer is there on return, as on the JSON path. The selection box keeps "Thinking…" until `done`; Stop in the
+rail or card is a shared turn action there (`SHARED_TURN_ACTIONS`), so the box stays to say it stopped. **The
+answerer is the person's helper** (the owner's call in PR #263): the line, the rail panel's header (the
+person's `AskMascot`, still, 18 px, where the sparkle was) and every message that names the answerer on the
+server route ("… couldn't be reached", "This page changed after … read it", "Stopped before … finished") use
+`askStreamModel.ts answererName` (the helper's name, "Peekaboo" while prefs load or failed). No turn stores
+those words: a failure is kept as the server's code (`AskTurn.failure`, `refusal`) and put in words when drawn
+(`turnErrorText`, `applyRefusalText`, the name passed in as a word, never replaced into a sentence), so a name
+that arrives later renames the whole turn. The Mac's local
+route keeps its tool's name, shows no Stop or status and does not stream (`AskTurn.local`). The model line
+under the box still names the model. Every decision is in the pure `askStreamModel.ts`; the browser runs'
+stand-in is `scripts/web-e2e-ask-stream.mjs`.
 **Ask about this page** (picked option B1, a floating pill like Notion's, mockups + parity list in
 `docs/design/ask-b/`, `PageAsk.tsx`): on every note (never Home, settings or the inbox) the mascot ALONE floats
 at the bottom right, like Notion's floating head (the owner's call in PR 2): no circle, pill, background,
@@ -2342,7 +2372,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   at most `ASK_MAX_QUESTION_CHARS`); a `selection` needs `docId`. `ask_audit` is append-only (UPDATE/DELETE/TRUNCATE
   refused; `resetDb` disables the TRUNCATE trigger like `egress_audit`'s): who, org, vault, open doc,
   the doc ids SENT, model, outcome `ok|refused|rate_limited|error` + reason, sizes and tokens — never the
-  question, selection, history or answer. **Streamed answers** (#204, server only; no client uses it yet):
+  question, selection, history or answer. **Streamed answers** (#204; the web's client is **Streamed answers** under Web client pages):
   the same POST with `Accept: text/event-stream` (an explicit one with q > 0: fetch's `*/*` and
   `text/event-stream;q=0` stay JSON). Everything up
   to the model call runs unchanged and a refusal there is the same status + JSON; from the model call on
@@ -2354,7 +2384,8 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   ...extra }` with the JSON route's code (`ask_provider_error`, `ask_refused`, `internal_error`) after
   which the deltas are void. Citations, suggestions and the run-taint withholding are decided on the
   complete output and arrive only in `done`. `AskProvider.stream` (optional; a provider without it
-  answers in one piece, and a disconnect drops its late result) is `messages.stream` with the same request,
+  answers in one piece, and a disconnect drops its late result) is `messages.stream` with the same request
+  (a text block's opening text in `content_block_start` is passed on too, which the SDK's `text` event skips, #262),
   under ONE overall deadline, the JSON call's timeout (the SDK's own stops at the response headers, so an
   upstream sending only pings is cut there: `error` event, audited `provider_timeout`). A client that goes
   away (before the model too) cancels the body, which aborts the upstream call, frees the slot and is

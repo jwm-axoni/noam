@@ -14,7 +14,8 @@ import { ASK_MAX_QUESTION_CHARS, statusMessage } from "./askModel";
 import { AskMascot } from "./AskMascot";
 import { useHelperPrefs } from "./HelperPrefs";
 import { helperBubbleText, helperGreeting, helperPlaceholder } from "./helperModel";
-import { AskTurnView, SelectionQuote, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
+import { AskTurnView, SelectionQuote, applyAskTurn, useFollowWriting, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
+import { startOverEnabled, startOverOffered } from "./askStreamModel";
 import { inSourceSections } from "./AskSources";
 import { threadBusy, threadKey } from "./askThreads";
 import { resolveWikilink } from "./links";
@@ -149,6 +150,9 @@ export function PageAsk({
   const pillRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const logRef = useRef<HTMLDivElement>(null);
+  const lastTurn = turns[turns.length - 1];
+  useFollowWriting(logRef, endRef, turns.length, lastTurn);
 
   // Esc and a click outside close the card; Esc hands focus back to the pill.
   useEffect(() => {
@@ -184,7 +188,7 @@ export function PageAsk({
   }, [open]);
   useEffect(() => {
     if (open) endRef.current?.scrollIntoView?.({ block: "end" });
-  }, [open, turns.length, turns[turns.length - 1]?.state]);
+  }, [open]);
 
   const handle = editHandle.current;
   const editable = !!handle && handle.docId === docId && handle.editable();
@@ -256,8 +260,9 @@ export function PageAsk({
               )}
             </span>
             <span className="web-page-ask-head-actions">
-              {turns.length > 0 && (
-                <button type="button" className="web-page-ask-link" onClick={() => asks.clear(key)} disabled={busy}>
+              {startOverOffered(turns) && (
+                // While a server answer is written, Start over stops it too; this Mac's own tool cannot be stopped.
+                <button type="button" className="web-page-ask-link" onClick={() => asks.clear(key)} disabled={!startOverEnabled(turns)}>
                   Start over
                 </button>
               )}
@@ -298,7 +303,7 @@ export function PageAsk({
               )}
             </>
           ) : (
-            <div className="web-page-ask-log web-ask-log" aria-live="polite">
+            <div className="web-page-ask-log web-ask-log" aria-live="polite" ref={logRef}>
               {turns.map((t) => (
                 <AskTurnView
                   key={t.id}
@@ -307,7 +312,8 @@ export function PageAsk({
                   onOpenLink={openTarget}
                   onOpenNote={onOpenNote}
                   onApply={() => void applyAskTurn(editHandle, t).then((p) => asks.patch(key, t.id, p))}
-                  onReject={() => asks.patch(key, t.id, { changes: "rejected", error: undefined })}
+                  onReject={() => asks.patch(key, t.id, { changes: "rejected", error: undefined, refusal: undefined })}
+                  onStop={() => asks.stop(key, t.id)}
                   canApply={editable}
                 />
               ))}

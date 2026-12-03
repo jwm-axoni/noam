@@ -18,6 +18,7 @@ import {
   type DrawerTab,
 } from "./drawer";
 import { ICON } from "./WebChrome";
+import { AskMascot } from "./AskMascot";
 import { SHIELD_CHECK } from "./Verification";
 import { ACTIVITY_ICON } from "./PageActivity";
 
@@ -254,7 +255,10 @@ export function NoteDrawer({
         <h2 className="web-drawer-title" id={headingId} tabIndex={-1}>
           {tab === "ask" ? (
             <>
-              <span className="web-drawer-title-icon">{ICON.sparkle}</span>
+              {/* The person's helper (the owner's call in PR #263), small and still. */}
+              <span className="web-drawer-title-icon is-mascot">
+                <AskMascot size={18} still />
+              </span>
               Ask
               {docId && <span className="web-drawer-title-sub"> · on this page</span>}
             </>

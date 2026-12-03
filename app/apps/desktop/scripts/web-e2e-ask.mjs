@@ -14,6 +14,15 @@
 //    writes nothing; Reject closes the changes; history goes with the next
 //    ask; a rate limit is said in plain words. Without the routes answered,
 //    the panel says Ask isn't set up. 390 px renders without horizontal scroll.
+// 4. Streamed answers (picked option B, docs/design/streaming-answers/): the
+//    browser answers as an event stream with a visible delay. The helper's line
+//    reads "reading N pages" then "writing" with Stop; the finished turn is the
+//    JSON path's turn exactly; Stop keeps the text, marked stopped, and never
+//    goes back as history; an error event mid-stream discards the text. The
+//    three states are shot at 1280 and 390 px, light and dark. A long answer
+//    keeps its newest text in view while the reader is at its end, and leaves a
+//    reader who scrolled up where they are. The line and the panel header name
+//    the person's helper (Peekaboo, then a new name saved through /api/me/helper).
 // Fails on any uncaught page error or console error.
 //
 // Env: DATABASE_URL (a scratch db; it is WIPED), WEB_E2E_PORT (4380).
@@ -25,6 +34,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkLayoutOnScreenshots } from "./web-e2e-layout.mjs";
+import { streamAskAnswers } from "./web-e2e-ask-stream.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -106,6 +116,7 @@ try {
   browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: "light" });
   const page = await context.newPage();
+  await streamAskAnswers(page);
   checkLayoutOnScreenshots(page, problems, "page ");
   page.on("pageerror", (err) => problems.push(`pageerror: ${err.stack || err.message}`));
   page.on("console", (msg) => {
@@ -123,14 +134,19 @@ try {
   await page.route("**/api/orgs/*/ask/status", (route) =>
     route.fulfill({ json: { configured: true, model: "claude-sonnet-5-5", allowed: true } }),
   );
-  await page.route("**/api/orgs/*/ask", async (route) => {
+  const answerAsk = (pg) => async (route) => {
     const body = route.request().postDataJSON();
     asks.push(body);
     if (mode === "limit") return route.fulfill({ status: 429, json: { error: "rate_limited" } });
-    const live = await page.evaluate(
+    const live = await pg.evaluate(
       (id) => fetch(`/api/notes/${id}/approval`, { credentials: "include" }).then((r) => r.json()),
       body.docId,
     );
+    if (mode === "long") {
+      const answer = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of a long answer about the rota and its weeks.`).join("\n\n");
+      const leave = seed.notes.find((n) => n.title === "Parental leave");
+      return route.fulfill({ json: { answer, model: "claude-sonnet-5-5", citations: [{ docId: leave.docId, title: "Parental leave", revision: "x", approved: true }], suggestions: [] } });
+    }
     return route.fulfill({
       json: {
         answer: "The rota runs on a **two-week** cycle, see [[Parental leave]] for time off. I suggest a three-week cycle and a line about holidays.",
@@ -147,7 +163,8 @@ try {
         ],
       },
     });
-  });
+  };
+  await page.route("**/api/orgs/*/ask", answerAsk(page));
 
   await page.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
   await page.getByLabel("Email").fill(seed.email);
@@ -165,6 +182,15 @@ try {
   await panel.waitFor({ timeout: 10000 });
   check("the rail opens Ask on this page", (await panel.locator(".web-drawer-title").innerText()).includes("on this page"));
   check("the footer names the model and the server", (await panel.locator(".web-ask-foot").innerText()).includes("claude-sonnet-5-5"));
+  const askTitle = await panel.locator(".web-drawer-title").boundingBox();
+  const headMascot = await panel.locator(".web-drawer-title .ask-mascot").boundingBox();
+  check("the panel header draws the person's mascot where the sparkle was, 18 px and still", !!headMascot && Math.round(headMascot.width) === 18 && (await panel.locator(".web-drawer-title svg").count()) === 1 && !(await panel.locator(".web-drawer-title .ask-mascot").getAttribute("data-awake")), JSON.stringify(headMascot));
+  check("…inside the title's line, centred on it", !!askTitle && !!headMascot && Math.abs(headMascot.y + headMascot.height / 2 - (askTitle.y + askTitle.height / 2)) <= 2, JSON.stringify({ askTitle, headMascot }));
+  await page.locator('[data-drawer-toggle="info"]').click();
+  const infoTitle = await page.locator('.web-drawer[data-tab="info"] .web-drawer-title').boundingBox();
+  check("…and the header keeps the height the other tools' headers have", !!infoTitle && Math.abs(infoTitle.height - askTitle.height) < 0.5, JSON.stringify({ infoTitle, askTitle }));
+  await page.locator('[data-drawer-toggle="ask"]').click();
+  await panel.waitFor({ timeout: 10000 });
 
   // ── An answer with suggested changes ──────────────────────────────────────
   const input = panel.getByRole("textbox", { name: "Ask about this page" });
@@ -177,6 +203,8 @@ try {
   check("a wikilink in the answer is a link", (await panel.locator(".web-ask-link", { hasText: "Parental leave" }).count()) === 1);
   check("another page it read is listed, the open one is not", (await panel.locator(".web-ask-chip").allInnerTexts()).join("|") === "Parental leave");
   check("three numbered changes, not applied yet", (await panel.locator(".web-ask-change").count()) === 3 && (await panel.locator(".web-ask-pill").innerText()) === "Not applied yet");
+  check("that answer came as an event stream", (await page.evaluate(() => window.__askStream.streamed)) === 1);
+  const streamedTurn = await panel.locator(".web-ask-turn").first().innerHTML();
   check("a replace shows the old text struck and the new inserted", (await panel.locator(".web-ask-change").nth(1).locator("del").innerText()).includes("two") && (await panel.locator(".web-ask-change").nth(1).locator("ins").innerText()).includes("three"));
   check("nothing in the page changed before Apply", (await editor.innerText()).includes("two-week cycle"));
   await page.screenshot({ path: join(SHOTS, "ask-suggestions.png") });
@@ -209,7 +237,7 @@ try {
   await page.keyboard.type(" Edited.");
   await panel.locator(".web-ask-changes").nth(1).getByRole("button", { name: "Apply changes" }).click();
   await panel.locator(".web-ask-changes").nth(1).locator(".web-ask-error").waitFor({ timeout: 10000 });
-  check("an Apply after the page changed is refused in plain words", (await panel.locator(".web-ask-changes").nth(1).locator(".web-ask-error").innerText()).includes("changed after Claude read it"));
+  check("an Apply after the page changed is refused in plain words", (await panel.locator(".web-ask-changes").nth(1).locator(".web-ask-error").innerText()).includes("changed after Peekaboo read it"));
   check("…and writes nothing", !(await editor.innerText()).includes("three-week"));
 
   // ── Reject, a refusal, history ────────────────────────────────────────────
@@ -250,6 +278,244 @@ try {
   await p2.screenshot({ path: join(SHOTS, "ask-phone-390.png") });
   check("phone: no horizontal scroll", !(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
   await phone.close();
+
+  // ── Streamed answers (option B, a quiet status line) ──────────────────────
+  mode = "edit";
+  // The finished turn is exactly the JSON path's turn: the same ask answered
+  // as plain JSON (no stand-in) draws the same markup.
+  const jsonPage = await context.newPage();
+  await jsonPage.route("**/api/orgs/*/ask/status", (route) => route.fulfill({ json: { configured: true, model: "claude-sonnet-5-5", allowed: true } }));
+  await jsonPage.route("**/api/orgs/*/ask", answerAsk(jsonPage));
+  await jsonPage.goto(`${ORIGIN}/v/sample-org/n/${rota.docId}`, { waitUntil: "load" });
+  await jsonPage.locator(".cm-content[contenteditable='true']").waitFor({ timeout: 15000 });
+  await jsonPage.locator('[data-drawer-toggle="ask"]').click();
+  const jsonPanel = jsonPage.locator('.web-drawer[data-tab="ask"]');
+  await jsonPanel.getByRole("textbox", { name: "Ask about this page" }).fill("Make the rota clearer and mention holidays.");
+  await jsonPanel.getByRole("textbox", { name: "Ask about this page" }).press("Enter");
+  await jsonPanel.locator(".web-ask-changes").waitFor({ timeout: 15000 });
+  check("the streamed turn, once done, is the JSON turn exactly", (await jsonPanel.locator(".web-ask-turn").first().innerHTML()) === streamedTurn);
+  await jsonPage.close();
+
+  const parental = seed.notes.find((n) => n.title === "Parental leave");
+  const extra = { docId: "extra-source", title: "Holiday calendar", relPath: "Team/Holiday calendar.md", revision: "y", approved: false };
+  const lastTurn = () => panel.locator(".web-ask-turn").last();
+  await page.evaluate((x) => Object.assign(window.__askStream, { gate: "reading", extraSources: [x], chunkMs: 40 }), extra);
+  await input.fill("How long is the cycle?");
+  await input.press("Enter");
+  await lastTurn().locator('.web-ask-who.is-streaming [data-ask-status="reading"]').waitFor({ timeout: 10000 });
+  const readingLine = await lastTurn().locator(".web-ask-who").innerText();
+  check("before the first word the helper's line reads 'Peekaboo · reading 2 pages' (the open page left out)", readingLine.replace(/\s+/g, " ").includes("Peekaboo · reading 2 pages"), readingLine);
+  check("…its tooltip names the pages", (await lastTurn().locator(".web-ask-who").getAttribute("title")) === "Parental leave, Holiday calendar");
+  check("…Stop is at the end of the line", (await lastTurn().locator(".web-ask-who .web-ask-stop").count()) === 1);
+  check("…no answer text, no chips, no 'Thinking…' yet", (await lastTurn().locator(".web-ask-answer, .web-ask-chip").count()) === 0 && !(await lastTurn().innerText()).includes("Thinking"));
+  await page.screenshot({ path: join(SHOTS, "stream-reading.png") });
+  await page.evaluate(() => {
+    window.__askStream.gate = "writing";
+    const r = window.__askStream.release;
+    window.__askStream.release = null;
+    r?.();
+  });
+  await lastTurn().locator('[data-ask-status="writing"]').waitFor({ timeout: 10000 });
+  check("while text arrives the line reads 'Peekaboo · writing' with Stop", (await lastTurn().locator(".web-ask-who").innerText()).replace(/\s+/g, " ").includes("Peekaboo · writing") && (await lastTurn().locator(".web-ask-stop").count()) === 1);
+  const partial = await lastTurn().locator(".web-ask-answer").innerText();
+  check("…the text written so far shows, with a soft caret", partial.length > 0 && partial.length < 60 && (await lastTurn().locator(".web-ask-answer .web-ask-caret").count()) === 1, partial);
+  check("…an unfinished **bold is not drawn as raw markup", !partial.includes("*"), partial);
+  check("…still no chips and no changes", (await lastTurn().locator(".web-ask-chip, .web-ask-changes").count()) === 0);
+  await input.fill("A second question");
+  check("…the box waits while it writes", await panel.getByRole("button", { name: "Send" }).isDisabled());
+  await input.fill("");
+  await page.screenshot({ path: join(SHOTS, "stream-writing.png") });
+  await page.evaluate(() => window.__askStreamRelease());
+  await lastTurn().locator(".web-ask-changes").waitFor({ timeout: 10000 });
+  check("done: the line reads 'Peekaboo' again, no Stop", (await lastTurn().locator(".web-ask-who").innerText()).trim() === "Peekaboo" && (await lastTurn().locator(".web-ask-stop, .is-streaming").count()) === 0);
+  check("done: the cited pages only, under the answer (a page read but not cited is gone)", (await lastTurn().locator(".web-ask-chip").allInnerTexts()).join("|") === "Parental leave");
+  check("done: no caret left", (await lastTurn().locator(".web-ask-caret").count()) === 0);
+  await page.screenshot({ path: join(SHOTS, "stream-done.png") });
+
+  // Stop keeps what was written, marked stopped.
+  await page.evaluate(() => Object.assign(window.__askStream, { gate: "writing", extraSources: [] }));
+  await input.fill("Stop this one.");
+  await input.press("Enter");
+  await lastTurn().locator('[data-ask-status="writing"]').waitFor({ timeout: 10000 });
+  // The stand-in holds after its second piece.
+  await lastTurn().locator(".web-ask-answer", { hasText: "two-wee" }).waitFor({ timeout: 5000 });
+  const keptText = (await lastTurn().locator(".web-ask-answer").innerText()).trim();
+  await lastTurn().getByRole("button", { name: "Stop the answer" }).click();
+  await lastTurn().locator(".web-ask-note", { hasText: "Stopped" }).waitFor({ timeout: 5000 });
+  check("Stop ends the request", (await page.evaluate(() => window.__askStream.aborted)) === 1);
+  check("…the turn keeps what was written under 'Stopped'", (await lastTurn().locator(".web-ask-answer").innerText()).trim() === keptText && keptText.length > 0, keptText);
+  check("…with no chips, no changes, no Stop", (await lastTurn().locator(".web-ask-chip, .web-ask-changes, .web-ask-stop").count()) === 0);
+  await page.evaluate(() => window.__askStreamRelease());
+  const before = asks.length;
+  await input.fill("And after a stop?");
+  await input.press("Enter");
+  await lastTurn().locator(".web-ask-changes").waitFor({ timeout: 10000 });
+  const hist = asks[before]?.history ?? [];
+  check("a stopped turn never goes back as history", hist.length > 0 && !hist.some((h) => h.content === "Stop this one." || h.content === keptText), JSON.stringify(hist.map((h) => h.content.slice(0, 20))));
+
+  // An error event mid-stream discards the text and fails with today's words.
+  await page.evaluate(() => Object.assign(window.__askStream, { gate: "writing", errorAfter: 3 }));
+  await input.fill("Break it.");
+  await input.press("Enter");
+  // The text is on screen first, so its going away is what the check sees.
+  await lastTurn().locator(".web-ask-answer", { hasText: "two-wee" }).waitFor({ timeout: 10000 });
+  await page.evaluate(() => window.__askStreamRelease());
+  await lastTurn().locator(".web-ask-error").waitFor({ timeout: 10000 });
+  check("an error event fails the turn in today's words, naming the helper", (await lastTurn().locator(".web-ask-error").innerText()) === "Peekaboo couldn't be reached. Try again in a moment.");
+  check("…and the text already shown is gone", (await lastTurn().locator(".web-ask-answer, .web-ask-stop").count()) === 0);
+  await page.evaluate(() => Object.assign(window.__askStream, { errorAfter: null }));
+
+  // A long answer follows its newest text while the reader is at its end …
+  const log = panel.locator(".web-ask-log");
+  const caretInView = () =>
+    page.evaluate(() => {
+      const c = document.querySelector('.web-drawer[data-tab="ask"] .web-ask-caret')?.getBoundingClientRect();
+      const l = document.querySelector('.web-drawer[data-tab="ask"] .web-ask-log')?.getBoundingClientRect();
+      return c && l ? c.bottom <= l.bottom + 1 && c.top >= l.top - 1 : null;
+    });
+  mode = "long";
+  await page.evaluate(() => Object.assign(window.__askStream, { chunkMs: 20, chunkChars: 30 }));
+  await input.fill("Tell me everything about the rota.");
+  await input.press("Enter");
+  await lastTurn().locator(".web-ask-answer", { hasText: "Line 25" }).waitFor({ timeout: 20000 });
+  const overflowing = await log.evaluate((el) => el.scrollHeight > el.clientHeight + 200);
+  check("a long answer writes past the list's height", overflowing);
+  check("…and its newest text stays in view while the reader is at the end", (await caretInView()) === true);
+  await lastTurn().locator(".web-ask-chip").waitFor({ timeout: 20000 });
+  const chipInView = () =>
+    page.evaluate(() => {
+      const l = document.querySelector('.web-drawer[data-tab="ask"] .web-ask-log').getBoundingClientRect();
+      const c = [...document.querySelectorAll('.web-drawer[data-tab="ask"] .web-ask-turn')].pop().querySelector(".web-ask-chip").getBoundingClientRect();
+      return c.bottom <= l.bottom + 1 && c.top >= l.top - 1;
+    });
+  await page.waitForTimeout(150);
+  check("…and a reader at the end sees the chips come into view when it is done (#263 review B)", await chipInView());
+  // … and leaves a reader who scrolled up to read where they are.
+  await input.fill("And again, all of it.");
+  await input.press("Enter");
+  await lastTurn().locator(".web-ask-answer", { hasText: "Line 18" }).waitFor({ timeout: 20000 });
+  await log.evaluate((el) => (el.scrollTop = Math.max(0, el.scrollTop - 400)));
+  const parked = await log.evaluate((el) => el.scrollTop);
+  await lastTurn().locator(".web-ask-answer", { hasText: "Line 32" }).waitFor({ timeout: 20000 });
+  check("a reader who scrolled up is not pulled down while it writes", Math.abs((await log.evaluate((el) => el.scrollTop)) - parked) < 2 && (await caretInView()) === false);
+  await lastTurn().locator(".web-ask-chip").waitFor({ timeout: 20000 });
+  await page.waitForTimeout(150);
+  check("…nor when it is done: still where they were, the chips below (#263 review B)", Math.abs((await log.evaluate((el) => el.scrollTop)) - parked) < 2 && !(await chipInView()));
+  // Before the first word (#263 review B, third pass): an error or Stop while it still says "reading"
+  // leaves a reader who scrolled up where they were, and takes a reader at the end to the end.
+  const logTop = () => log.evaluate((el) => el.scrollTop);
+  const logAtEnd = () => log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 4);
+  const askReading = async (q) => {
+    await input.fill(q);
+    await input.press("Enter");
+    await lastTurn().locator(".web-ask-who", { hasText: "reading" }).waitFor({ timeout: 10000 });
+    await page.waitForTimeout(100);
+  };
+  await page.evaluate(() => Object.assign(window.__askStream, { gate: "reading", errorAfter: 0 }));
+  await askReading("One more, then fail before a word.");
+  await log.evaluate((el) => (el.scrollTop = 0));
+  await page.waitForTimeout(100);
+  await page.evaluate(() => window.__askStreamRelease());
+  await lastTurn().locator(".web-ask-error").waitFor({ timeout: 10000 });
+  await page.waitForTimeout(150);
+  const afterError = await logTop();
+  check("a reader who scrolled up while it reads stays there when it fails before its first word", afterError < 2, String(afterError));
+  await page.evaluate(() => Object.assign(window.__askStream, { gate: "reading", errorAfter: null }));
+  await askReading("One more, then stop before a word.");
+  await log.evaluate((el) => (el.scrollTop = 0));
+  await page.waitForTimeout(100);
+  await lastTurn().getByRole("button", { name: "Stop the answer" }).dispatchEvent("click"); // not .click(): that scrolls the button into view first
+  await lastTurn().locator(".web-ask-note", { hasText: "Stopped" }).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(150);
+  const afterStop = await logTop();
+  check("…and when they press Stop before its first word", afterStop < 2, String(afterStop));
+  await page.evaluate(() => window.__askStreamRelease());
+  await page.evaluate(() => Object.assign(window.__askStream, { gate: "reading", errorAfter: 0 }));
+  await askReading("One more, fail, reader at the end.");
+  await page.evaluate(() => window.__askStreamRelease());
+  await lastTurn().locator(".web-ask-error").waitFor({ timeout: 10000 });
+  await page.waitForTimeout(150);
+  check("a reader at the end while it reads is at the end when it fails", await logAtEnd());
+  await page.evaluate(() => Object.assign(window.__askStream, { errorAfter: null, plain: true }));
+  await input.fill("One more, in one piece.");
+  await input.press("Enter");
+  await lastTurn().locator(".web-ask-chip").waitFor({ timeout: 20000 });
+  await page.waitForTimeout(150);
+  check("…and at the end when a plain JSON answer lands, its chips in view", (await logAtEnd()) && (await chipInView()));
+  await page.evaluate(() => Object.assign(window.__askStream, { plain: false }));
+  mode = "edit";
+  await page.evaluate(() => Object.assign(window.__askStream, { chunkMs: 40, chunkChars: 14 }));
+
+  // The line names the person's helper: renamed through Your helper, it says the new name.
+  const helperPut = (name) =>
+    page.evaluate(
+      (n) =>
+        fetch("/api/me/helper", {
+          method: "PUT",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: n, color: "theme", accessory: "none", tone: "friendly", customInstructions: null, instructionsDocId: null }),
+        }).then((r) => r.status),
+      name,
+    );
+  check("the helper is renamed through PUT /api/me/helper", (await helperPut("Ziggy")) === 200);
+  await page.reload({ waitUntil: "load" });
+  await page.locator(".cm-content").waitFor({ timeout: 15000 });
+  if (!(await panel.isVisible().catch(() => false))) await page.locator('[data-drawer-toggle="ask"]').click();
+  await panel.locator(".web-ask-compose").waitFor({ timeout: 10000 });
+  await page.evaluate(() => (window.__askStream.gate = "reading"));
+  await input.fill("Who answers now?");
+  await input.press("Enter");
+  await lastTurn().locator('[data-ask-status="reading"]').waitFor({ timeout: 10000 });
+  check("renamed, the line reads 'Ziggy · reading 1 page'", (await lastTurn().locator(".web-ask-who").innerText()).replace(/\s+/g, " ").includes("Ziggy · reading 1 page"));
+  await page.evaluate(() => window.__askStreamRelease());
+  await lastTurn().locator(".web-ask-changes").waitFor({ timeout: 10000 });
+  check("…and plain 'Ziggy' once done", (await lastTurn().locator(".web-ask-who").innerText()).trim() === "Ziggy");
+  check("the default name is put back", (await helperPut("Peekaboo")) === 200);
+
+  // The three states at 1280 and 390 px, light and dark, for the parity list.
+  for (const [width, height] of [[1280, 820], [390, 844]]) {
+    for (const scheme of ["light", "dark"]) {
+      const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: scheme, storageState: await context.storageState() });
+      const pg = await ctx.newPage();
+      await streamAskAnswers(pg);
+      pg.on("pageerror", (err) => problems.push(`pageerror(${width}-${scheme}): ${err.message}`));
+      await pg.route("**/api/orgs/*/ask/status", (route) => route.fulfill({ json: { configured: true, model: "claude-sonnet-5-5", allowed: true } }));
+      await pg.route("**/api/orgs/*/ask", answerAsk(pg));
+      await pg.goto(`${ORIGIN}/v/sample-org/n/${rota.docId}`, { waitUntil: "load" });
+      await pg.locator(".cm-content").waitFor({ timeout: 15000 });
+      if (width < 700) {
+        await pg.locator(".web-topbar-more, [aria-label='More']").first().click().catch(() => {});
+        const item = pg.getByRole("menuitemcheckbox", { name: /Ask/ });
+        if (await item.count()) await item.first().click();
+        else await pg.locator('[data-drawer-toggle="ask"]').click();
+      } else {
+        await pg.locator('[data-drawer-toggle="ask"]').click();
+      }
+      const pnl = pg.locator('.web-drawer[data-tab="ask"]');
+      await pnl.locator(".web-ask-compose").waitFor({ timeout: 10000 });
+      await pg.evaluate((x) => Object.assign(window.__askStream, { gate: "reading", extraSources: [x] }), extra);
+      const box = pnl.getByRole("textbox", { name: "Ask about this page" });
+      await box.fill("How long is the on-call cycle?");
+      await box.press("Enter");
+      const tag = `${width}${scheme === "dark" ? "-dark" : ""}`;
+      await pnl.locator('[data-ask-status="reading"]').waitFor({ timeout: 10000 });
+      await pg.screenshot({ path: join(SHOTS, `built-rail-${tag}-reading.png`) });
+      await pg.evaluate(() => {
+        window.__askStream.gate = "writing";
+        const r = window.__askStream.release;
+        window.__askStream.release = null;
+        r?.();
+      });
+      await pnl.locator('[data-ask-status="writing"]').waitFor({ timeout: 10000 });
+      await pg.screenshot({ path: join(SHOTS, `built-rail-${tag}-writing.png`) });
+      await pg.evaluate(() => window.__askStreamRelease());
+      await pnl.locator(".web-ask-changes").waitFor({ timeout: 10000 });
+      await pg.screenshot({ path: join(SHOTS, `built-rail-${tag}-done.png`) });
+      check(`${tag}: no horizontal scroll while it streams`, !(await pg.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
+      await ctx.close();
+    }
+  }
 
   check("no page or console errors", problems.length === 0, problems.join(" | "));
 } catch (e) {
