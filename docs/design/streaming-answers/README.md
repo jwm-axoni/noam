@@ -51,3 +51,49 @@ text arrives. B is also drawn in dark.
 
 Rendered at 2x (Chromium, `deviceScaleFactor: 2`) from `options.html`, with tokens copied from
 `app/apps/desktop/src/web/web.css` and the bundled Inter font.
+
+## Picked: B, built
+
+The owner picked **B, a quiet status line**. It is built in the rail's Ask panel, the floating page card and
+its phone sheet (all draw `AskTurnView`), Home's Ask box, and under the hood for Ask on a selection. Every
+decision is in the pure `app/apps/desktop/src/web/askStreamModel.ts`; the stream is read by
+`app/apps/desktop/src/lib/askStream.ts` (`ApiClient.askStreamed`). Browser proof: `web-e2e-ask.mjs` (rail),
+`web-e2e-page-ask.mjs` (card), `web-e2e-home-ask.mjs` (Home), `web-e2e-select-ask.mjs` (selection), whose
+stand-in (`web-e2e-ask-stream.mjs`) answers as an event stream with a visible delay.
+
+### Parity list (every element of the option B mockup)
+
+| Element in the mockup | Built? |
+|---|---|
+| Before the first word: "Claude · reading 4 pages" in the Claude line, with "•••" | Built. The count is the pages sent other than the open one (the chips leave it out too); with only the open page it reads "reading this page" (not drawn, my call). The dots fade gently; still under reduced motion |
+| The pages' names in the line's tooltip | Built (`title` on the line) |
+| "Stop" with a small square at the end of the Claude line | Built, in reading and writing, and before the sources arrive |
+| Nothing else while waiting: no spinner, no skeleton, no banner | Built. Before the `sources` event arrives, today's "Thinking…" line stays under the Claude line (that moment is not drawn) |
+| Writing: "Claude · writing", Stop, the text as it is written with a soft caret | Built. The caret blinks softly; it does not blink under reduced motion |
+| Markdown drawn as it arrives; a `[[wikilink]]` becomes a link once its `]]` arrives | Built. An unfinished `[[…` is not drawn until it closes and an unclosed `**` shows its words plain (`draftText`) |
+| Done: the line reads "Claude" again; today's "Also looked at" chips under the answer, cited pages only | Built. The finished turn is drawn from `done` only; the rail's browser run proves its markup equals the JSON path's turn |
+| Stop: the turn keeps what was written under a quiet "Stopped"; no changes offered | Built. A stopped turn has no chips and no changes and is never sent as history |
+| Errors: an `error` event replaces the partial text with today's error line | Built (a broken stream too: today's "Couldn't reach the server") |
+| Home: plain links while writing; source cards only once done | Built. Home's own byline line carries the status and Stop ("Peekaboo · reading 4 pages"); Home has no source numbers since its earlier redesign, so there are none to hold back. Home's line is the same rule applied to Home's byline; Home is not drawn in the mockup |
+| Floating card and phone sheet draw the same turn | Built |
+| Section popovers only once done | Built (chips exist only once done) |
+
+Not built, and why:
+
+- **The Ask box under a selection keeps its look.** Its answer streams like any other (the same turn shows
+  writing in the rail and the card), but the box itself keeps today's "Thinking…" until `done` and has no Stop:
+  the mockup does not draw the box, and whether an answer ends as text or as tracked changes is only known at
+  `done`. A turn stopped from the rail or the card shows "Stopped before Claude finished. Nothing was changed."
+  in the box, with Try again and Done.
+- **The log does not follow the text down** as it is written; it scrolls on a new question and on `done`, as
+  today. Not drawn either way.
+
+### Built screens
+
+Whole screens, 2x: `built-rail-<1280|390>[-dark]-<reading|writing|done>.png` and
+`built-card-<1280|390>[-dark]-<reading|writing|done>.png`. Beside the picked mockup:
+`side-by-side-rail-1280.png`, `side-by-side-rail-1280-dark.png`, `side-by-side-rail-390.png`,
+`side-by-side-card-1280.png`, `side-by-side-card-1280-dark.png`, `side-by-side-card-390.png`,
+`side-by-side-card-390-dark.png`, and the three states, `side-by-side-states.png` and `side-by-side-states-dark.png`.
+The built rail runs on the review seed ("On-call rota") and the card on the demo seed ("Remote work"), so
+their text differs from the mockup's scenario.
