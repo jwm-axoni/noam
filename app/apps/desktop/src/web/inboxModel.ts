@@ -193,6 +193,99 @@ export function withType(list: ToSortList, type: string): ToSortList {
 
 type Refusal = { status?: unknown; body?: { code?: unknown } } | null;
 
+// ---- The quiet column (Serenity refresh PR 3b, picked option 2) ----
+// A row is its name, ONE reason line and the time; its actions show as text on
+// the selected, hovered or focused row (always on touch). The reason line says
+// what the strip and the line under the summary said, in one sentence.
+
+/** A piece of the reason line: `strong` is the word that matters (who, the state, the type), `struck` an old name. */
+export interface ReasonPart {
+  text: string;
+  strong?: true;
+  struck?: true;
+}
+
+const DAY_MS = 86_400_000;
+
+/** "today", "yesterday", "200 days ago": how long ago a page was last checked. */
+export function daysAgo(iso: string | null, now: number): string | null {
+  const t = iso ? Date.parse(iso) : Number.NaN;
+  if (Number.isNaN(t)) return null;
+  const days = Math.floor(Math.max(0, now - t) / DAY_MS);
+  return days === 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
+}
+
+/** Who made a page to sort, as the reason line ends: "You", or the agent "via MCP". */
+function sortBy(item: ToSortItem): string {
+  return item.by.kind === "agent" ? `${item.by.name} via MCP` : "You";
+}
+
+/**
+ * The one reason line under a quiet row's name:
+ * "Looks like a **Meeting** · You", "No type yet · Docs steward via MCP",
+ * "**Priya Nair** sent this for approval", "**In review** · Priya Nair sent this
+ * for approval" (when it waits on someone else), "**Mark Kim** renamed it from
+ * ~~Old name~~", "**Overdue** · last checked 200 days ago" (a page never checked
+ * says its first reason instead). What they said when
+ * they sent it follows the sentence; the column cuts the line with an ellipsis.
+ */
+export function quietReason(row: InboxRow, now: number): ReasonPart[] {
+  if (row.kind === "sort") {
+    const words = suggestionWords(row.item.suggestion);
+    const by = { text: ` · ${sortBy(row.item)}` };
+    return words ? [{ text: `${words.lead} ` }, { text: words.type, strong: true }, by] : [{ text: "No type yet" }, by];
+  }
+  const item = row.item;
+  if (isSent(item)) {
+    const renamed = inboxRenamed(item);
+    if (renamed) return [{ text: renamed.who, strong: true }, { text: " renamed it from " }, { text: renamed.from, struck: true }];
+    const who = item.request?.by?.trim() || "Someone";
+    const said = item.request?.message?.trim();
+    const sent = `sent this for approval${said ? `: “${said}”` : ""}`;
+    return reviewStrip(item, now).kind === "waiting"
+      ? [{ text: who, strong: true }, { text: ` ${sent}` }]
+      : [{ text: "In review", strong: true }, { text: ` · ${who} ${sent}` }];
+  }
+  // When it was last checked, else why it is here (its first reason, as a clause: "the page changed after it was approved…").
+  const checked = daysAgo(item.lastReviewedAt, now);
+  const why = reasonLines(item, now)[0].text.replace(/\.$/, "");
+  const detail = checked ? `last checked ${checked}` : why[0].toLowerCase() + why.slice(1);
+  return [{ text: statePill(item, now).label, strong: true }, { text: ` · ${detail}` }];
+}
+
+/**
+ * The quiet row's tooltip: everything the old row said that its one line
+ * leaves out (the page's first words, why it is due, its team and rule).
+ */
+export function quietRowTitle(row: InboxRow, now: number): string {
+  const parts =
+    row.kind === "sort"
+      ? [row.item.excerpt?.trim() || null, sortBy(row.item)]
+      : [reviewSummary(row.item, now), reviewByLine(row.item)];
+  return parts.filter((p): p is string => !!p).join(" · ");
+}
+
+/** The arrow keys on the quiet column's tabs (All, To sort, To approve): the tab they move to, or null for any other key. */
+export function inboxTabStep(current: InboxTab, key: string): InboxTab | null {
+  const tabs = INBOX_TABS.map((t) => t.tab);
+  const at = tabs.indexOf(current);
+  if (key === "ArrowRight") return tabs[(at + 1) % tabs.length];
+  if (key === "ArrowLeft") return tabs[(at - 1 + tabs.length) % tabs.length];
+  if (key === "Home") return tabs[0];
+  if (key === "End") return tabs[tabs.length - 1];
+  return null;
+}
+
+/**
+ * On a phone (picked option 3, "Peek sheet"), the sidebar's Inbox opens as a
+ * bottom sheet over the page that is open, and picking a row closes it. With no
+ * page open (Home, settings, the Inbox itself) it is the full-screen list, as
+ * before. Serenity only: every other theme keeps the full-screen list.
+ */
+export function inboxOpensAsSheet(at: { quiet: boolean; phone: boolean; onNote: boolean }): boolean {
+  return at.quiet && at.phone && at.onNote;
+}
+
 /** What a refused "File it" says. */
 export function fileErrorText(error: unknown): string {
   const e = error as Refusal;

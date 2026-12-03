@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { NeedsReviewItem, ToSortItem, ToSortList } from "../../lib/reviewTypes";
 import {
   approveErrorText,
+  daysAgo,
   emptyText,
+  inboxOpensAsSheet,
+  inboxTabStep,
+  quietReason,
+  quietRowTitle,
   fileErrorText,
   inboxBadge,
   inboxCounts,
@@ -174,6 +179,65 @@ describe("a page to approve", () => {
   it("puts a refused approval in plain words", () => {
     expect(approveErrorText({ status: 409, body: { code: "revision_conflict" } })).toMatch(/changed just now/);
     expect(approveErrorText({ status: 403 })).toBe("You can't approve this page.");
+  });
+});
+
+describe("the quiet column (Serenity)", () => {
+  const line = (row: Parameters<typeof quietReason>[0]) =>
+    quietReason(row, NOW)
+      .map((p) => (p.strong ? `**${p.text}**` : p.struck ? `~~${p.text}~~` : p.text))
+      .join("");
+  const sortRow = (item: ToSortItem) => ({ kind: "sort" as const, key: `s:${item.docId}`, item });
+  const reviewRow = (item: NeedsReviewItem) => ({ kind: "review" as const, key: `r:${item.docId}`, item });
+
+  it("says in one line what a page to sort looks like and who made it", () => {
+    expect(line(sortRow(sortItem("a", 5, { suggestion: { type: "meeting", why: "properties" } })))).toBe("Looks like a **Meeting** · You");
+    expect(line(sortRow(sortItem("a", 5, { by: { kind: "agent", name: "Docs steward", color: "#000" } })))).toBe("No type yet · Docs steward via MCP");
+  });
+
+  it("names who sent a page, and says In review when it waits on someone else", () => {
+    const sent = reviewItem("a", "in_review", { canApprove: true, request: { by: "Priya Nair", at: ago(5), message: null } });
+    expect(line(reviewRow(sent))).toBe("**Priya Nair** sent this for approval");
+    expect(line(reviewRow({ ...sent, request: { by: "Priya Nair", at: ago(5), message: " New limits " } }))).toBe("**Priya Nair** sent this for approval: “New limits”");
+    expect(line(reviewRow({ ...sent, canApprove: false }))).toBe("**In review** · Priya Nair sent this for approval");
+    const renamed = reviewItem("a", "in_review", { request: { by: "Mark Kim", at: ago(5), message: "x", renamedFrom: "HR/Your first week.md" } });
+    expect(line(reviewRow(renamed))).toBe("**Mark Kim** renamed it from ~~Your first week~~");
+  });
+
+  it("says a page's state and when it was last checked", () => {
+    const overdue = reviewItem("a", "overdue", { lastReviewedAt: new Date(NOW - 200 * 86_400_000).toISOString() });
+    expect(line(reviewRow(overdue))).toBe("**Overdue** · last checked 200 days ago");
+    // Never checked: its first reason says why it is here.
+    expect(line(reviewRow(reviewItem("a", "unapproved", { reasons: ["unapproved"] })))).toBe("**Not approved** · it's in a managed space and hasn't been approved yet");
+    expect(line(reviewRow(reviewItem("a", "stale", { reasons: ["approval_drift", "review_due"] })))).toBe(
+      "**Stale** · the page changed after it was approved, and nobody has re-approved it",
+    );
+    expect(line(reviewRow(reviewItem("a", "due")))).toBe("**Due soon** · it's due for a check");
+    expect(daysAgo(ago(30), NOW)).toBe("today");
+    expect(daysAgo(new Date(NOW - 86_400_000).toISOString(), NOW)).toBe("yesterday");
+    expect(daysAgo(null, NOW)).toBeNull();
+  });
+
+  it("keeps what the old row said in the row's tooltip", () => {
+    expect(quietRowTitle(sortRow(sortItem("a", 5)), NOW)).toBe("Start of the page. · You");
+    const stale = reviewItem("a", "stale", { reasons: ["approval_drift"], team: "HR", mode: "approval" });
+    expect(quietRowTitle(reviewRow(stale), NOW)).toBe("The page changed after it was approved, and nobody has re-approved it. · HR · Approval steps");
+  });
+
+  it("walks its tabs with the arrow keys, round the ends", () => {
+    expect(inboxTabStep("all", "ArrowRight")).toBe("sort");
+    expect(inboxTabStep("approve", "ArrowRight")).toBe("all");
+    expect(inboxTabStep("all", "ArrowLeft")).toBe("approve");
+    expect(inboxTabStep("sort", "Home")).toBe("all");
+    expect(inboxTabStep("sort", "End")).toBe("approve");
+    expect(inboxTabStep("sort", "Enter")).toBeNull();
+  });
+
+  it("opens as a sheet over the open page on a phone, and only there", () => {
+    expect(inboxOpensAsSheet({ quiet: true, phone: true, onNote: true })).toBe(true);
+    expect(inboxOpensAsSheet({ quiet: true, phone: true, onNote: false })).toBe(false);
+    expect(inboxOpensAsSheet({ quiet: true, phone: false, onNote: true })).toBe(false);
+    expect(inboxOpensAsSheet({ quiet: false, phone: true, onNote: true })).toBe(false);
   });
 });
 
