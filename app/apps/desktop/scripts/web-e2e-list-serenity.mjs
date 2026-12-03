@@ -102,7 +102,10 @@ function run(args) {
 run(["src/db/migrate.ts"]);
 if (process.env.WEB_E2E_SKIP_SEED !== "1") run(["scripts/demo/seed-demo-org.ts", "--reset"]);
 
-const db = new pg.Pool({ connectionString: DATABASE_URL });
+// This run's own reads take two connections at most: the database's budget is shared with the servers
+// (two when main's build is compared) and whatever else runs on it. The servers keep their own default
+// (20): a vault reconnecting runs its backfill through that pool, and a smaller one stalled a reload.
+const db = new pg.Pool({ connectionString: DATABASE_URL, max: 2 });
 const servers = [];
 function startServer(port, webDir) {
   const origin = `http://127.0.0.1:${port}`;
@@ -210,6 +213,7 @@ const contrast = (page, selector) =>
     let icons = 0;
     let minText = Infinity;
     let minIcon = Infinity;
+    let handle = null;
     for (const root of document.querySelectorAll(sel)) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       const seen = new Set();
@@ -239,10 +243,23 @@ const contrast = (page, selector) =>
         minIcon = Math.min(minIcon, k);
         if (k < 3) out.push(`${k.toFixed(2)}:1 icon in ${svg.parentElement?.className || svg.parentElement?.tagName}`);
       }
+      // Controls drawn as a shape, not words or an icon (the sheet's grab handle): its fill on what is behind it, 3:1.
+      for (const shape of root.querySelectorAll(".web-inbox-handle > span")) {
+        if (!shown(shape)) continue;
+        const fill = parse(getComputedStyle(shape).backgroundColor);
+        if (!fill) continue;
+        const bg = bgOf(shape.parentElement);
+        const k = ratio(over(fill, bg), bg);
+        icons++;
+        minIcon = Math.min(minIcon, k);
+        handle = k.toFixed(2);
+        if (k < 3) out.push(`${k.toFixed(2)}:1 the sheet's handle`);
+      }
     }
-    return { out, texts, icons, minText: Number.isFinite(minText) ? minText.toFixed(2) : null, minIcon: Number.isFinite(minIcon) ? minIcon.toFixed(2) : null };
+    return { out, texts, icons, handle, minText: Number.isFinite(minText) ? minText.toFixed(2) : null, minIcon: Number.isFinite(minIcon) ? minIcon.toFixed(2) : null };
   }, selector);
-const says = (r) => r.out.join(" | ") || `text ${r.minText}:1 lowest over ${r.texts} runs, icons ${r.minIcon}:1 over ${r.icons}`;
+const says = (r) =>
+  r.out.join(" | ") || `text ${r.minText}:1 lowest over ${r.texts} runs, icons ${r.minIcon}:1 over ${r.icons}${r.handle ? `; handle ${r.handle}:1` : ""}`;
 /** The lowest ratios the run measured, by mode, for the parity notes. */
 const lowest = { light: { text: Infinity, icon: Infinity }, dark: { text: Infinity, icon: Infinity } };
 const note = (mode, r) => {
@@ -314,6 +331,14 @@ async function expand(page, name) {
   if ((await h.getAttribute("aria-expanded")) !== "true") await h.click();
 }
 const park = (page) => page.mouse.move(page.viewportSize().width - 60, page.viewportSize().height - 40);
+/** Two animation frames: what the last input changed (a hover, a focus) is drawn. */
+const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+/** The phone's sidebar sheet, open. */
+async function openSidebar(page, tap = true) {
+  const btn = page.locator(".web-topbar .web-sheet-open, .web-list-col .web-list-menu").filter({ visible: true }).first();
+  await (tap ? btn.tap() : btn.click());
+  await page.locator(".web-sidebar.is-sheet-open").waitFor({ timeout: 5000 });
+}
 
 function watch(page, label) {
   page.on("pageerror", (err) => problems.push(`pageerror(${label}): ${err.stack || err.message}`));
@@ -334,16 +359,72 @@ async function signIn(context, label, origin = ORIGIN) {
   return page;
 }
 
+/** The Inbox is up when its rows are drawn and both lists are in (its tabs carry counts only then). */
+const inboxReady = (page) =>
+  page.waitForFunction(
+    () => document.querySelectorAll(".web-inbox-col .web-inbox-row").length > 0 && document.querySelectorAll(".web-inbox-col .web-review-chip > span").length === 3,
+    null,
+    { timeout: 20000 },
+  );
 async function openInbox(page) {
   await sideRow(page, "Inbox").click();
   await page.waitForURL(/\/review$/, { timeout: 15000 });
-  await rows(page).first().waitFor({ timeout: 20000 });
-  await page.waitForTimeout(400);
+  await inboxReady(page);
 }
-async function openAllNotes(page) {
-  await sideRow(page, "All notes").click();
-  await col(page).locator("h2", { hasText: "All notes" }).waitFor({ timeout: 15000 });
-  await col(page).locator(".web-list-item").first().waitFor({ timeout: 15000 });
+/** The page `page` shows the Inbox's row for, open beside it (its row marked). */
+async function openFromInbox(page, name) {
+  await row(page, name).locator(".web-inbox-name").click();
+  await page.waitForURL(/\/n\//, { timeout: 15000 });
+  await page.waitForFunction((n) => document.querySelector(".web-inbox-row.is-selected .web-inbox-name")?.textContent === n, name, { timeout: 15000 });
+}
+const stemOf = (relPath) => relPath.split("/").pop().replace(/\.(md|html)$/, "");
+/**
+ * Switch the middle column to another list and wait until ITS rows are drawn: the column's name
+ * changes a render before the old rows go, so a wait on the name or "a row" can read the list it
+ * left. The list's own read answers, and its first row is what the column draws first.
+ */
+async function openList(page, open, want = /./) {
+  const read = page.waitForResponse((r) => r.request().method() === "GET" && /\/api\/vaults\/[^/]+\/notes-list/.test(r.url()) && want.test(decodeURIComponent(r.url())), {
+    timeout: 20000,
+  });
+  await open();
+  const body = await (await read).json();
+  const first = body.items?.[0] ? stemOf(body.items[0].relPath) : null;
+  await page.waitForFunction(
+    (n) => (n === null ? !!document.querySelector(".web-list-col:not(.web-inbox-col) .web-list-quiet") : document.querySelector(".web-list-col:not(.web-inbox-col) .web-list-item .web-list-name")?.textContent === n),
+    first,
+    { timeout: 15000 },
+  );
+  return body;
+}
+// All notes asks for no type, filter or folder; a type's list names its type.
+const ALL_NOTES = /^(?!.*[?&](type|filterId|folderId)=).*$/;
+const openAllNotes = (page) => openList(page, () => sideRow(page, "All notes").click(), ALL_NOTES);
+const openPolicies = async (page) => {
+  await expand(page, "Types");
+  return openList(page, () => sideRow(page, "Policies").click(), /[?&]type=policy\b/i);
+};
+/** The knowledge base list: its rows are the front page's own read, handed in with its name in one render. */
+async function openKbList(page, tap = false) {
+  await (tap ? sideRow(page, "Knowledge base").tap() : sideRow(page, "Knowledge base").click());
+  const seeAll = page.locator(".web-kbhome-seeall").first();
+  await (tap ? seeAll.tap() : seeAll.click());
+  await page.waitForFunction(
+    () => document.querySelector(".web-list-col:not(.web-inbox-col) h2")?.textContent === "Knowledge base" && document.querySelectorAll(".web-list-col .web-list-group-head").length > 1,
+    null,
+    { timeout: 15000 },
+  );
+}
+/** Pick an Inbox tab and wait until the list shows that tab's rows. */
+async function shownTab(page, label, count) {
+  await page.waitForFunction(
+    ([l, n]) => {
+      const t = document.querySelector('.web-inbox-col [role="tab"][aria-selected="true"]');
+      return !!t && t.textContent.replace(/\s+/g, " ").trim().startsWith(l) && document.querySelectorAll(".web-inbox-col .web-inbox-row").length === n;
+    },
+    [label, count],
+    { timeout: 10000 },
+  );
 }
 
 /** A quiet page-list row as it is drawn: icon, name, then the time, on one line; one preview line; the line after it, if any. */
@@ -378,12 +459,16 @@ try {
 
   // ── Graphite and Paper & Ink are what main draws (first, before anything changes the data) ──
   if (mainServer) {
+    // Both builds draw "10m ago" from one clock: a page loaded on either side of a minute's turn would
+    // otherwise draw "9m ago" against "10m ago", words of another width.
+    const frozen = Date.now();
     for (const preset of ["graphite", "paper-ink"]) {
       for (const width of preset === "graphite" ? [1280, 390] : [1280]) {
         const ctx = {};
         const pages = {};
         for (const [who, origin] of [["branch", ORIGIN], ["main", MAIN_ORIGIN]]) {
           ctx[who] = await browser.newContext({ viewport: { width, height: width < 700 ? 844 : 800 }, deviceScaleFactor: 2, colorScheme: "light", ...(width < 700 ? { hasTouch: true, isMobile: true } : {}) });
+          await ctx[who].clock.setFixedTime(frozen);
           await ctx[who].addInitScript((p) => localStorage.setItem("noam-theme-preset", p), preset);
           pages[who] = await signIn(ctx[who], `${preset}-${who}-${width}`, origin);
         }
@@ -391,29 +476,27 @@ try {
           const out = {};
           for (const who of ["branch", "main"]) {
             await park(pages[who]);
-            await pages[who].waitForTimeout(300);
+            await frames(pages[who]);
             out[who] = await drawn(pages[who], sel);
           }
           return out;
         };
         const same = async (label, sel) => {
-          let got = await capture(sel);
-          // A relative time can tick over between the two reads: read both again once.
-          if (firstDiff(got.branch, got.main)) got = await capture(sel);
+          const got = await capture(sel);
           check(`${preset} at ${width}: ${label} is what main draws`, !firstDiff(got.branch, got.main) && got.branch.length > 20, firstDiff(got.branch, got.main) ?? `${got.branch.length} elements`);
         };
         for (const who of ["branch", "main"]) {
           await pages[who].goto(`${who === "branch" ? ORIGIN : MAIN_ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
-          await rows(pages[who]).first().waitFor({ timeout: 20000 });
+          await inboxReady(pages[who]);
+          // The sidebar's sections and its Inbox number are part of the screen compared below.
+          // (at 390 the sidebar is a closed sheet, so the number is there but not drawn).
+          await pages[who].locator(".web-sections .web-side-nav-row .web-sec-count").first().waitFor({ state: "attached", timeout: 15000 });
         }
         await same("the Inbox on /review", ".web-inbox-col");
         await same("the whole screen on /review (sidebar, Inbox, page column)", ".web-workspace");
+        const second = await text(rows(pages.branch).nth(1).locator(".web-inbox-name"));
         if (width > 700) {
-          for (const who of ["branch", "main"]) {
-            await rows(pages[who]).nth(1).locator(".web-inbox-open").click();
-            await pages[who].waitForURL(/\/n\//, { timeout: 15000 });
-            await pages[who].waitForTimeout(800);
-          }
+          for (const who of ["branch", "main"]) await openFromInbox(pages[who], second);
           await same("the Inbox beside an open page", ".web-inbox-col");
           for (const who of ["branch", "main"]) await openAllNotes(pages[who]);
           await same("All notes", ".web-list-col");
@@ -421,12 +504,12 @@ try {
         } else {
           // The phone's sidebar Inbox over an open page still goes to the full-screen list (no sheet).
           for (const who of ["branch", "main"]) {
-            await rows(pages[who]).nth(1).locator(".web-inbox-open").click();
+            await row(pages[who], second).locator(".web-inbox-name").click();
             await pages[who].waitForURL(/\/n\//, { timeout: 15000 });
-            await pages[who].getByRole("button", { name: "Open sidebar" }).first().click();
-            await pages[who].waitForTimeout(400);
+            await openSidebar(pages[who], false);
             await sideRow(pages[who], "Inbox").click();
             await pages[who].waitForURL(/\/review$/, { timeout: 15000 });
+            await inboxReady(pages[who]);
           }
           check(`${preset} at 390: the sidebar's Inbox over a page goes to the full-screen list`, (await pages.branch.locator(".web-inbox-col.is-sheet").count()) === 0 && new URL(pages.branch.url()).pathname.endsWith("/review"));
           await same("the Inbox after it", ".web-inbox-col");
@@ -542,7 +625,44 @@ try {
   note("light", c);
   check("light: the Inbox with a hovered row, text 4.5:1 and icons 3:1", c.out.length === 0 && c.texts > 30, says(c));
   await park(page);
+  await frames(page);
   check("…and they go when the pointer leaves", (await shownStrips(page)) === 0);
+
+  // Nothing moves under the pointer: a hovered row draws its actions over the end of its line, at its
+  // own height, so moving down the list never shifts the rows (review round 1: a row collapsing as the
+  // pointer left it slid another row's File it under the pointer, and a click filed that page).
+  /** Moves the pointer over each of the first rows (name, middle, the line's right end where the actions are); the first change of any row's top, or null. */
+  const shiftUnderPointer = async () => {
+    const boxes = await rows(page).evaluateAll((els) => els.slice(0, 8).map((e) => e.getBoundingClientRect().toJSON()));
+    const tops = () => rows(page).evaluateAll((els) => els.slice(0, 8).map((e) => Math.round(e.getBoundingClientRect().top)).join(","));
+    const before = await tops();
+    for (const b of boxes) {
+      for (const [fx, fy] of [[0.3, 0.3], [0.5, 0.55], [0.88, 0.75], [0.88, 0.97], [0.5, 1.02]]) {
+        await page.mouse.move(b.left + b.width * fx, b.top + b.height * fy);
+        await frames(page);
+        const now = await tops();
+        if (now !== before) return `${before} → ${now} at row ${boxes.indexOf(b)}`;
+      }
+    }
+    return null;
+  };
+  const shifted = await shiftUnderPointer();
+  check("moving the pointer down the rows moves no row", shifted === null, shifted ?? "every row's top held");
+  // The reviewer's path: the first row hovered at its actions, then a click on the second row's name.
+  const [firstBox, secondName] = await rows(page).evaluateAll((els) => [els[0].getBoundingClientRect().toJSON(), els[1].querySelector(".web-inbox-name").getBoundingClientRect().toJSON()]);
+  const secondRow = await text(rows(page).nth(1).locator(".web-inbox-name"));
+  const toSortBefore = (await api(page, `/api/vaults/${vault.id}/to-sort`)).total;
+  await page.mouse.move(firstBox.left + firstBox.width * 0.88, firstBox.top + firstBox.height * 0.75);
+  await frames(page);
+  await page.mouse.click(secondName.left + Math.min(40, secondName.width / 2), secondName.top + secondName.height / 2);
+  await page.waitForFunction((n) => document.querySelector(".web-inbox-row.is-selected .web-inbox-name")?.textContent === n, secondRow, { timeout: 15000 });
+  check(
+    "…and a click on the next row's name opens that row, and files nothing",
+    /\/n\//.test(page.url()) && (await api(page, `/api/vaults/${vault.id}/to-sort`)).total === toSortBefore,
+    `${secondRow}; to sort ${toSortBefore}`,
+  );
+  await openInbox(page);
+  await park(page);
   const noType = rows(page).filter({ hasText: "No type yet" }).first();
   await noType.hover();
   check("a page with no suggestion offers Choose type, in sapphire", (await text(noType.locator(".web-inbox-strip"))) === "Choose type" && (await noType.locator(".web-inbox-btn.is-main").count()) === 1);
@@ -566,22 +686,26 @@ try {
   const tab = (name) => inbox(page).getByRole("tab", { name: new RegExp(`^${esc(name)}`) });
   await tab("All").focus();
   await page.keyboard.press("ArrowRight");
-  check("ArrowRight picks To sort and focuses it", (await tab("To sort").getAttribute("aria-selected")) === "true" && (await page.evaluate(() => document.activeElement?.textContent?.replace(/\s+/g, " ").trim().startsWith("To sort"))));
-  check("…which shows only pages to sort", (await rows(page).evaluateAll((els) => els.every((e) => e.dataset.kind === "sort"))) && (await rows(page).count()) === sort.total);
+  await shownTab(page, "To sort", sort.total);
+  check("ArrowRight picks To sort and focuses it", await page.evaluate(() => document.activeElement?.textContent?.replace(/\s+/g, " ").trim().startsWith("To sort")));
+  check("…which shows only pages to sort", await rows(page).evaluateAll((els) => els.every((e) => e.dataset.kind === "sort")));
   await page.keyboard.press("End");
-  check("End picks To approve", (await tab("To approve").getAttribute("aria-selected")) === "true" && (await rows(page).count()) === feed.counts.total);
+  await shownTab(page, "To approve", feed.counts.total);
+  check("End picks To approve", true);
   await page.keyboard.press("ArrowRight");
-  check("…ArrowRight goes round to All", (await tab("All").getAttribute("aria-selected")) === "true" && (await rows(page).count()) === ALL);
+  await shownTab(page, "All", ALL);
+  check("…ArrowRight goes round to All", true);
   await tab("To sort").click();
-  check("a click picks a tab too", (await tab("To sort").getAttribute("aria-selected")) === "true");
+  await shownTab(page, "To sort", sort.total);
+  check("a click picks a tab too", true);
   await tab("All").click();
+  await shownTab(page, "All", ALL);
 
   // A page opened from the Inbox: the selected row is a soft fill with an ink edge, its actions shown.
-  await row(page, "Expense reimbursement").locator(".web-inbox-open").click();
-  await page.waitForURL(/\/n\//, { timeout: 15000 });
+  await openFromInbox(page, "Expense reimbursement");
   await page.locator(".cm-content, .web-kb-read, .web-read").first().waitFor({ timeout: 20000 });
   await park(page);
-  await page.waitForTimeout(600);
+  await frames(page);
   const sel = await row(page, "Expense reimbursement").evaluate((el) => {
     const cs = getComputedStyle(el);
     const ink = getComputedStyle(document.documentElement).getPropertyValue("--text-primary").trim();
@@ -602,10 +726,20 @@ try {
   check("the open page's row is marked: a soft fill and a 2 px ink edge", sel.current === "true" && sel.fill !== "rgba(0, 0, 0, 0)" && sel.edge === `2px ${sel.inkRgb}`, JSON.stringify(sel));
   check("…with its actions shown without a hover", sel.shown && sel.strip === "Open Approve and publish", sel.strip);
   check("…and only its own", (await shownStrips(page)) === 1);
+  const shiftedBeside = await shiftUnderPointer();
+  check("beside an open page too, moving the pointer down the rows moves no row", shiftedBeside === null, shiftedBeside ?? "every row's top held");
+  await park(page);
+  await frames(page);
   await page.screenshot({ path: join(SHOTS, "list-inbox-1280-light.png") });
   // A second row hovered too, for the board's "the other rows on hover".
   await row(page, "Call notes - Northwind renewal").hover();
-  await page.waitForTimeout(200);
+  await frames(page);
+  const overlay = await row(page, "Call notes - Northwind renewal").evaluate((el) => {
+    const s = el.querySelector(".web-inbox-strip").getBoundingClientRect();
+    const r = el.querySelector(".web-inbox-reason").getBoundingClientRect();
+    return { inRow: s.bottom <= el.getBoundingClientRect().bottom && s.top >= el.getBoundingClientRect().top, onLine: Math.abs(s.top + s.height / 2 - (r.top + r.height / 2)) < 4, right: Math.round(el.getBoundingClientRect().right - s.right) };
+  });
+  check("a hovered row's actions sit at the right end of its reason line, inside the row", overlay.inRow && overlay.onLine && overlay.right === 18, JSON.stringify(overlay));
   await page.screenshot({ path: join(SHOTS, "list-inbox-hover-open-1280-light.png") });
   c = await contrast(page, ".web-inbox-col");
   note("light", c);
@@ -628,8 +762,9 @@ try {
   check("…Cancel publishes nothing", waitingAgain === 1 && (await approvals()) === approvedBefore, `${waitingAgain} waiting strip, ${approvedBefore} → ${await approvals()} approvals`);
   check("at 1280 nothing scrolls sideways", await noOverflowX(page));
 
-  // Every action still does what it did, from the words the hovered row shows (pages the checks
-  // after this leave alone: Call notes and Expense reimbursement stay in the Inbox).
+  // Every action still does what it did, from the words the hovered row shows. The checks after this
+  // leave Call notes, Expense reimbursement and Call prep in the Inbox; Acceptable use of AI tools is
+  // published last, once the phone has drawn its sheet over that page while it still waits.
   const owner = await one(`SELECT id FROM "user" WHERE email = $1`, [OWNER.email]);
   const docOf = async (name) => (await one(`SELECT id FROM notes WHERE vault_id = $1 AND deleted_at IS NULL AND rel_path LIKE $2`, [vault.id, `%/${name}.md`]))?.id;
   const textOf = async (name) => (await one(`SELECT ni.content FROM notes n JOIN note_index ni ON ni.doc_id = n.id WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.rel_path LIKE $2`, [vault.id, `%/${name}.md`]))?.content ?? "";
@@ -642,6 +777,8 @@ try {
     return t;
   };
   const gone = (name) => row(page, name).waitFor({ state: "detached", timeout: 15000 });
+  const tabsSay = (want) =>
+    page.waitForFunction((w) => [...document.querySelectorAll('.web-inbox-col [role="tab"]')].map((t) => t.textContent.replace(/\s+/g, " ").trim()).join(" | ") === w, want, { timeout: 15000 });
   await row(page, "Weekly digest W48").hover();
   await row(page, "Weekly digest W48").getByRole("button", { name: "File it" }).click();
   await gone("Weekly digest W48");
@@ -655,7 +792,7 @@ try {
     const c = el.closest(".web-inbox-col").getBoundingClientRect();
     return { inside: m.left >= c.left && m.right <= c.right, items: [...el.querySelectorAll('[role="menuitem"]')].map((i) => i.textContent.trim()) };
   });
-  check("Change opens its menu inside the column (the action is at the row's left)", menuBox.inside && menuBox.items.at(-1) === "Leave it without a type", JSON.stringify(menuBox));
+  check("Change opens its menu inside the column", menuBox.inside && menuBox.items.at(-1) === "Leave it without a type", JSON.stringify(menuBox));
   await page.screenshot({ path: join(SHOTS, "list-inbox-change-menu-1280-light.png") });
   await inbox(page).getByRole("menuitem", { name: "Policy", exact: true }).click();
   await gone("Competitor teardown - Vantor");
@@ -667,17 +804,6 @@ try {
   await gone("Objection notes");
   const dismissed = await one(`SELECT count(*)::int AS n FROM inbox_dismissals WHERE user_id = $1 AND doc_id = $2`, [owner.id, await docOf("Objection notes")]);
   check("Leave it without a type takes it out of this person's list and changes no page", dismissed.n === 1 && (await textOf("Objection notes")) === leaveBefore);
-  const ai = row(page, "Acceptable use of AI tools");
-  await ai.hover();
-  await ai.getByRole("button", { name: "Approve and publish" }).click();
-  await ai.getByRole("button", { name: "Publish", exact: true }).click();
-  await gone("Acceptable use of AI tools");
-  const approval = await one(
-    `SELECT a.revision, encode(sha256(convert_to(ni.content, 'UTF8')), 'hex') AS live, a.approved_by
-       FROM note_approvals a JOIN note_index ni ON ni.doc_id = a.doc_id WHERE a.doc_id = $1 ORDER BY a.approved_at DESC LIMIT 1`,
-    [await docOf("Acceptable use of AI tools")],
-  );
-  check("Publish approves the page as it is now, as the owner", approval?.revision === approval?.live && approval?.approved_by === owner.id, JSON.stringify(approval));
   const checks = rows(page).filter({ has: page.locator("[data-strip='check']") });
   const snoozed = await text(checks.first().locator(".web-inbox-name"));
   await checks.first().hover();
@@ -690,25 +816,33 @@ try {
   await checks.first().getByRole("button", { name: "Still accurate" }).click();
   await gone(confirmed);
   check("Still accurate takes it out too, and records the check", (await one(`SELECT count(*)::int AS n FROM note_reviews WHERE doc_id = $1 AND action = 'still_accurate'`, [await docOf(confirmed)])).n >= 1);
-  const after = await inbox(page).locator('[role="tab"]').allInnerTexts();
-  check("…and the tabs' counts follow", after.map((t) => t.replace(/\s+/g, " ").trim()).join(" | ") === `All ${ALL - 6} | To sort ${sort.total - 3} | To approve ${feed.counts.total - 3}`, after.join(" | "));
+  const counted = `All ${ALL - 5} | To sort ${sort.total - 3} | To approve ${feed.counts.total - 2}`;
+  await tabsSay(counted);
+  check("…and the tabs' counts follow", true, counted);
 
   // ── Serenity at 1280: the page lists ─────────────────────────────────────
   await openAllNotes(page);
   await park(page);
-  await page.waitForTimeout(400);
+  await frames(page);
   let lshape = await listRowShape(page);
   check("All notes: icon, name and time on one line, then one preview line, nothing else", quietRowsOk(lshape), JSON.stringify(lshape.find((s) => !(s.icon && s.name && s.time && s.preview && !s.foot && !s.avatar)) ?? lshape[0]));
   const head = col(page).locator(".web-list-head");
   check("…its whole name in the header", await head.locator("h2").evaluate((el) => el.textContent === "All notes" && el.scrollWidth <= el.clientWidth));
   check("…View and + are still there", (await head.getByRole("button", { name: "View", exact: true }).isVisible()) && (await head.getByRole("button", { name: "New page", exact: true }).isVisible()) && (await head.getByRole("button", { name: /^Sorted by/ }).isVisible()));
-  await col(page).locator(".web-list-item").nth(1).click();
-  await page.waitForURL(/\/n\//, { timeout: 15000 });
+  /** Open the list's `n`th page and wait until its row is the marked one. */
+  const openListRow = async (pg, n) => {
+    const name = await text(col(pg).locator(".web-list-item .web-list-name").nth(n));
+    await col(pg).locator(".web-list-item").nth(n).click();
+    await pg.waitForURL(/\/n\//, { timeout: 15000 });
+    await pg.waitForFunction((x) => document.querySelector(".web-list-col .web-list-item.is-selected .web-list-name")?.textContent === x, name, { timeout: 15000 });
+  };
+  await openListRow(page, 1);
   await park(page);
-  await page.waitForTimeout(600);
+  await frames(page);
   const lsel = await col(page).locator(".web-list-item.is-selected").evaluate((el) => ({ fill: getComputedStyle(el).backgroundColor, edge: getComputedStyle(el).borderLeftWidth, current: el.getAttribute("aria-current") }));
   check("…the open page's row: a soft fill and the ink edge", lsel.current === "true" && lsel.fill !== "rgba(0, 0, 0, 0)" && lsel.edge === "2px", JSON.stringify(lsel));
   await col(page).locator(".web-list-item").nth(3).hover();
+  await frames(page);
   await page.screenshot({ path: join(SHOTS, "list-allnotes-1280-light.png") });
   c = await contrast(page, ".web-list-col");
   note("light", c);
@@ -716,26 +850,29 @@ try {
   await park(page);
 
   // What View switches on still shows (in Policies, whose pages carry tags, states, owners and properties).
-  await expand(page, "Types");
-  await sideRow(page, "Policies").click();
-  await col(page).locator("h2", { hasText: "Policies" }).waitFor({ timeout: 15000 });
-  await col(page).locator(".web-list-item").first().waitFor({ timeout: 15000 });
+  await openPolicies(page);
+  const viewMenu = () => col(page).locator(".web-list-viewmenu");
   const pick = async (role, name) => {
-    if (!(await col(page).locator(".web-list-viewmenu").isVisible())) await head.getByRole("button", { name: "View", exact: true }).click();
-    await col(page).locator(".web-list-viewmenu").getByRole(role, { name, exact: true }).click();
+    if (!(await viewMenu().isVisible())) await head.getByRole("button", { name: "View", exact: true }).click();
+    await viewMenu().getByRole(role, { name, exact: true }).click();
   };
-  const sw = (name) => col(page).locator(".web-list-viewmenu").getByRole("menuitemcheckbox", { name, exact: true });
+  const closeView = async () => {
+    await page.keyboard.press("Escape");
+    await viewMenu().waitFor({ state: "detached", timeout: 5000 });
+  };
+  const sw = (name) => viewMenu().getByRole("menuitemcheckbox", { name, exact: true });
   await head.getByRole("button", { name: "View", exact: true }).click();
   check("View starts on Preview text alone", (await sw("Preview text").getAttribute("aria-checked")) === "true" && (await sw("Tags").getAttribute("aria-checked")) === "false" && (await sw("Status").getAttribute("aria-checked")) === "false" && (await sw("Owner").getAttribute("aria-checked")) === "false");
   await pick("menuitemcheckbox", "Tags");
   await pick("menuitemcheckbox", "Status");
   await pick("menuitemcheckbox", "Owner");
-  const propKey = col(page).locator('.web-list-viewmenu [role="menuitemcheckbox"][aria-label^="Property "]').first();
+  // The menu offers page properties once the rows are read again with theirs.
+  const propKey = viewMenu().locator('[role="menuitemcheckbox"][aria-label^="Property "]').first();
   await propKey.waitFor({ timeout: 15000 });
   const propName = (await propKey.getAttribute("aria-label")).replace(/^Property /, "");
   await propKey.click();
-  await page.keyboard.press("Escape");
-  await page.waitForTimeout(800);
+  await closeView();
+  await page.waitForFunction(() => ["web-list-tag.is-prop", "web-list-pill", "web-list-tag:not(.is-prop)"].every((c) => document.querySelector(`.web-list-col .${c}`)), null, { timeout: 15000 });
   const on = await col(page).evaluate((el) => ({
     tags: el.querySelectorAll(".web-list-tag:not(.is-prop):not(.is-more)").length,
     pills: el.querySelectorAll(".web-list-pill").length,
@@ -749,32 +886,23 @@ try {
   note("light", c);
   check("…and they read: 4.5:1 and 3:1", c.out.length === 0, says(c));
   for (const f of ["Tags", "Status", "Owner"]) await pick("menuitemcheckbox", f);
-  await col(page).locator(`.web-list-viewmenu [aria-label="Property ${propName}"]`).click();
-  await page.keyboard.press("Escape");
+  await viewMenu().locator(`[aria-label="Property ${propName}"]`).click();
+  await closeView();
+  await page.waitForFunction(() => !document.querySelector(".web-list-col .web-list-foot"), null, { timeout: 10000 });
   check("switched off again, the rows are quiet again", quietRowsOk(await listRowShape(page)));
 
   // A type, a filter, My notes and the knowledge base list are quiet too.
-  await expand(page, "Types");
-  await sideRow(page, "Policies").click();
-  await col(page).locator("h2", { hasText: "Policies" }).waitFor({ timeout: 15000 });
-  await col(page).locator(".web-list-item").first().waitFor({ timeout: 15000 });
+  await openPolicies(page);
   lshape = await listRowShape(page);
   check("a type's list (Policies) is quiet, its verified pages keep the blue shield", quietRowsOk(lshape) && (await col(page).locator(".web-list-shield").count()) > 0, JSON.stringify(lshape[0]));
   await page.screenshot({ path: join(SHOTS, "list-type-1280-light.png") });
   await expand(page, "Filters");
-  await sideRow(page, "HR policies to review").click();
-  await col(page).locator("h2", { hasText: "HR policies to review" }).waitFor({ timeout: 15000 });
-  await col(page).locator(".web-list-item").first().waitFor({ timeout: 15000 });
+  await openList(page, () => sideRow(page, "HR policies to review").click(), /[?&]filterId=/);
   check("a filter's list is quiet", quietRowsOk(await listRowShape(page)));
-  await sideRow(page, "My notes").click();
-  await col(page).locator("h2", { hasText: "My notes" }).waitFor({ timeout: 15000 });
-  await col(page).locator(".web-list-item").first().waitFor({ timeout: 15000 });
+  await openList(page, () => sideRow(page, "My notes").click(), /[?&]folderId=/);
   check("My notes is quiet", quietRowsOk(await listRowShape(page)));
-  await sideRow(page, "Knowledge base").click();
-  await page.locator(".web-kbhome-seeall").first().click();
-  await col(page).locator(".web-list-item").first().waitFor({ timeout: 15000 });
-  await page.waitForTimeout(400);
-  check("the knowledge base list is quiet, in its sections", quietRowsOk(await listRowShape(page)) && (await col(page).locator(".web-list-group-head").count()) > 1);
+  await openKbList(page);
+  check("the knowledge base list is quiet, in its sections", quietRowsOk(await listRowShape(page)));
   await page.screenshot({ path: join(SHOTS, "list-kb-1280-light.png") });
   c = await contrast(page, ".web-list-col");
   note("light", c);
@@ -784,42 +912,36 @@ try {
   await page.emulateMedia({ colorScheme: "dark" });
   await setTheme(page, "dark");
   await openAllNotes(page);
-  await col(page).locator(".web-list-item").nth(1).click();
-  await page.waitForURL(/\/n\//, { timeout: 15000 });
-  await page.waitForTimeout(600);
+  await openListRow(page, 1);
   await col(page).locator(".web-list-item").nth(3).hover();
+  await frames(page);
   await page.screenshot({ path: join(SHOTS, "list-allnotes-1280-dark.png") });
   c = await contrast(page, ".web-list-col");
   note("dark", c);
   check("dark: All notes, 4.5:1 and 3:1", c.out.length === 0 && c.icons > 10, says(c));
   // What View switches on reads in dark too, and the knowledge base list's section headings.
-  await expand(page, "Types");
-  await sideRow(page, "Policies").click();
-  await col(page).locator("h2", { hasText: "Policies" }).waitFor({ timeout: 15000 });
-  await col(page).locator(".web-list-item").first().waitFor({ timeout: 15000 });
+  await openPolicies(page);
   for (const f of ["Tags", "Status", "Owner"]) await pick("menuitemcheckbox", f);
-  await page.keyboard.press("Escape");
-  await page.waitForTimeout(500);
+  await closeView();
+  await page.waitForFunction(() => document.querySelector(".web-list-col .web-list-pill") && document.querySelector(".web-list-col .web-list-foot"), null, { timeout: 10000 });
   await col(page).locator(".web-list-item").nth(1).hover();
+  await frames(page);
   c = await contrast(page, ".web-list-col");
   note("dark", c);
-  check("dark: tags, status and owner switched on read, 4.5:1 and 3:1", c.out.length === 0 && (await col(page).locator(".web-list-pill").count()) > 0, says(c));
+  check("dark: tags, status and owner switched on read, 4.5:1 and 3:1", c.out.length === 0, says(c));
   await page.screenshot({ path: join(SHOTS, "list-view-on-1280-dark.png") });
   for (const f of ["Tags", "Status", "Owner"]) await pick("menuitemcheckbox", f);
-  await page.keyboard.press("Escape");
-  await sideRow(page, "Knowledge base").click();
-  await page.locator(".web-kbhome-seeall").first().click();
-  await col(page).locator(".web-list-item").first().waitFor({ timeout: 15000 });
-  await page.waitForTimeout(400);
+  await closeView();
+  await openKbList(page);
   await col(page).locator(".web-list-item").nth(1).hover();
+  await frames(page);
   c = await contrast(page, ".web-list-col");
   note("dark", c);
   check("dark: the knowledge base list and its section headings, 4.5:1 and 3:1", c.out.length === 0, says(c));
   await openInbox(page);
-  await row(page, "Expense reimbursement").locator(".web-inbox-open").click();
-  await page.waitForURL(/\/n\//, { timeout: 15000 });
-  await page.waitForTimeout(800);
+  await openFromInbox(page, "Expense reimbursement");
   await row(page, "Call notes - Northwind renewal").hover();
+  await frames(page);
   await page.screenshot({ path: join(SHOTS, "list-inbox-1280-dark.png") });
   c = await contrast(page, ".web-inbox-col");
   note("dark", c);
@@ -832,18 +954,17 @@ try {
   for (const mode of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: mode });
     await page.goto(`${ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
-    await rows(page).first().waitFor({ timeout: 20000 });
+    await inboxReady(page);
     await setTheme(page, mode);
-    await page.waitForTimeout(500);
-    await row(page, "Expense reimbursement").locator(".web-inbox-open").click();
-    await page.waitForURL(/\/n\//, { timeout: 15000 });
-    await page.waitForTimeout(600);
+    await openFromInbox(page, "Expense reimbursement");
     await row(page, "Call notes - Northwind renewal").hover();
+    await frames(page);
     c = await contrast(page, ".web-inbox-col");
     note(mode, c);
     check(`Clear glass, ${mode}: the Inbox with a selected and a hovered row is 4.5:1 and 3:1`, c.out.length === 0, says(c));
     await openAllNotes(page);
     await col(page).locator(".web-list-item").nth(2).hover();
+    await frames(page);
     c = await contrast(page, ".web-list-col");
     note(mode, c);
     check(`Clear glass, ${mode}: All notes is 4.5:1 and 3:1`, c.out.length === 0, says(c));
@@ -852,13 +973,41 @@ try {
   await page.emulateMedia({ colorScheme: "light" });
 
   // ── 390 px with touch ─────────────────────────────────────────────────────
+  /** Every row menu (Change, Choose type, Snooze) of the last row that has it: inside the window, each item 40 px or more, and Escape closes it alone. */
+  const phoneMenus = async (p, where, scope) => {
+    const kinds = [
+      { label: "Change", rowsOf: scope.locator(".web-inbox-row", { hasText: "Looks like" }), button: /^Change the type/ },
+      { label: "Choose type", rowsOf: scope.locator(".web-inbox-row", { hasText: "No type yet" }), button: /^Choose a type/ },
+      { label: "Snooze", rowsOf: scope.locator(".web-inbox-row", { has: p.locator("[data-strip='check']") }), button: /^Snooze / },
+    ];
+    for (const k of kinds) {
+      const n = await k.rowsOf.count();
+      if (n === 0) continue;
+      await k.rowsOf.nth(n - 1).getByRole("button", { name: k.button }).tap();
+      const menu = scope.getByRole("menu");
+      await menu.waitFor({ timeout: 5000 });
+      const m = await menu.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), items: [...el.querySelectorAll('[role="menuitem"]')].map((i) => Math.round(i.getBoundingClientRect().height)) };
+      });
+      const inWindow = m.top >= 0 && m.bottom <= 844 && m.left >= 0 && m.right <= 390;
+      check(`phone ${where}: the last row's ${k.label} menu opens inside the window, every item 40 px or more`, inWindow && m.items.length > 0 && m.items.every((h) => h >= 40), JSON.stringify(m));
+      if (where === "light, the sheet" && k.label === "Choose type") {
+        // For the picture only, never a check: the browser's tap highlight on the button under the menu fades first.
+        await p.waitForTimeout(600);
+        await p.screenshot({ path: join(SHOTS, "list-sheet-menu-390-light.png") });
+      }
+      await p.keyboard.press("Escape");
+      await menu.waitFor({ state: "detached", timeout: 5000 });
+    }
+  };
   for (const mode of ["light", "dark"]) {
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: mode, hasTouch: true, isMobile: true, storageState: await context.storageState() });
     const p = watch(await phone.newPage(), `phone-${mode}`);
     await p.goto(`${ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
-    await rows(p).first().waitFor({ timeout: 20000 });
+    await inboxReady(p);
     await setTheme(p, mode);
-    await p.waitForTimeout(500);
+    await frames(p);
     const full = await inbox(p).evaluate((el) => Math.round(el.getBoundingClientRect().width));
     check(`phone ${mode}: on /review the Inbox fills the screen`, full === 390 && !(await p.locator(".web-inbox-main").isVisible()) && (await p.locator(".web-inbox-col.is-sheet").count()) === 0, String(full));
     check(`phone ${mode}: on touch every row shows its actions`, (await shownStrips(p)) === (await rows(p).count()));
@@ -869,24 +1018,29 @@ try {
     c = await contrast(p, ".web-inbox-col");
     note(mode, c);
     check(`phone ${mode}: the Inbox is 4.5:1 and 3:1`, c.out.length === 0, says(c));
+    await phoneMenus(p, `${mode}, /review`, inbox(p));
+    await p.evaluate(() => document.querySelector(".web-inbox-col .web-list")?.scrollTo(0, 0));
 
-    // A pick opens the page; the Inbox steps behind it.
-    await row(p, "Expense reimbursement").locator(".web-inbox-open").tap();
+    // A pick opens the page; the Inbox steps behind it. The board's page has no cover, so this one hasn't.
+    const BOARD_LIKE = "Acceptable use of AI tools";
+    await row(p, BOARD_LIKE).locator(".web-inbox-open").tap();
     await p.waitForURL(/\/n\//, { timeout: 15000 });
-    await p.waitForTimeout(800);
+    await p.waitForFunction((t) => document.querySelector(".web-note-title")?.textContent?.includes(t), BOARD_LIKE, { timeout: 20000 });
     check(`phone ${mode}: a page picked from it covers the Inbox`, !(await inbox(p).isVisible()));
     // Over the open page, the sidebar's Inbox is the peek sheet.
     const openSheet = async () => {
-      await p.getByRole("button", { name: "Open sidebar" }).first().tap();
-      await p.waitForTimeout(400);
+      await openSidebar(p);
       await sideRow(p, "Inbox").tap();
       await p.locator(".web-inbox-col.is-sheet").waitFor({ timeout: 5000 });
-      await p.waitForTimeout(300);
+      await p.waitForFunction(() => document.activeElement?.getAttribute("aria-selected") === "true", null, { timeout: 5000 });
     };
+    const sheetGone = () => p.locator(".web-inbox-col.is-sheet").waitFor({ state: "detached", timeout: 5000 });
     const pageUrl = p.url();
     await openSheet();
     const sheet = await p.locator(".web-inbox-col.is-sheet").evaluate((el) => {
       const r = el.getBoundingClientRect();
+      const title = document.querySelector(".web-note-title")?.getBoundingClientRect();
+      const byline = document.querySelector(".web-verify-byline")?.getBoundingClientRect() ?? null;
       return {
         role: el.getAttribute("role"),
         modal: el.getAttribute("aria-modal"),
@@ -897,42 +1051,64 @@ try {
         focusIn: el.contains(document.activeElement) && document.activeElement.getAttribute("aria-selected") === "true",
         inert: document.querySelector(".web-main")?.inert === true,
         scrim: !!document.querySelector(".web-inbox-scrim"),
+        titleAbove: !!title && title.bottom <= r.top,
+        bylineAbove: !byline || byline.bottom <= r.top,
       };
     });
-    check(`phone ${mode}: over an open page the sidebar's Inbox is a bottom sheet`, sheet.role === "dialog" && sheet.modal === "true" && sheet.position === "fixed" && sheet.bottom === 844 && sheet.width === 390 && sheet.top > 120, JSON.stringify(sheet));
-    check(`phone ${mode}: …the page stays in place under it, dimmed and out of reach`, p.url() === pageUrl && sheet.inert && sheet.scrim && (await p.locator(".web-note-title, .web-kb-title").first().isVisible()));
+    check(`phone ${mode}: over an open page the sidebar's Inbox is a bottom sheet, the board's 72% of the screen`, sheet.role === "dialog" && sheet.modal === "true" && sheet.position === "fixed" && sheet.bottom === 844 && sheet.width === 390 && sheet.top >= 230 && sheet.top <= 242, JSON.stringify(sheet));
+    check(`phone ${mode}: …the page stays in place above it, its name and byline in view, dimmed and out of reach`, p.url() === pageUrl && sheet.inert && sheet.scrim && sheet.titleAbove && sheet.bylineAbove, JSON.stringify(sheet));
     check(`phone ${mode}: …focus starts on its chosen tab`, sheet.focusIn);
     const sheetSmall = await smallTargets(p, ".web-inbox-col.is-sheet");
     check(`phone ${mode}: …every target in the sheet is 40 px or more`, sheetSmall.length === 0, sheetSmall.join(" | "));
     await p.screenshot({ path: join(SHOTS, `list-sheet-390-${mode}.png`) });
     c = await contrast(p, ".web-inbox-col.is-sheet");
     note(mode, c);
-    check(`phone ${mode}: the sheet is 4.5:1 and 3:1`, c.out.length === 0, says(c));
+    check(`phone ${mode}: the sheet is 4.5:1 and 3:1, its handle measured`, c.out.length === 0 && c.handle !== null && Number(c.handle) >= 3, says(c));
+    // Its row menus stay in the window too, and Escape in one closes the menu, not the sheet.
+    await phoneMenus(p, `${mode}, the sheet`, p.locator(".web-inbox-col.is-sheet"));
+    check(`phone ${mode}: …and the sheet is still open after them`, (await p.locator(".web-inbox-col.is-sheet").count()) === 1);
+    // Focus stays in the sheet both ways round, and Escape closes it wherever focus is.
+    const inSheet = () => p.evaluate(() => !!document.activeElement?.closest(".web-inbox-col.is-sheet"));
+    await p.locator('.web-inbox-col.is-sheet [role="tab"][aria-selected="true"]').focus();
+    const back = [];
+    for (let i = 0; i < 3; i++) {
+      await p.keyboard.press("Shift+Tab");
+      back.push(await inSheet());
+    }
+    const stops = await p.locator(".web-inbox-col.is-sheet").evaluate((el) => [...el.querySelectorAll("button, [href], [tabindex]")].filter((b) => b.tabIndex >= 0 && b.getClientRects().length > 0).length);
+    const ahead = [];
+    for (let i = 0; i < stops + 2; i++) {
+      await p.keyboard.press("Tab");
+      ahead.push(await inSheet());
+    }
+    check(`phone ${mode}: Shift+Tab and Tab go round inside the sheet`, back.every(Boolean) && ahead.every(Boolean), `back ${back.join(",")}; ahead over ${stops} stops ${ahead.every(Boolean)}`);
+    await p.evaluate(() => document.activeElement?.blur());
     await p.keyboard.press("Escape");
-    await p.locator(".web-inbox-col.is-sheet").waitFor({ state: "detached", timeout: 5000 });
-    check(`phone ${mode}: Escape puts it away, the page as it was`, p.url() === pageUrl && !(await p.evaluate(() => document.querySelector(".web-main")?.inert)) && (await p.evaluate(() => document.activeElement?.getAttribute("aria-label"))) === "Open sidebar");
+    await sheetGone();
+    check(`phone ${mode}: Escape closes it even with focus nowhere, focus back on the top bar`, p.url() === pageUrl && !(await p.evaluate(() => document.querySelector(".web-main")?.inert)) && (await p.evaluate(() => document.activeElement?.getAttribute("aria-label"))) === "Open sidebar");
+    await openSheet();
+    await p.keyboard.press("Escape");
+    await sheetGone();
+    check(`phone ${mode}: Escape from its tab puts it away, the page as it was`, p.url() === pageUrl);
     await openSheet();
     await p.locator(".web-inbox-scrim").tap({ position: { x: 195, y: 40 } });
-    await p.locator(".web-inbox-col.is-sheet").waitFor({ state: "detached", timeout: 5000 });
+    await sheetGone();
     check(`phone ${mode}: a tap on the page behind puts it away`, p.url() === pageUrl);
     await openSheet();
     await p.locator(".web-inbox-handle").tap();
-    await p.locator(".web-inbox-col.is-sheet").waitFor({ state: "detached", timeout: 5000 });
+    await sheetGone();
     check(`phone ${mode}: so does its handle`, p.url() === pageUrl);
     await openSheet();
     await row(p, "Call prep - Halden Foods").locator(".web-inbox-open").tap();
     await p.waitForURL((u) => u.href !== pageUrl, { timeout: 15000 });
-    await p.locator(".web-inbox-col.is-sheet").waitFor({ state: "detached", timeout: 5000 });
+    await sheetGone();
     await p.waitForFunction(() => document.querySelector(".web-note-title")?.textContent?.includes("Call prep - Halden Foods"), null, { timeout: 20000 });
     check(`phone ${mode}: picking a row closes the sheet and shows that page`, !(await inbox(p).isVisible()) && !(await p.evaluate(() => document.querySelector(".web-main")?.inert)));
     check(`phone ${mode}: nothing scrolls sideways with a page open`, await noOverflowX(p));
 
     // A page list at 390.
-    await p.getByRole("button", { name: "Open sidebar" }).first().tap();
-    await p.waitForTimeout(400);
-    await sideRow(p, "All notes").tap();
-    await col(p).locator(".web-list-item").first().waitFor({ timeout: 15000 });
-    await p.waitForTimeout(500);
+    await openSidebar(p);
+    await openList(p, () => sideRow(p, "All notes").tap(), ALL_NOTES);
     check(`phone ${mode}: All notes is quiet`, quietRowsOk(await listRowShape(p)));
     check(`phone ${mode}: …its whole name in the header`, await col(p).locator("h2").evaluate((el) => el.textContent === "All notes" && el.scrollWidth <= el.clientWidth));
     const listSmall = await smallTargets(p, ".web-list-col");
@@ -943,12 +1119,8 @@ try {
     note(mode, c);
     check(`phone ${mode}: All notes is 4.5:1 and 3:1`, c.out.length === 0, says(c));
     // The longest list name beside six finger-sized buttons: the knowledge base list.
-    await p.getByRole("button", { name: "Open sidebar" }).first().tap();
-    await p.waitForTimeout(400);
-    await sideRow(p, "Knowledge base").tap();
-    await p.locator(".web-kbhome-seeall").first().tap();
-    await col(p).locator(".web-list-item").first().waitFor({ timeout: 15000 });
-    await p.waitForTimeout(500);
+    await openSidebar(p);
+    await openKbList(p, true);
     check(`phone ${mode}: the knowledge base list keeps its whole name`, await col(p).locator("h2").evaluate((el) => el.textContent === "Knowledge base" && el.scrollWidth <= el.clientWidth));
     const kbSmall = await smallTargets(p, ".web-list-col");
     check(`phone ${mode}: …every target in it is 40 px or more, its section headings too`, kbSmall.length === 0, kbSmall.join(" | "));
@@ -956,6 +1128,22 @@ try {
     await p.screenshot({ path: join(SHOTS, `list-kb-390-${mode}.png`) });
     await phone.close();
   }
+
+  // Publish, last: the phone drew its sheet over this page while it still waited for approval.
+  await openInbox(page);
+  const ai = row(page, "Acceptable use of AI tools");
+  await ai.hover();
+  await ai.getByRole("button", { name: "Approve and publish" }).click();
+  await ai.getByRole("button", { name: "Publish", exact: true }).click();
+  await gone("Acceptable use of AI tools");
+  const approval = await one(
+    `SELECT a.revision, encode(sha256(convert_to(ni.content, 'UTF8')), 'hex') AS live, a.approved_by
+       FROM note_approvals a JOIN note_index ni ON ni.doc_id = a.doc_id WHERE a.doc_id = $1 ORDER BY a.approved_at DESC LIMIT 1`,
+    [await docOf("Acceptable use of AI tools")],
+  );
+  check("Publish approves the page as it is now, as the owner", approval?.revision === approval?.live && approval?.approved_by === owner.id, JSON.stringify(approval));
+  await tabsSay(`All ${ALL - 6} | To sort ${sort.total - 3} | To approve ${feed.counts.total - 3}`);
+  check("…and the tabs' counts follow it", true);
   console.log(`lowest contrast: light text ${lowest.light.text.toFixed(2)}:1, icons ${lowest.light.icon.toFixed(2)}:1; dark text ${lowest.dark.text.toFixed(2)}:1, icons ${lowest.dark.icon.toFixed(2)}:1`);
 
   // ── Side by side with the picked boards ───────────────────────────────────
@@ -1033,6 +1221,16 @@ try {
 } catch (e) {
   console.error(e);
   if (problems.length) console.error(problems.join("\n"));
+  // What the servers said last, and what the open windows show, for a failure that does not explain itself.
+  for (const s of servers) console.error(`--- server ${s.origin}, last lines:\n${s.log.split("\n").slice(-40).join("\n")}`);
+  for (const ctx of browser?.contexts() ?? []) {
+    for (const pg of ctx.pages()) {
+      const at = pg.url();
+      const inboxState = await pg.evaluate(() => document.querySelector(".web-inbox-col")?.innerText.slice(0, 400) ?? "(no Inbox)").catch(() => "(gone)");
+      console.error(`--- window ${at}\n${inboxState}`);
+      await pg.screenshot({ path: join(SHOTS, `failure-${Date.now()}.png`) }).catch(() => undefined);
+    }
+  }
   exitCode = 1;
 } finally {
   await browser?.close();
