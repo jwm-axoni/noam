@@ -6758,7 +6758,9 @@ a.web-home-tile:focus-visible,
   flex-wrap: wrap;
   row-gap: 4px;
 }
-:root[data-theme-preset="serenity"] .web-ask-compose {
+/* The pill: the rail, the floating card and its sheet, and the box under a selection. */
+:root[data-theme-preset="serenity"] .web-ask-compose,
+:root[data-theme-preset="serenity"] .sel-ask-compose {
   gap: 6px;
   padding: 5px 5px 5px 14px;
   border-color: var(--border-strong);
@@ -6766,16 +6768,32 @@ a.web-home-tile:focus-visible,
   background: var(--bg-elevated);
   box-shadow: var(--shadow-sm);
 }
-:root[data-theme-preset="serenity"] .web-ask-compose:focus-within {
+:root[data-theme-preset="serenity"] .web-ask-compose:focus-within,
+:root[data-theme-preset="serenity"] .sel-ask-compose:focus-within {
   border-color: var(--accent);
+}
+:root[data-theme-preset="serenity"] .sel-ask-compose > svg {
+  display: none;
 }
 /* One line that grows with the question where the engine can size a box to its
    text; elsewhere the box keeps its rows, rounded. */
-:root[data-theme-preset="serenity"] .web-ask-input {
+:root[data-theme-preset="serenity"] .web-ask-input,
+:root[data-theme-preset="serenity"] .sel-ask-input {
   min-height: 28px;
   padding: 5px 0;
   line-height: 18px;
   field-sizing: content;
+}
+/* The placeholder sits between the secondary and tertiary greys: 4.5:1 or more on
+   the pill in light and dark (the browser's own grey was 3.4:1 on the dark pill). */
+:root[data-theme-preset="serenity"] .web-ask-input::placeholder,
+:root[data-theme-preset="serenity"] .sel-ask-input::placeholder {
+  color: color-mix(in srgb, var(--text-secondary) 40%, var(--text-tertiary));
+  opacity: 1;
+}
+/* The box under a selection: the request as the drawer's bubble, its actions after the answer. */
+:root[data-theme-preset="serenity"] .sel-ask-question {
+  margin: 2px 2px 0 0;
 }
 :root[data-theme-preset="serenity"] .web-ask-send {
   width: 28px;
