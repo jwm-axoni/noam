@@ -20,6 +20,11 @@
 //    the routes answered, the real
 //    server says Ask isn't set up: a plain notice, the box disabled, no
 //    suggestions; a model the org's rules refuse says so too.
+// 4. Answers arrive as an event stream (web-e2e-ask-stream.mjs, picked option
+//    B in docs/design/streaming-answers/): the byline line reads "<helper> ·
+//    reading N pages", then "writing", with Stop; the source cards appear only
+//    once it is done; Stop keeps the text marked "Stopped"; an error event
+//    mid-stream discards the text.
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-home-ask).
 // Fails on any uncaught page error or console error.
 //
@@ -32,6 +37,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkLayoutOnScreenshots } from "./web-e2e-layout.mjs";
+import { streamAskAnswers } from "./web-e2e-ask-stream.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -108,6 +114,8 @@ async function waitForHealth(ms = 30000) {
   throw new Error(`server did not start:\n${serverLog}`);
 }
 
+/** An answer that is done (not one still being written). */
+const DONE_TEXT = ".web-home-ask-turn:not(:has(.is-streaming)) .web-home-ask-text";
 const problems = [];
 let browser;
 let exitCode = 0;
@@ -117,6 +125,7 @@ try {
   browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2, colorScheme: "light" });
   const page = await context.newPage();
+  await streamAskAnswers(page);
   checkLayoutOnScreenshots(page, problems, "page ");
   page.on("pageerror", (err) => problems.push(`pageerror: ${err.stack || err.message}`));
   page.on("console", (msg) => {
@@ -199,7 +208,7 @@ try {
 
   // A suggestion asks at once, about the vault: no docId, no history.
   await page.locator(".web-home-ask-chip").first().click();
-  await page.locator(".web-home-ask-text").first().waitFor({ timeout: 10000 });
+  await page.locator(DONE_TEXT).first().waitFor({ timeout: 10000 });
   check("a suggestion asks once, with no docId and no history", asks.length === 1 && !("docId" in asks[0]) && !("history" in asks[0]) && asks[0].question === chips[0], JSON.stringify(asks[0]));
   check("…with the vault's id", asks[0].vaultId === seed.vaultId);
   check("…and the question stays in the box", (await box.inputValue()) === chips[0]);
@@ -245,7 +254,7 @@ try {
   await page.locator(".web-home-ask-follow").fill("Can I claim childcare?");
   await page.locator(".web-home-ask-follow").press("Enter");
   await page.locator(".web-home-ask-q", { hasText: "Can I claim childcare?" }).waitFor({ timeout: 10000 });
-  await page.waitForFunction(() => document.querySelectorAll(".web-home-ask-text").length === 2, null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelectorAll(".web-home-ask-turn:not(:has(.is-streaming)) .web-home-ask-text").length === 2, null, { timeout: 10000 });
   check(
     "a follow-up sends the earlier turn as history, still with no docId",
     asks.length === 2 && !("docId" in asks[1]) && JSON.stringify(asks[1].history) === JSON.stringify([
@@ -304,8 +313,54 @@ try {
   await page.getByRole("button", { name: "Close the answer" }).click();
 
   // Phone, 390 px: the answered state stacks the cards under the answer.
+  // ── Streamed (option B, a quiet status line) ───────────────────────────────
+  const turnNow = () => page.locator(".web-home-ask-turn").last();
+  await page.evaluate(() => (window.__askStream.gate = "reading"));
+  await box.fill("How much parental leave is there?");
+  await box.press("Enter");
+  await turnNow().locator('[data-ask-status="reading"]').waitFor({ timeout: 10000 });
+  const homeLine = (await turnNow().locator(".web-home-ask-by").innerText()).replace(/\s+/g, " ");
+  check("streamed: before the first word the byline line reads '<helper> · reading 4 pages' with Stop", homeLine.includes("Peekaboo · reading 4 pages") && (await turnNow().locator(".web-ask-stop").count()) === 1, homeLine);
+  check("…no source cards, no 'Thinking…'", (await page.locator(".web-home-ask-card").count()) === 0 && !(await turnNow().innerText()).includes("Thinking"));
+  await page.screenshot({ path: join(SHOTS, "home-stream-reading-1280.png") });
+  await page.evaluate(() => {
+    window.__askStream.gate = "writing";
+    const r = window.__askStream.release;
+    window.__askStream.release = null;
+    r?.();
+  });
+  await turnNow().locator('[data-ask-status="writing"]').waitFor({ timeout: 10000 });
+  await turnNow().locator(".web-home-ask-text", { hasText: "16" }).waitFor({ timeout: 5000 });
+  check("…then 'writing' with Stop, the text so far with a caret, still no cards", (await turnNow().locator(".web-ask-stop").count()) === 1 && (await turnNow().locator(".web-ask-caret").count()) === 1 && (await page.locator(".web-home-ask-card").count()) === 0);
+  await page.screenshot({ path: join(SHOTS, "home-stream-writing-1280.png") });
+  await page.evaluate(() => window.__askStreamRelease());
+  await page.locator(".web-home-ask-card").first().waitFor({ timeout: 10000 });
+  check("…done: today's byline and the source cards", (await turnNow().locator(".web-home-ask-by").innerText()).trim() === "Peekaboo · from 4 pages, 3 approved" && (await page.locator(".web-home-ask-card").count()) === 4 && (await page.locator(".web-ask-stop, .web-ask-caret").count()) === 0);
+  await page.screenshot({ path: join(SHOTS, "home-stream-done-1280.png") });
+  await page.evaluate(() => (window.__askStream.gate = "writing"));
+  await page.locator(".web-home-ask-follow").fill("And for adoption?");
+  await page.locator(".web-home-ask-follow").press("Enter");
+  await turnNow().locator('[data-ask-status="writing"]').waitFor({ timeout: 10000 });
+  await turnNow().locator(".web-home-ask-text", { hasText: "Book" }).waitFor({ timeout: 5000 });
+  const abortedBefore = await page.evaluate(() => window.__askStream.aborted);
+  await turnNow().getByRole("button", { name: "Stop the answer" }).click();
+  await turnNow().locator(".web-home-ask-quiet", { hasText: "Stopped" }).waitFor({ timeout: 5000 });
+  check("Stop keeps the text marked Stopped, and ends the request", (await turnNow().locator(".web-home-ask-text").innerText()).includes("Book") && (await page.evaluate(() => window.__askStream.aborted)) === abortedBefore + 1);
+  check("…the earlier answer keeps its cards (a stopped turn has none)", (await page.locator(".web-home-ask-card").count()) === 4);
+  await page.evaluate(() => {
+    window.__askStreamRelease();
+    window.__askStream.errorAfter = 3;
+  });
+  await page.locator(".web-home-ask-follow").fill("Break it?");
+  await page.locator(".web-home-ask-follow").press("Enter");
+  await turnNow().locator(".web-home-ask-error").waitFor({ timeout: 10000 });
+  check("an error event mid-stream fails in today's words and drops the text", (await turnNow().locator(".web-home-ask-error").innerText()) === "Claude couldn't be reached. Try again in a moment." && (await turnNow().locator(".web-home-ask-text").count()) === 0);
+  await page.evaluate(() => (window.__askStream.errorAfter = null));
+  await page.getByRole("button", { name: "Close the answer" }).click();
+
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light", storageState: await context.storageState() });
   const p2 = await phone.newPage();
+  await streamAskAnswers(p2);
   checkLayoutOnScreenshots(p2, problems, "p2 ");
   p2.on("pageerror", (err) => problems.push(`pageerror(phone): ${err.message}`));
   p2.on("console", (msg) => {

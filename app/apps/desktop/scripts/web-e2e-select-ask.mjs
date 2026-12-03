@@ -33,7 +33,10 @@
 //    - dark mode;
 //    - at 390 px the bar is Copy | Comment | Ask, 16 px in from the edges, and Ask opens the bottom
 //      sheet with the selection pinned as a quote; its edits are the shared
-//      diff with Apply / Reject; no horizontal scroll.
+//      diff with Apply / Reject; no horizontal scroll;
+//    - answers arrive as an event stream (web-e2e-ask-stream.mjs): the box
+//      keeps its "Thinking…" line while one is written and draws tracked
+//      changes only from the finished answer.
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
 // Fails on any uncaught page error or console error.
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-select-ask).
@@ -48,6 +51,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkLayoutOnScreenshots } from "./web-e2e-layout.mjs";
+import { streamAskAnswers } from "./web-e2e-ask-stream.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -192,6 +196,7 @@ async function answerAskRoutes(page, ctx, asks) {
 
 async function signIn(context, label) {
   const page = watch(await context.newPage(), label);
+  await streamAskAnswers(page);
   await page.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
   await page.getByLabel("Email").fill(OWNER.email);
   await page.getByLabel("Password").fill(OWNER.password);
@@ -368,8 +373,13 @@ try {
   await page.screenshot({ path: join(SHOTS, "02-box-chips-1280.png") });
 
   // ── Rewrite clearer: tracked changes, nothing written ─────────────────────
+  await page.evaluate(() => (window.__askStream.gate = "reading"));
   await box.locator('[data-chip="clearer"]').click();
+  await page.waitForFunction(() => window.__askStream.release !== null, null, { timeout: 10000 });
+  check("while the answer streams the box says Thinking… and draws nothing yet", (await page.locator('.sel-ask[data-state="asking"] .sel-ask-thinking').count()) === 1 && (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0);
+  await page.evaluate(() => window.__askStreamRelease());
   await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  check("…and the finished answer came as a stream", (await page.evaluate(() => window.__askStream.streamed)) >= 1);
   const a0 = asks.at(-1);
   check("the chip sends the selection with the open page", a0.selection === SEL && a0.docId === remote && a0.vaultId === vault.id && a0.question.includes("so it reads clearer"));
   check("the old text is struck through in the page", (await page.locator(".cm-ask-del").allInnerTexts()).join("") === SEL);

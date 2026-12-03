@@ -33,7 +33,12 @@
 //      with no animation;
 //    - without the Ask routes answered, the card says Ask isn't set up;
 //    - at 390 px the button is the same floating mascot and the card a bottom
-//      sheet, with no horizontal scroll.
+//      sheet, with no horizontal scroll;
+//    - answers arrive as an event stream (the browser's stand-in,
+//      web-e2e-ask-stream.mjs): the card's Claude line reads "reading N pages",
+//      then "writing" with Stop, and the finished turn is today's; Stop keeps
+//      the text marked "Stopped"; under reduced motion the caret does not blink.
+//      The three states are shot at 1280 and 390 px, light and dark.
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
 // Fails on any uncaught page error or console error.
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-page-ask).
@@ -48,6 +53,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkLayoutOnScreenshots } from "./web-e2e-layout.mjs";
+import { streamAskAnswers } from "./web-e2e-ask-stream.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -134,6 +140,8 @@ const sha = (s) => createHash("sha256").update(s, "utf8").digest("hex");
 const problems = [];
 let browser;
 let exitCode = 0;
+/** A turn whose answer is done (not one still being written). */
+const DONE_ANSWER = ".web-ask-reply:not(:has(.is-streaming)) .web-ask-answer";
 const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
 function watch(page, label) {
@@ -244,6 +252,7 @@ async function lastLineClear(page) {
 
 async function signIn(context, label) {
   const page = watch(await context.newPage(), label);
+  await streamAskAnswers(page);
   await page.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
   await page.getByLabel("Email").fill(OWNER.email);
   await page.getByLabel("Password").fill(OWNER.password);
@@ -455,7 +464,7 @@ try {
   await card.locator('[data-action="related"]').click();
   await page.waitForFunction(() => document.querySelector(".web-page-ask-card svg.ask-mascot")?.getAttribute("data-state") === "think", null, { timeout: 3000 });
   check("the mascot thinks while it answers", (await card.locator(".web-ask-reply .muted", { hasText: "Thinking" }).count()) === 1);
-  await card.locator(".web-ask-answer").waitFor({ timeout: 10000 });
+  await card.locator(DONE_ANSWER).waitFor({ timeout: 10000 });
   check("…cheers when the answer lands", (await card.locator("svg.ask-mascot").getAttribute("data-state")) === "happy");
   check("the action sent its prompt with the open page", asks[0]?.docId === remote && asks[0]?.vaultId === vault.id && asks[0]?.question.includes('related to "Remote work"') && !asks[0]?.since);
   check("the bubble shows the action's label", (await card.locator(".web-ask-question").innerText()) === "Find related pages");
@@ -469,7 +478,7 @@ try {
   // ── What changed since I last read it ─────────────────────────────────────
   await card.getByRole("button", { name: "Start over" }).click();
   await card.locator('[data-action="changes"]').click();
-  await card.locator(".web-ask-answer").waitFor({ timeout: 10000 });
+  await card.locator(DONE_ANSWER).waitFor({ timeout: 10000 });
   check("the changes action asks since the last read", asks[1]?.since === "last_read" && asks[1]?.question.startsWith('What changed on the page "Remote work"'));
   await page.screenshot({ path: join(SHOTS, "card-changes-1280.png") });
 
@@ -506,7 +515,7 @@ try {
   const panelInput = panel.getByRole("textbox", { name: "Ask about this page" });
   await panelInput.fill("When are core hours?");
   await panelInput.press("Enter");
-  await panel.locator(".web-ask-answer").nth(1).waitFor({ timeout: 10000 });
+  await panel.locator(DONE_ANSWER).nth(1).waitFor({ timeout: 10000 });
   check("a follow-up in the panel carries the card's turn as history", asks[3]?.history?.length === 2 && asks[3].history[0].content.includes("checklist"));
   await page.mouse.move(400, 400);
   await page.screenshot({ path: join(SHOTS, "open-in-panel-1280.png") });
@@ -520,20 +529,20 @@ try {
   for (const [id, needle] of [["check", 'against the approved pages'], ["summarize", "Summarize the page"]]) {
     await card.getByRole("button", { name: "Start over" }).click();
     await card.locator(`[data-action="${id}"]`).click();
-    await card.locator(".web-ask-answer").waitFor({ timeout: 10000 });
+    await card.locator(DONE_ANSWER).waitFor({ timeout: 10000 });
     check(`the ${id} action sends its prompt`, asks.at(-1).question.includes(needle) && asks.at(-1).docId === remote);
     if (id === "check") check("the check's answer cites the approved page", (await card.locator(".web-ask-chip").allInnerTexts()).join("|") === "Expense reimbursement");
   }
   await card.getByRole("button", { name: "Start over" }).click();
   await box.fill("Who can work remotely?");
   await box.press("Enter");
-  await card.locator(".web-ask-answer").waitFor({ timeout: 10000 });
+  await card.locator(DONE_ANSWER).waitFor({ timeout: 10000 });
   check("a typed question is sent as typed", asks.at(-1).question === "Who can work remotely?" && !asks.at(-1).label);
 
   // ── Dark mode ─────────────────────────────────────────────────────────────
   await card.getByRole("button", { name: "Start over" }).click();
   await card.locator('[data-action="related"]').click();
-  await card.locator(".web-ask-answer").waitFor({ timeout: 10000 });
+  await card.locator(DONE_ANSWER).waitFor({ timeout: 10000 });
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
   await page.waitForTimeout(2200);
   const darkBg = await card.evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -662,10 +671,78 @@ try {
   check("reduced motion: the mascot still grows on hover, with no bounce", stillMascot.width > 56 * 1.12 && stillMascot.transition.split(",").every((t) => parseFloat(t) < 0.01), JSON.stringify(stillMascot));
   await still.close();
 
+  // ── Streamed answers (option B, a quiet status line) ──────────────────────
+  const release = (pg, next = null) =>
+    pg.evaluate((g) => {
+      const r = window.__askStream.release;
+      window.__askStream.release = null;
+      window.__askStream.gate = g;
+      r?.();
+    }, next);
+  for (const [width, height] of [[1280, 860], [390, 844]]) {
+    for (const scheme of ["light", "dark"]) {
+      const sctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: scheme, hasTouch: width < 700, storageState: await context.storageState() });
+      const sp = watch(await sctx.newPage(), `stream-${width}-${scheme}`);
+      await streamAskAnswers(sp);
+      await answerAskRoutes(sp, ctx, []);
+      await sp.goto(noteUrl, { waitUntil: "load" });
+      await sp.locator(".cm-content").waitFor({ timeout: 20000 });
+      if (scheme === "dark") await sp.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+      await sp.locator(".web-page-ask-pill").click();
+      const sc = sp.locator(".web-page-ask-card");
+      await sc.waitFor();
+      await sp.evaluate(() => (window.__askStream.gate = "reading"));
+      const sbox = sc.getByRole("textbox", { name: "Ask anything about this page" });
+      await sbox.fill("Can I work from another country?");
+      await sbox.press("Enter");
+      await sc.locator('[data-ask-status="reading"]').waitFor({ timeout: 10000 });
+      const tag = `${width}${scheme === "dark" ? "-dark" : ""}`;
+      const line = (await sc.locator(".web-ask-who").innerText()).replace(/\s+/g, " ");
+      check(`${tag}: the card's line reads "Claude · reading 1 page" before the first word`, line.includes("Claude · reading 1 page") && (await sc.locator(".web-ask-stop").count()) === 1, line);
+      await sp.mouse.move(10, 10);
+      await sp.screenshot({ path: join(SHOTS, `built-card-${tag}-reading.png`) });
+      await release(sp, "writing");
+      await sc.locator('[data-ask-status="writing"]').waitFor({ timeout: 10000 });
+      await sc.locator(".web-ask-answer", { hasText: "11:00" }).waitFor({ timeout: 5000 });
+      check(`${tag}: then "writing" with Stop, the text so far and no chips`, (await sc.locator(".web-ask-stop").count()) === 1 && (await sc.locator(".web-ask-chip").count()) === 0);
+      await sp.screenshot({ path: join(SHOTS, `built-card-${tag}-writing.png`) });
+      await release(sp);
+      await sc.locator(DONE_ANSWER).waitFor({ timeout: 10000 });
+      check(`${tag}: done is today's turn: the line reads Claude, the chips under the answer`, (await sc.locator(".web-ask-who").innerText()).trim() === "Claude" && (await sc.locator(".web-ask-chip").allInnerTexts()).join("|") === "Working hours");
+      await sp.screenshot({ path: join(SHOTS, `built-card-${tag}-done.png`) });
+      check(`${tag}: no horizontal scroll`, await noOverflow(sp));
+      await sctx.close();
+    }
+  }
+  // Stop in the card, and reduced motion.
+  const rm = await browser.newContext({ viewport: { width: 1280, height: 860 }, reducedMotion: "reduce", storageState: await context.storageState() });
+  const rp1 = watch(await rm.newPage(), "stream-still");
+  await streamAskAnswers(rp1);
+  await answerAskRoutes(rp1, ctx, []);
+  await rp1.goto(noteUrl, { waitUntil: "load" });
+  await rp1.locator(".cm-content").waitFor({ timeout: 20000 });
+  await rp1.locator(".web-page-ask-pill").click();
+  const rc = rp1.locator(".web-page-ask-card");
+  await rc.waitFor();
+  await rp1.evaluate(() => (window.__askStream.gate = "writing"));
+  await rc.getByRole("textbox", { name: "Ask anything about this page" }).fill("Can I work from another country?");
+  await rc.getByRole("textbox", { name: "Ask anything about this page" }).press("Enter");
+  await rc.locator(".web-ask-answer", { hasText: "11:00" }).waitFor({ timeout: 10000 });
+  const caret = await rc.locator(".web-ask-caret").evaluate((el) => getComputedStyle(el).animationName);
+  check("reduced motion: the caret does not blink", caret === "none", caret);
+  const kept = (await rc.locator(".web-ask-answer").innerText()).trim();
+  await rc.getByRole("button", { name: "Stop the answer" }).click();
+  await rc.locator(".web-ask-note", { hasText: "Stopped" }).waitFor({ timeout: 5000 });
+  check("Stop in the card keeps the text, marked Stopped, with no chips", (await rc.locator(".web-ask-answer").innerText()).trim() === kept && (await rc.locator(".web-ask-chip, .web-ask-stop").count()) === 0, kept);
+  check("…and ended the request", (await rp1.evaluate(() => window.__askStream.aborted)) === 1);
+  check("…and Start over is offered again", await rc.getByRole("button", { name: "Start over" }).isEnabled());
+  await rm.close();
+
   // ── Phone ─────────────────────────────────────────────────────────────────
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, storageState: await context.storageState() });
   const p2 = watch(await phone.newPage(), "phone");
   const phoneAsks = [];
+  await streamAskAnswers(p2);
   await answerAskRoutes(p2, ctx, phoneAsks);
   const phoneRead = readResponse(p2, remote, "open");
   await p2.goto(noteUrl, { waitUntil: "load" });
@@ -700,7 +777,7 @@ try {
   await p2.screenshot({ path: join(SHOTS, "phone-sheet-390.png") });
   check("phone: no horizontal scroll with the sheet open", await noOverflow(p2));
   await sheet.locator('[data-action="related"]').tap();
-  await sheet.locator(".web-ask-answer").waitFor({ timeout: 10000 });
+  await sheet.locator(DONE_ANSWER).waitFor({ timeout: 10000 });
   await p2.screenshot({ path: join(SHOTS, "phone-answered-390.png") });
   check("phone: no horizontal scroll with an answer", await noOverflow(p2));
   await p2.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
