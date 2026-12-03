@@ -72,6 +72,14 @@ export function nextRovingIndex(current: number, count: number, key: string): nu
   }
 }
 
+const FOCUSABLE =
+  'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+/** The elements Tab stops at inside `root`, in order: focusable, not taken out of the order, drawn. */
+export function tabStops(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0);
+}
+
 /**
  * A focus trap for the full-screen (phone-width) drawer: where Tab should go
  * instead of leaving it. `focused` is the index of the focused element among

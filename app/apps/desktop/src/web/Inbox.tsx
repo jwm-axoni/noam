@@ -33,6 +33,7 @@ import {
 import { reviewErrorText, SNOOZE_DAYS } from "./reviewModel";
 import { inboxRenamed } from "./renameReviewModel";
 import { useQuietList } from "./NoteListColumn";
+import { tabStops, trapTabTarget } from "./drawer";
 
 // The Inbox (picked option A): one list in the middle column with three chips.
 // "To sort" is this person's new pages with no type, each with a suggested
@@ -263,8 +264,6 @@ export function InboxColumn({
   // The quiet column (Serenity) says on the row's one reason line what the strip's words said, so
   // its strip is the actions alone (the "Publish this version?" question excepted).
   const stripWords = (words: ReactNode) => (quiet ? null : words);
-  // The quiet row's actions start at its left edge, so their menus open rightwards, into the column.
-  const menuAlign = quiet ? "start" : "end";
 
   const sortStrip = (item: ToSortItem) => {
     const words = suggestionWords(item.suggestion);
@@ -295,7 +294,6 @@ export function InboxColumn({
             label={words ? `Change the type for ${rowTitle({ kind: "sort", key: "", item })}` : `Choose a type for ${rowTitle({ kind: "sort", key: "", item })}`}
             className={`web-btn web-inbox-btn${words ? "" : " is-main"}`}
             menuClassName="web-inbox-menu"
-            align={menuAlign}
             content={words ? "Change" : "Choose type"}
             items={menu}
           />
@@ -380,7 +378,6 @@ export function InboxColumn({
             label={`Snooze ${rowTitle({ kind: "review", key: "", item })}`}
             className="web-btn web-inbox-btn"
             menuClassName="web-inbox-menu"
-            align={menuAlign}
             content={
               <>
                 Snooze
@@ -541,33 +538,47 @@ export function InboxColumn({
     </div>
   );
 
-  // Below 700 px, over an open page (picked option 3, "Peek sheet"): a bottom sheet whose grab handle
-  // closes it, focus inside while it is open and back where it was after.
+  // Below 700 px, over an open page (picked option 3, "Peek sheet"): a modal bottom sheet. Focus starts
+  // on its chosen tab, Tab and Shift+Tab go round inside it (the drawer's trap), Escape closes it
+  // wherever focus is (a menu inside takes its own Escape first), and focus goes back after.
   const sheetRef = useRef<HTMLElement | null>(null);
   const sheetOpen = !!sheet;
+  const closeSheet = useRef<(() => void) | null>(null);
+  closeSheet.current = sheet?.onClose ?? null;
   useEffect(() => {
     if (!sheetOpen) return;
     const back = document.activeElement as HTMLElement | null;
     sheetRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      const root = sheetRef.current;
+      if (!root || e.defaultPrevented) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeSheet.current?.();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const items = tabStops(root);
+      const target = trapTabTarget(items.indexOf(document.activeElement as HTMLElement), items.length, e.shiftKey);
+      if (target === null) return;
+      e.preventDefault();
+      items[target].focus();
+    };
+    window.addEventListener("keydown", onKey);
     return () => {
+      window.removeEventListener("keydown", onKey);
       // Opened from the sidebar's sheet, which has closed: focus goes to the button that opens it again.
       const shown = !!back && back !== document.body && back.isConnected && back.getClientRects().length > 0;
       (shown ? back : document.querySelector<HTMLElement>(".web-topbar .web-sheet-open"))?.focus?.();
     };
   }, [sheetOpen]);
-  const onSheetKey = (e: React.KeyboardEvent<HTMLElement>) => {
-    // A menu or the confirm step inside the sheet takes Escape first.
-    if (e.key !== "Escape" || !sheet || e.defaultPrevented || (e.target as HTMLElement).closest('[role="menu"]')) return;
-    e.preventDefault();
-    sheet.onClose();
-  };
 
   return (
     <section
       ref={sheetRef}
       className={`web-list-col web-inbox-col${sheet ? " is-sheet" : ""}`}
       aria-label="Inbox"
-      {...(sheet ? { role: "dialog", "aria-modal": true, onKeyDown: onSheetKey } : {})}
+      {...(sheet ? { role: "dialog", "aria-modal": true } : {})}
     >
       {sheet && (
         <button type="button" className="web-inbox-handle" aria-label="Close Inbox" onClick={sheet.onClose}>
