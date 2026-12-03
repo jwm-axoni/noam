@@ -122,7 +122,7 @@ try {
   const editor = page.locator(".cm-content[contenteditable='true']");
   const typeAtEnd = async (text) => {
     await editor.click();
-    await page.keyboard.press("Control+End");
+    await page.keyboard.press("ControlOrMeta+End");
     await page.keyboard.type(text);
   };
 

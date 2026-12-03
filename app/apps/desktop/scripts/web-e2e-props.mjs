@@ -132,9 +132,9 @@ try {
   await editor.waitFor({ timeout: 15000 });
   await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent?.includes("Every employee"), null, { timeout: 15000 });
   await editor.click();
-  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("ControlOrMeta+Home");
   await page.keyboard.type(`---\ntype: Policy\nstatus: Needs review\nowner: Sam Lee\nreview_by: ${dueIso}\n---\n`);
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   const props = page.locator(".prop-panel.is-expandable");
   await props.waitFor({ timeout: 10000 });
 
@@ -222,6 +222,8 @@ try {
   await p2.goto(`${ORIGIN}/v/sample-org/n/${leave.docId}`, { waitUntil: "load" });
   await p2.locator(".cm-content").waitFor({ timeout: 15000 });
   const phoneProps = p2.locator(".prop-panel.is-expandable");
+  // The panel is drawn a moment after the editor mounts.
+  await phoneProps.first().waitFor({ timeout: 5000 }).catch(() => {});
   if ((await phoneProps.count()) === 0) {
     check("phone: properties panel shows", false, "still in YAML mode; check the properties-mode storage key");
   }

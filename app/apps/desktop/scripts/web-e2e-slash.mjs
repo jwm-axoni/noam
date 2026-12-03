@@ -314,7 +314,7 @@ try {
     await page.screenshot({ path: join(SHOTS, `slash-phone-${scheme}-blocks.png`) });
     await page.locator(".web-note .cm-line", { hasText: "Start here" }).first().tap();
     await page.waitForTimeout(700);
-    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("ControlOrMeta+Home");
     await page.keyboard.press("Enter");
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("ArrowUp");
