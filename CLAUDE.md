@@ -358,10 +358,14 @@ row is its name, time and ONE reason line (`inboxModel.ts quietReason`: "Looks l
 Nair** sent this for approval: “…”", "**In review** · …" when it waits on someone else, "**Overdue** · last checked
 200 days ago"), what the old row said in its tooltip (`quietRowTitle`); no strip words, pills, agent chips or "Waiting
 on you". The actions are words (the main one `--verified-ink`), shown on the selected, hovered or focused row and
-while it confirms (CSS `:hover, :focus-within`), always on touch; Tab from a row's name goes into them. The chips are
-a tablist (`inboxTabStep`: arrows, Home, End). Below 700 px, the sidebar's Inbox over an open page opens the column as
-a bottom sheet (`inboxOpensAsSheet`; `WebApp` `inboxSheet`, the page `inert` under a scrim) that a pick, Escape, its
-handle or a tap on the page closes; `/review` still fills the screen. Every phone control there is 40 px or more.
+while it confirms (CSS `:hover, :focus-within`), always on touch; Tab from a row's name goes into them. The selected
+row draws them under its line; any other row draws them over the right end of its reason line on its own opaque fill,
+at its own height, so a hover never moves the list under the pointer (review round 1: a collapsing row once slid
+another row's File it under a click). The chips are a tablist (`inboxTabStep`: arrows, Home, End). Below 700 px, the
+sidebar's Inbox over an open page opens the column as a modal bottom sheet (`inboxOpensAsSheet`; `WebApp`
+`inboxSheet`, the page `inert` under a scrim; Tab trapped with `drawer.ts tabStops` + `trapTabTarget`; Escape from
+anywhere) that a pick, Escape, its handle or a tap on the page closes; `/review` still fills the screen. A row's
+menus are a sheet from the bottom there, and every phone control is 40 px or more.
 Browser proof: `scripts/web-e2e-list-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it also proves Graphite and
 Paper & Ink match a build of `main`).
 **Home** (`/v/:vault`; its look is the Serenity refresh's PR 2: option A "Morning Briefing" on the desktop,
