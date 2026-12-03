@@ -66,7 +66,8 @@ stand-in (`web-e2e-ask-stream.mjs`) answers as an event stream with a visible de
 The owner's call in PR #263, on top of option B: **the line and the panel header name the person's helper.**
 Where the mockup says "Claude", the built line says the helper's name ("Peekaboo" unless the person renamed it in
 Your helper; the default while their prefs load), and the rail panel's header draws their mascot where the sparkle
-was. Every message that names the answerer on the server route uses the same name. The model line under the box
+was. Every message that names the answerer on the server route uses the same name, put in when it is drawn, so a
+turn never shows two names (a name that loads late renames its error too). The model line under the box
 ("claude-sonnet-5-5 · runs through …") is unchanged, and so is the Mac's local route ("Claude Code").
 
 | Element in the mockup | Built? |
@@ -82,8 +83,8 @@ was. Every message that names the answerer on the server route uses the same nam
 | Errors: an `error` event replaces the partial text with today's error line | Built (a broken stream too: today's "Couldn't reach the server") |
 | The panel header: sparkle, "Ask · on this page", × | Built, with the person's mascot (still, 18 px, in the title's line box) in place of the sparkle (owner's call above) |
 | The composer and the model line under it | Unchanged |
-| The text the mockup shows sits under the line, the rest of the list empty | Built. A long answer keeps its newest text in view while the reader is at its end; a reader who scrolled up is left where they are (not drawn either way) |
-| Floating card: mascot, Start over, Open in panel ↗ | Unchanged, except that Start over can now be pressed while an answer is written: it stops it and clears the conversation |
+| The text the mockup shows sits under the line, the rest of the list empty | Built. A long answer keeps its newest text in view while the reader is at its end; a reader who scrolled up is left where they are, also when the answer is done (the chips and changes come into view only for a reader at the end). Not drawn either way |
+| Floating card: mascot, Start over, Open in panel ↗ | Unchanged, except that Start over can now be pressed while a server answer is written: it stops it and clears the conversation. While this Mac's own tool answers it stays off, as before (its run cannot be stopped) |
 | Phone sheet: grip, mascot, Start over, Open in panel, box | Built. On touch the card's mascot also shows today's "✎ Personalize" chip, which the mockup leaves out (unchanged by this PR) |
 | Phone sheet height while writing (about two thirds of the screen in the mockup) | **Not built: taller sheet while writing.** The sheet sizes to its content up to 82% of the screen (`.web-page-ask-card` `max-height: 82vh`), as it does today with a finished answer of that length; this PR does not touch that rule. The mockup draws it taller, with empty space under the text. A long answer grows the sheet as it writes |
 | Home: plain links while writing; source cards only once done | Built. Home's own byline line carries the status and Stop ("Peekaboo · reading 4 pages"); Home has no source numbers since its earlier redesign, so there are none to hold back. Home is not drawn in the mockup |

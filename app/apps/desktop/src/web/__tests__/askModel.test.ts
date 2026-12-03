@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyOps,
   applyRefusal,
+  applyRefusalText,
   askErrorMessage,
   withheldMessage,
   boldParts,
@@ -72,15 +73,24 @@ const sug = (revision: string, docId = "d1"): AskSuggestion => ({
 });
 
 describe("applyRefusal", () => {
-  const base = { editable: true, sameNote: true, liveRevision: "r1", suggestions: [sug("r1")], planned: true, name: "Peekaboo" };
+  const base = { editable: true, sameNote: true, liveRevision: "r1", suggestions: [sug("r1")], planned: true };
   it("allows an apply against the same text", () => {
     expect(applyRefusal(base)).toBeNull();
   });
   it("refuses a page that changed, a read-only page and another page", () => {
-    expect(applyRefusal({ ...base, liveRevision: "r2" })).toBe("This page changed after Peekaboo read it. Ask again to get changes for the current text.");
-    expect(applyRefusal({ ...base, planned: false })).toMatch(/changed/);
-    expect(applyRefusal({ ...base, editable: false })).toMatch(/not edit/);
-    expect(applyRefusal({ ...base, sameNote: false })).toMatch(/Open this page/);
+    expect(applyRefusal({ ...base, liveRevision: "r2" })).toBe("changed");
+    expect(applyRefusal({ ...base, planned: false })).toBe("changed");
+    expect(applyRefusal({ ...base, editable: false })).toBe("read_only");
+    expect(applyRefusal({ ...base, sameNote: false })).toBe("other_page");
+    expect(applyRefusalText("changed", "Peekaboo")).toBe("This page changed after Peekaboo read it. Ask again to get changes for the current text.");
+    expect(applyRefusalText("read_only", "Peekaboo")).toMatch(/not edit/);
+    expect(applyRefusalText("other_page", "Peekaboo")).toMatch(/Open this page/);
+  });
+  it("puts the helper's name in as a word, whatever it is (#263 review D)", () => {
+    for (const name of ["Ask again", "Claude", "Try again", "$1", "$&"]) {
+      expect(applyRefusalText("changed", name, "Try again")).toBe(`This page changed after ${name} read it. Try again to get changes for the current text.`);
+      expect(applyRefusalText("changed", name)).toBe(`This page changed after ${name} read it. Ask again to get changes for the current text.`);
+    }
   });
 });
 

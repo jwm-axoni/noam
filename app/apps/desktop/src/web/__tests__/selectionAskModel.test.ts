@@ -173,6 +173,27 @@ describe("what an answer becomes in the box", () => {
     });
   });
 
+  it("a stale change names the helper as a word, whatever the name is (#263 review D)", () => {
+    const edit2 = suggestion({ type: "replace", find: sel, replace: "New." });
+    for (const name of ["Ask again", "Claude", "Try again", "$1"]) {
+      // A moved revision: the refusal is built with the name, never patched afterwards.
+      expect(selectionOutcome({ ...base, name, liveRevision: "other", turn: answered([edit2]), ops: planAskEdits(page, [edit2.edit]) })).toEqual({
+        kind: "stale",
+        message: `This page changed after ${name} read it. Try again to get changes for the current text.`,
+      });
+      // A Keep the editor refused, named with the name the person has now.
+      expect(selectionOutcome({ ...base, name, turn: { ...answered([edit2]), changes: "stale", refusal: "changed" }, ops: null })).toEqual({
+        kind: "stale",
+        message: `This page changed after ${name} read it. Try again to get changes for the current text.`,
+      });
+    }
+    // A failed ask, named at render.
+    expect(selectionOutcome({ ...base, name: "Ziggy", turn: { id: 1, question: "q", state: "failed", failure: { status: 502, code: "ask_provider_error" } }, ops: null })).toEqual({
+      kind: "failed",
+      message: "Ziggy couldn't be reached. Try again in a moment.",
+    });
+  });
+
   it("names the person's helper in its own lines", () => {
     expect(stoppedMessage("Ziggy")).toBe("Stopped before Ziggy finished. Nothing was changed.");
     expect(staleMessage("Ziggy")).toBe("This page changed after Ziggy read it. Try again to get changes for the current text.");

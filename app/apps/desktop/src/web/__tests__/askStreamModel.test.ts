@@ -9,7 +9,10 @@ import {
   landStream,
   readerFollows,
   stillFollowing,
+  scrollOnSettle,
+  startOverEnabled,
   startOverOffered,
+  turnErrorText,
   streamDone,
   streamFailed,
   streamStarted,
@@ -55,19 +58,17 @@ describe("a streamed Ask turn (option B, a quiet status line)", () => {
 
   it("an error event or a broken stream discards the text and fails with today's words", () => {
     const base = asking({ stream: streamWrote(streamStarted([], null), "half an ans") });
-    const failed = { ...base, ...streamFailed({ stopped: false, status: 200, code: "ask_provider_error", name: "Claude" }) };
-    expect(failed).toMatchObject({ state: "failed", error: "Claude couldn't be reached. Try again in a moment." });
+    const failed = { ...base, ...streamFailed({ stopped: false, status: 200, code: "ask_provider_error" }) };
+    expect(failed.state).toBe("failed");
+    expect(turnErrorText(failed, "Claude")).toBe("Claude couldn't be reached. Try again in a moment.");
     expect(failed.stream).toBeUndefined();
-    expect({ ...base, ...streamFailed({ stopped: false, status: 0, name: "Peekaboo" }) }).toMatchObject({
-      state: "failed",
-      error: "Couldn't reach the server. Check your connection.",
-    });
+    expect(turnErrorText({ ...base, ...streamFailed({ stopped: false, status: 0 }) }, "Peekaboo")).toBe("Couldn't reach the server. Check your connection.");
     expect(askLine(failed)).toBeNull();
   });
 
   it("Stop keeps what was written, marked stopped: no chips, no changes, never sent as history", () => {
     const base = asking({ stream: streamWrote(streamStarted([cite("a")], null), "You can work abr") });
-    const stopped = { ...base, ...streamFailed({ stopped: true, status: 0, name: "Peekaboo" }) };
+    const stopped = { ...base, ...streamFailed({ stopped: true, status: 0 }) };
     expect(stopped.state).toBe("stopped");
     expect(stopped.stream?.text).toBe("You can work abr");
     expect(stopped.reply).toBeUndefined();
@@ -107,13 +108,13 @@ describe("a streamed Ask turn (option B, a quiet status line)", () => {
     const reply = { answer: "Done.", model: "m", citations: [] };
     const writing = asking({ stream: streamWrote(streamStarted([], null), "Do") });
     // Stop first, then a late done: stays stopped, with what was written.
-    const stopped = landStream(writing, streamFailed({ stopped: true, status: 0, name: "Peekaboo" }));
+    const stopped = landStream(writing, streamFailed({ stopped: true, status: 0 }));
     expect(landStream(stopped, streamDone(reply))).toBe(stopped);
     expect(stopped.state).toBe("stopped");
     // done first, then a late Stop or error: stays answered.
     const answered = landStream(writing, streamDone(reply));
-    expect(landStream(answered, streamFailed({ stopped: true, status: 0, name: "Peekaboo" }))).toBe(answered);
-    expect(landStream(answered, streamFailed({ stopped: false, status: 0, name: "Peekaboo" }))).toBe(answered);
+    expect(landStream(answered, streamFailed({ stopped: true, status: 0 }))).toBe(answered);
+    expect(landStream(answered, streamFailed({ stopped: false, status: 0 }))).toBe(answered);
     // A late delta after either.
     expect(landStream(answered, { stream: streamWrote(writing.stream!, "ne") })).toBe(answered);
     expect(landStream(stopped, { stream: streamWrote(writing.stream!, "ne") })).toBe(stopped);
@@ -123,7 +124,7 @@ describe("a streamed Ask turn (option B, a quiet status line)", () => {
     const k = "v:d";
     let s: AskThreads = {};
     s = askThreadsReducer(s, { type: "start", key: k, turn: asking({ id: 1 }) });
-    s = askThreadsReducer(s, { type: "stream", key: k, id: 1, patch: streamFailed({ stopped: true, status: 0, name: "Peekaboo" }) });
+    s = askThreadsReducer(s, { type: "stream", key: k, id: 1, patch: streamFailed({ stopped: true, status: 0 }) });
     s = askThreadsReducer(s, { type: "start", key: k, turn: asking({ id: 2, question: "Next?" }) });
     const before = s;
     s = askThreadsReducer(s, { type: "stream", key: k, id: 1, patch: streamDone({ answer: "late", model: "m", citations: [] }) });
@@ -145,10 +146,19 @@ describe("a streamed Ask turn (option B, a quiet status line)", () => {
   });
 
   it("a failure names the same answerer as the line", () => {
-    expect(streamFailed({ stopped: false, status: 502, code: "ask_provider_error", name: "Ziggy" })).toMatchObject({
-      error: "Ziggy couldn't be reached. Try again in a moment.",
-    });
-    expect(streamFailed({ stopped: false, status: 502, code: "ask_refused", name: "Ziggy" })).toMatchObject({ error: "Ziggy declined to answer that." });
+    const t = (code: string): AskTurn => ({ ...asking(), ...streamFailed({ stopped: false, status: 502, code }) });
+    expect(turnErrorText(t("ask_provider_error"), "Ziggy")).toBe("Ziggy couldn't be reached. Try again in a moment.");
+    expect(turnErrorText(t("ask_refused"), "Ziggy")).toBe("Ziggy declined to answer that.");
+  });
+
+  it("a failure keeps no name: its words are put together with the name the person has NOW (#263 review C)", () => {
+    const failed: AskTurn = { ...asking(), ...streamFailed({ stopped: false, status: 502, code: "ask_provider_error" }) };
+    expect(JSON.stringify(failed)).not.toMatch(/Peekaboo|Claude/);
+    // Their prefs were still loading when it failed, then the saved name arrived.
+    expect(turnErrorText(failed, "Peekaboo")).toBe("Peekaboo couldn't be reached. Try again in a moment.");
+    expect(turnErrorText(failed, "Ziggy")).toBe("Ziggy couldn't be reached. Try again in a moment.");
+    // A local turn's own words are kept as they were.
+    expect(turnErrorText({ error: "Claude Code isn't installed." }, "Ziggy")).toBe("Claude Code isn't installed.");
   });
 
   it("follows the text only while the reader is at its end", () => {
@@ -169,5 +179,20 @@ describe("a streamed Ask turn (option B, a quiet status line)", () => {
     expect(stillFollowing({ following: true, lastTop: 900, nowTop: 900 })).toBe(true);
     expect(stillFollowing({ following: true, lastTop: null, nowTop: 0 })).toBe(true);
     expect(stillFollowing({ following: false, lastTop: 500, nowTop: 500 })).toBe(false);
+  });
+
+  it("Start over is off while this Mac's own tool answers (it cannot be stopped), on for a server answer being written (#263 review A)", () => {
+    expect(startOverEnabled([asking({ local: true, who: "Claude Code" })])).toBe(false);
+    expect(startOverEnabled([asking()])).toBe(true);
+    expect(startOverEnabled([{ ...asking({ local: true, who: "Claude Code" }), state: "answered", reply: { answer: "a", model: "m", citations: [] } }])).toBe(true);
+    expect(startOverEnabled([])).toBe(true);
+  });
+
+  it("when the answer settles, the list goes to its end only for a reader who was there (#263 review B)", () => {
+    expect(scrollOnSettle({ following: true, lastTop: 900, nowTop: 900 })).toBe(true);
+    // They scrolled up while it was written: stay where they are.
+    expect(scrollOnSettle({ following: false, lastTop: 900, nowTop: 900 })).toBe(false);
+    // They moved up just before done arrived (no scroll event yet): stay too.
+    expect(scrollOnSettle({ following: true, lastTop: 900, nowTop: 160 })).toBe(false);
   });
 });

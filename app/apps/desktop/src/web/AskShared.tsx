@@ -15,6 +15,7 @@ import { splitWikilinks } from "../lib/ask/prompt";
 import { sha256Text } from "../lib/workflows/packages/bytes";
 import {
   applyRefusal,
+  applyRefusalText,
   boldParts,
   historyFor,
   planAskEdits,
@@ -39,11 +40,13 @@ import {
   draftText,
   followScrollBy,
   readerFollows,
+  scrollOnSettle,
   stillFollowing,
   streamDone,
   streamFailed,
   streamStarted,
   streamWrote,
+  turnErrorText,
   type AskStreamProgress,
 } from "./askStreamModel";
 import { useHelperPrefs } from "./HelperPrefs";
@@ -118,10 +121,6 @@ export function useAskThreads(api: ApiClient, local: LocalAskRunner | null = nul
   const latest = useRef(threads);
   latest.current = threads;
   const nextId = useRef(1);
-  // Who answers on the server route, for the words a failure is put in (one answer, one name).
-  const helper = useHelperPrefs();
-  const helperRef = useRef(helper);
-  helperRef.current = helper;
   const patch = useCallback((key: string, id: number, p: Partial<AskTurn>) => dispatch({ type: "patch", key, id, patch: p }), []);
   // A streamed answer's events land only while their turn is still being answered.
   const land = useCallback((key: string, id: number, p: Partial<AskTurn>) => dispatch({ type: "stream", key, id, patch: p }), []);
@@ -221,8 +220,7 @@ export function useAskThreads(api: ApiClient, local: LocalAskRunner | null = nul
           (err: unknown) => {
             const body = err instanceof ApiError ? (err.body as { error?: string; reason?: string } | undefined) : undefined;
             const status = err instanceof ApiError ? err.status : 0;
-            const name = answererName({}, { name: helperRef.current.saved.name, status: helperRef.current.status });
-            land(key, id, streamFailed({ stopped: halt.signal.aborted, status, code: body?.error, reason: body?.reason, name }));
+            land(key, id, streamFailed({ stopped: halt.signal.aborted, status, code: body?.error, reason: body?.reason }));
           },
         )
         .finally(() => running.current.delete(id));
@@ -241,9 +239,7 @@ export function useAskThreads(api: ApiClient, local: LocalAskRunner | null = nul
 export async function applyAskTurn(
   editHandle: MutableRefObject<LiveEditHandle | null>,
   turn: AskTurn,
-  /** Who answered (`answererName`), for the refusal's words. */
-  name: string,
-): Promise<Pick<AskTurn, "changes" | "error">> {
+): Promise<Pick<AskTurn, "changes" | "error" | "refusal">> {
   const suggestions = turn.reply?.suggestions ?? [];
   const handle = editHandle.current;
   const text = handle?.text() ?? "";
@@ -255,18 +251,18 @@ export async function applyAskTurn(
     liveRevision,
     suggestions,
     planned: ops !== null,
-    name,
   });
   // The text may have moved while the hash was computed.
   // The view may also have been rebuilt (a reconnect, a note switch) meanwhile.
   if (refusal || !handle || !ops || editHandle.current !== handle || handle.text() !== text) {
-    return { changes: "stale", error: refusal ?? `This page changed after ${name} read it. Ask again to get changes for the current text.` };
+    // A code, never words: they name the helper and are made when drawn.
+    return { changes: "stale", refusal: refusal ?? "changed", error: undefined };
   }
   try {
     handle.apply(ops);
-    return { changes: "applied", error: undefined };
+    return { changes: "applied", error: undefined, refusal: undefined };
   } catch {
-    return { changes: "failed", error: "Couldn't apply these changes." };
+    return { changes: "failed", error: "Couldn't apply these changes.", refusal: undefined };
   }
 }
 
@@ -315,7 +311,7 @@ export function AskTurnView({
         )}
         {t.state === "failed" && (
           <p className="web-ask-error" role="alert">
-            {t.error}
+            {turnErrorText(t, name)}
           </p>
         )}
         {t.state === "answered" && t.reply && (
@@ -323,7 +319,7 @@ export function AskTurnView({
             <AnswerText text={t.reply.answer} onOpen={onOpenLink} />
             <CitedChips label="Also looked at" citations={others} onOpenNote={onOpenNote} />
             {withheld && <p className="muted web-ask-note">{withheld}</p>}
-            {(t.reply.suggestions?.length ?? 0) > 0 && <Changes turn={t} onApply={onApply} onReject={onReject} canApply={canApply} />}
+            {(t.reply.suggestions?.length ?? 0) > 0 && <Changes turn={t} name={name} onApply={onApply} onReject={onReject} canApply={canApply} />}
           </>
         )}
       </div>
@@ -344,10 +340,20 @@ function scrollParent(el: HTMLElement): HTMLElement {
  * Keep the newest text of an answer being written in view, only while the
  * reader is at its end (`askStreamModel.ts readerFollows`); someone who
  * scrolled up to read is left where they are. The end is the writing caret
- * under `root`. `turnId` starts each answer followed; `text` changes with
- * every piece. Never animated.
+ * under `root`. A new question (`count`) and the panel opening go to `end`;
+ * when the answer settles (`done`, an error, Stop) the list goes to `end` only
+ * for a reader who was at the end (`scrollOnSettle`). Home passes no `end`: its
+ * answer does not move the page when it settles. Never animated.
  */
-export function useFollowWriting(root: RefObject<HTMLElement | null>, turnId: number | null, text: string) {
+export function useFollowWriting(
+  root: RefObject<HTMLElement | null>,
+  end: RefObject<HTMLElement | null> | null,
+  count: number,
+  last: Pick<AskTurn, "id" | "state" | "stream"> | undefined,
+) {
+  const turnId = last?.id ?? null;
+  const text = last?.stream?.text ?? "";
+  const settled = useRef<{ id: number | null; state: AskTurn["state"] | null }>({ id: null, state: null });
   const following = useRef(true);
   const lastTop = useRef<number | null>(null);
   const scroller = useRef<HTMLElement | null>(null);
@@ -358,6 +364,19 @@ export function useFollowWriting(root: RefObject<HTMLElement | null>, turnId: nu
     lastTop.current = null;
   }, [turnId]);
   useEffect(() => () => detach.current?.(), []);
+  // A new question (or the list appearing) goes to its end, as before streaming.
+  useEffect(() => {
+    end?.current?.scrollIntoView?.({ block: "end" });
+  }, [end, count]);
+  // The answer settled: to the end only for a reader who was there.
+  useLayoutEffect(() => {
+    const prev = settled.current;
+    settled.current = { id: turnId, state: last?.state ?? null };
+    if (prev.id !== turnId || prev.state !== "asking" || !last || last.state === "asking") return;
+    const s = scroller.current;
+    const go = s ? scrollOnSettle({ following: following.current, lastTop: lastTop.current, nowTop: s.scrollTop }) : true;
+    if (go) end?.current?.scrollIntoView?.({ block: "end" });
+  }, [end, turnId, last?.state]);
   useLayoutEffect(() => {
     const caret = root.current?.querySelector<HTMLElement>(".web-ask-caret");
     if (!caret) return;
@@ -531,11 +550,14 @@ const CHANGES_LABEL: Record<NonNullable<AskTurn["changes"]>, string> = {
 
 function Changes({
   turn,
+  name,
   onApply,
   onReject,
   canApply,
 }: {
   turn: AskTurn;
+  /** Who answered, for a refusal's words. */
+  name: string;
   onApply: () => void;
   onReject: () => void;
   canApply: boolean;
@@ -567,9 +589,9 @@ function Changes({
           );
         })}
       </ol>
-      {turn.error && turn.changes && (
+      {(turn.refusal || turn.error) && turn.changes && (
         <p className="web-ask-error" role="alert">
-          {turn.error}
+          {turn.refusal ? applyRefusalText(turn.refusal, name) : turn.error}
         </p>
       )}
       {!canApply && !turn.changes && <p className="muted web-ask-note web-ask-changes-note">{READ_ONLY_MESSAGE}</p>}

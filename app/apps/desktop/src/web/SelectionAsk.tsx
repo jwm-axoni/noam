@@ -132,7 +132,8 @@ export function SelectionAsk({
 
   const [turnId, setTurnId] = useState<number | null>(null);
   const [request, setRequest] = useState<SelectionRequest | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  // A code, never words: the words name the helper and are made when drawn.
+  const [notice, setNotice] = useState<"busy" | null>(null);
   // Try again found the selected text gone: the box only asks for a new selection.
   const [gone, setGone] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
@@ -192,7 +193,7 @@ export function SelectionAsk({
     if (!ready) return;
     const id = asks.send(key, { orgId, vaultId, docId, question: req.question, label: req.label, selection: req.selection });
     if (id === null) {
-      setNotice(selectionBusyMessage(name));
+      setNotice("busy");
       return;
     }
     setNotice(null);
@@ -204,7 +205,7 @@ export function SelectionAsk({
   const act = (action: SelectionBoxAction) => {
     const effect = selectionBoxEffect(action, pending);
     if (effect.apply && turn) {
-      void applyAskTurn(editHandle, turn, name).then((p) => {
+      void applyAskTurn(editHandle, turn).then((p) => {
         asks.patch(key, turn.id, p);
         if (p.changes === "applied") closeBox();
         else session.track(null);
@@ -424,7 +425,7 @@ export function SelectionAsk({
       {body}
       {notice && (
         <p className="sel-ask-note" role="status">
-          {notice}
+          {notice === "busy" ? selectionBusyMessage(name) : null}
         </p>
       )}
       {showCompose && (

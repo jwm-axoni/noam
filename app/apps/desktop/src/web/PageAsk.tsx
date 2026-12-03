@@ -15,7 +15,7 @@ import { AskMascot } from "./AskMascot";
 import { useHelperPrefs } from "./HelperPrefs";
 import { helperBubbleText, helperGreeting, helperPlaceholder } from "./helperModel";
 import { AskTurnView, SelectionQuote, applyAskTurn, useFollowWriting, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
-import { answererName, startOverOffered } from "./askStreamModel";
+import { startOverEnabled, startOverOffered } from "./askStreamModel";
 import { inSourceSections } from "./AskSources";
 import { threadBusy, threadKey } from "./askThreads";
 import { resolveWikilink } from "./links";
@@ -119,8 +119,7 @@ export function PageAsk({
   /** Open the Personalize window (the chip on the card's mascot); the card closes first. */
   onPersonalize?: () => void;
 }) {
-  const helper = useHelperPrefs();
-  const helperName = helper.saved.name;
+  const helperName = useHelperPrefs().saved.name;
   const st = status && status.orgId === orgId ? status : null;
   const blocked = st?.failed ? "Couldn't check whether Ask is set up. Reload to try again." : st?.value ? statusMessage(st.value) : null;
   const ready = !!st?.value && !blocked;
@@ -153,7 +152,7 @@ export function PageAsk({
   const endRef = useRef<HTMLDivElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const lastTurn = turns[turns.length - 1];
-  useFollowWriting(logRef, lastTurn?.id ?? null, lastTurn?.stream?.text ?? "");
+  useFollowWriting(logRef, endRef, turns.length, lastTurn);
 
   // Esc and a click outside close the card; Esc hands focus back to the pill.
   useEffect(() => {
@@ -189,7 +188,7 @@ export function PageAsk({
   }, [open]);
   useEffect(() => {
     if (open) endRef.current?.scrollIntoView?.({ block: "end" });
-  }, [open, turns.length, turns[turns.length - 1]?.state]);
+  }, [open]);
 
   const handle = editHandle.current;
   const editable = !!handle && handle.docId === docId && handle.editable();
@@ -262,8 +261,8 @@ export function PageAsk({
             </span>
             <span className="web-page-ask-head-actions">
               {startOverOffered(turns) && (
-                // While an answer is written, Start over stops it too.
-                <button type="button" className="web-page-ask-link" onClick={() => asks.clear(key)}>
+                // While a server answer is written, Start over stops it too; this Mac's own tool cannot be stopped.
+                <button type="button" className="web-page-ask-link" onClick={() => asks.clear(key)} disabled={!startOverEnabled(turns)}>
                   Start over
                 </button>
               )}
@@ -312,10 +311,8 @@ export function PageAsk({
                   docId={docId}
                   onOpenLink={openTarget}
                   onOpenNote={onOpenNote}
-                  onApply={() =>
-                    void applyAskTurn(editHandle, t, answererName(t, { name: helper.saved.name, status: helper.status })).then((p) => asks.patch(key, t.id, p))
-                  }
-                  onReject={() => asks.patch(key, t.id, { changes: "rejected", error: undefined })}
+                  onApply={() => void applyAskTurn(editHandle, t).then((p) => asks.patch(key, t.id, p))}
+                  onReject={() => asks.patch(key, t.id, { changes: "rejected", error: undefined, refusal: undefined })}
                   onStop={() => asks.stop(key, t.id)}
                   canApply={editable}
                 />

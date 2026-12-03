@@ -32,7 +32,15 @@ export interface AskTurn {
   reply?: AskReply;
   /** While a streamed answer is read and written (and what a Stop kept): askStreamModel.ts. */
   stream?: AskStreamProgress;
+  /** Words of their own (the Mac's local route, an Apply that threw); a server failure is `failure`. */
   error?: string;
+  /**
+   * Why the server's ask failed, as the server said it. Never words: they name
+   * the helper, so they are put together when drawn (`askStreamModel.ts turnErrorText`).
+   */
+  failure?: { status: number; code?: string; reason?: string };
+  /** Why its changes could not be applied (`applyRefusalText` makes the words when drawn). */
+  refusal?: ApplyRefusal;
   /** What happened to this turn's suggested changes. */
   changes?: "applied" | "rejected" | "stale" | "failed";
 }
@@ -139,8 +147,11 @@ export function suggestionDiff(edit: AskEdit): { before: string; after: string }
   }
 }
 
+/** Why an Apply can't go ahead. */
+export type ApplyRefusal = "other_page" | "read_only" | "changed";
+
 /**
- * Why an Apply can't go ahead, in plain words, or null when it can.
+ * Why an Apply can't go ahead, or null when it can.
  * `liveRevision` is the sha256 of the editor's text right now.
  */
 export function applyRefusal(input: {
@@ -149,15 +160,27 @@ export function applyRefusal(input: {
   liveRevision: string;
   suggestions: readonly AskSuggestion[];
   planned: boolean;
-  /** Who answered (the person's helper, askStreamModel.ts answererName). */
-  name: string;
-}): string | null {
-  if (!input.sameNote) return "Open this page again to apply these changes.";
-  if (!input.editable) return "You can read this page but not edit it, so these changes can't be applied.";
-  if (input.suggestions.some((s) => s.revision !== input.liveRevision) || !input.planned) {
-    return `This page changed after ${input.name} read it. Ask again to get changes for the current text.`;
-  }
+}): ApplyRefusal | null {
+  if (!input.sameNote) return "other_page";
+  if (!input.editable) return "read_only";
+  if (input.suggestions.some((s) => s.revision !== input.liveRevision) || !input.planned) return "changed";
   return null;
+}
+
+/**
+ * A refused Apply in plain words. `name` (who answered) and `again` (what the
+ * surface offers: the rail's "Ask again", the selection box's "Try again") go
+ * in as words where the sentence is built, never by replacing text in it.
+ */
+export function applyRefusalText(r: ApplyRefusal, name: string, again: "Ask again" | "Try again" = "Ask again"): string {
+  switch (r) {
+    case "other_page":
+      return "Open this page again to apply these changes.";
+    case "read_only":
+      return "You can read this page but not edit it, so these changes can't be applied.";
+    case "changed":
+      return `This page changed after ${name} read it. ${again} to get changes for the current text.`;
+  }
 }
 
 /** Why there are no suggestions although the person asked for an edit. */

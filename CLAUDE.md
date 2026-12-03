@@ -644,13 +644,16 @@ through `ApiClient.askStreamed` (`Accept: text/event-stream`, read by `lib/askSt
 server that answers JSON is read as before). While a turn is in flight its line reads "<helper> · reading N
 pages" (the open page left out, names in the tooltip) then "<helper> · writing", with Stop; the text writes in
 with a soft caret (still under reduced motion), and the list keeps the newest text in view only while the
-reader is at its end (`readerFollows`; someone who scrolled up is left there; never animated). Suggestions,
+reader is at its end (`readerFollows`; someone who scrolled up is left there; never animated), and when the
+answer settles it goes to the end only for a reader who was there (`scrollOnSettle`; a new question always
+does; Home's answer never moves the page). Suggestions,
 chips, Home's cards, `changes` and `suggestionsWithheld` come from `done` only, so the finished turn is
 today's, and a stream's events land only while their turn is still being answered (`landStream`, the
 reducer's `stream` action: whichever of Stop, an error and `done` lands first wins). An `error` event or a
 broken stream drops the text and fails in today's words; Stop aborts the request (and the model call) and
 keeps the text under "Stopped", never as history. **What stops a request:** Stop, Start over (offered while
-an answer is written too, `startOverOffered`), and signing out (a full page load); on Home, also
+a server answer is written too, `startOverOffered`; off while this Mac's own tool answers, which cannot be
+stopped, `startOverEnabled`), and signing out (a full page load); on Home, also
 closing the answer, a new question and leaving Home. Closing the card or the rail, leaving the note or
 switching workspace does NOT: the (vault, page) conversation lives as long as the signed-in app, and the
 answer is there on return, as on the JSON path. The selection box keeps "Thinking…" until `done`; Stop in the
@@ -658,7 +661,10 @@ rail or card is a shared turn action there (`SHARED_TURN_ACTIONS`), so the box s
 answerer is the person's helper** (the owner's call in PR #263): the line, the rail panel's header (the
 person's `AskMascot`, still, 18 px, where the sparkle was) and every message that names the answerer on the
 server route ("… couldn't be reached", "This page changed after … read it", "Stopped before … finished") use
-`askStreamModel.ts answererName` (the helper's name, "Peekaboo" while prefs load or failed). The Mac's local
+`askStreamModel.ts answererName` (the helper's name, "Peekaboo" while prefs load or failed). No turn stores
+those words: a failure is kept as the server's code (`AskTurn.failure`, `refusal`) and put in words when drawn
+(`turnErrorText`, `applyRefusalText`, the name passed in as a word, never replaced into a sentence), so a name
+that arrives later renames the whole turn. The Mac's local
 route keeps its tool's name, shows no Stop or status and does not stream (`AskTurn.local`). The model line
 under the box still names the model. Every decision is in the pure `askStreamModel.ts`; the browser runs'
 stand-in is `scripts/web-e2e-ask-stream.mjs`.

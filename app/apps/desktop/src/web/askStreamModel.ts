@@ -41,9 +41,17 @@ export function streamDone(reply: AskReply): Partial<AskTurn> {
  * event, a broken stream, a refusal) discards it and fails with the words a
  * failed ask shows today.
  */
-export function streamFailed(e: { stopped: boolean; status: number; code?: string; reason?: string; name: string }): Partial<AskTurn> {
+export function streamFailed(e: { stopped: boolean; status: number; code?: string; reason?: string }): Partial<AskTurn> {
   if (e.stopped) return { state: "stopped" };
-  return { state: "failed", error: askErrorMessage(e.status, e.code, e.reason, e.name), stream: undefined };
+  // What the server said, never words: those name the helper and are made when drawn.
+  const failure = { status: e.status, ...(e.code ? { code: e.code } : {}), ...(e.reason ? { reason: e.reason } : {}) };
+  return { state: "failed", failure, error: undefined, stream: undefined };
+}
+
+/** A failed turn's line, with the name the person's helper has NOW (`answererName`). */
+export function turnErrorText(turn: Pick<AskTurn, "failure" | "error">, name: string): string {
+  if (turn.failure) return askErrorMessage(turn.failure.status, turn.failure.code, turn.failure.reason, name);
+  return turn.error ?? "";
 }
 
 /**
@@ -72,6 +80,14 @@ export function startOverOffered(turns: readonly AskTurn[]): boolean {
 }
 
 /**
+ * …except while this Mac's own tool answers: its run cannot be stopped, so
+ * Start over waits for it, as before streaming (#263 review A).
+ */
+export function startOverEnabled(turns: readonly AskTurn[]): boolean {
+  return !turns.some((t) => t.state === "asking" && t.local);
+}
+
+/**
  * Following the text as it is written: the list keeps the newest text in view
  * only while the reader is at its end (its bottom within this many pixels of
  * the visible bottom). Someone who scrolled up to read is left there.
@@ -89,6 +105,16 @@ export function readerFollows(m: { endBottom: number; viewBottom: number }): boo
  */
 export function stillFollowing(m: { following: boolean; lastTop: number | null; nowTop: number }): boolean {
   return m.following && !(m.lastTop !== null && m.nowTop < m.lastTop - 1);
+}
+
+/**
+ * When an answer settles (`done`, an error, Stop) its last words, chips or
+ * changes come in under the text. The list goes to its end only for a reader
+ * who was there; one who scrolled up stays put (#263 review B). A new question
+ * always goes to the end, as before.
+ */
+export function scrollOnSettle(m: { following: boolean; lastTop: number | null; nowTop: number }): boolean {
+  return stillFollowing(m);
 }
 
 /** How far to scroll so the newest text is in view again: what is hidden below the view, only while following. */

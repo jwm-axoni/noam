@@ -14,7 +14,8 @@
 
 import { ChangeSet } from "@codemirror/state";
 import { quoteDisplayText } from "./commentsModel";
-import { ASK_MAX_QUESTION_CHARS, applyRefusal, type AskStatus, type AskSuggestion, type AskTurn, type TextOp } from "./askModel";
+import { ASK_MAX_QUESTION_CHARS, applyRefusal, applyRefusalText, type AskStatus, type AskSuggestion, type AskTurn, type TextOp } from "./askModel";
+import { turnErrorText } from "./askStreamModel";
 
 /** The server's cap on a selection (`ASK_MAX_QUESTION_CHARS`, `selection_too_long`). */
 export const SELECTION_MAX_CHARS = ASK_MAX_QUESTION_CHARS;
@@ -187,7 +188,7 @@ export function trackedRanges(docLength: number, ops: readonly TextOp[]): Tracke
   return out;
 }
 
-export const staleMessage = (name: string) => `This page changed after ${name} read it. Try again to get changes for the current text.`;
+export const staleMessage = (name: string) => applyRefusalText("changed", name, "Try again");
 export const stoppedMessage = (name: string) => `Stopped before ${name} finished. Nothing was changed.`;
 export const READ_ONLY_MESSAGE = "You can read this page but not edit it, so no changes are offered.";
 
@@ -226,22 +227,23 @@ export function selectionOutcome(input: {
 }): SelectionOutcome {
   const t = input.turn;
   if (!t || t.state === "asking") return { kind: "asking" };
-  if (t.state === "failed") return { kind: "failed", message: t.error ?? "Something went wrong. Try again." };
+  if (t.state === "failed") return { kind: "failed", message: turnErrorText(t, input.name) || "Something went wrong. Try again." };
   if (t.state === "stopped") return { kind: "failed", message: stoppedMessage(input.name) };
   if (t.changes === "applied" || t.changes === "rejected") return { kind: "settled", changes: t.changes };
   const suggestions: readonly AskSuggestion[] = t.reply?.suggestions ?? [];
   if (suggestions.length === 0) return { kind: "answer", note: null };
   if (!input.editable) return { kind: "answer", note: READ_ONLY_MESSAGE };
-  if (t.changes === "stale" || t.changes === "failed") return { kind: "stale", message: t.error ?? staleMessage(input.name) };
+  if (t.changes === "stale" || t.changes === "failed") {
+    return { kind: "stale", message: t.refusal ? applyRefusalText(t.refusal, input.name, "Try again") : (t.error ?? staleMessage(input.name)) };
+  }
   const refusal = applyRefusal({
     editable: input.editable,
     sameNote: input.sameNote,
     liveRevision: input.liveRevision,
     suggestions,
     planned: input.ops !== null,
-    name: input.name,
   });
-  if (refusal || !input.ops) return { kind: "stale", message: refusal ? refusal.replace("Ask again", "Try again") : staleMessage(input.name) };
+  if (refusal || !input.ops) return { kind: "stale", message: applyRefusalText(refusal ?? "changed", input.name, "Try again") };
   return { kind: "tracked", ranges: trackedRanges(input.docLength, input.ops) };
 }
 
@@ -271,7 +273,7 @@ export interface SelectionBoxEffect {
  * - Closing (Esc, a click outside) while a change is pending is a Discard.
  */
 export function selectionBoxEffect(action: SelectionBoxAction, pending: boolean): SelectionBoxEffect {
-  const rejected = pending ? { changes: "rejected" as const, error: undefined } : null;
+  const rejected = pending ? { changes: "rejected" as const, error: undefined, refusal: undefined } : null;
   switch (action) {
     case "keep":
       return { patch: null, apply: pending, resend: false, untrack: false, close: false };

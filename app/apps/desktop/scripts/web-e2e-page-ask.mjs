@@ -157,11 +157,11 @@ function watch(page, label) {
 /** The scripted answers, keyed by what was asked. */
 function scriptedAnswer(body, ctx) {
   const q = body.question;
-  if (/^Tell me everything/.test(q)) {
-    return { answer: Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of a long answer about remote work.`).join("\n\n"), citations: [] };
-  }
   const cite = (title) => ({ docId: ctx.ids[title], title, relPath: ctx.paths[title], revision: "r", approved: true });
   const self = { docId: body.docId, title: "Remote work", relPath: "HR/Policies/Remote work.md", revision: ctx.live, approved: false };
+  if (/^Tell me everything/.test(q)) {
+    return { answer: Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of a long answer about remote work.`).join("\n\n"), citations: [self, cite("Working hours")] };
+  }
   if (/related to/.test(q)) {
     return {
       answer:
@@ -726,17 +726,19 @@ try {
   await rp1.locator(".cm-content").waitFor({ timeout: 20000 });
   await rp1.locator(".web-page-ask-pill").click();
   const rc = rp1.locator(".web-page-ask-card");
+  // Always the turn being answered now, never an earlier one (#263 review E).
+  const rLast = () => rc.locator(".web-ask-turn").last();
   await rc.waitFor();
   await rp1.evaluate(() => (window.__askStream.gate = "writing"));
   await rc.getByRole("textbox", { name: "Ask anything about this page" }).fill("Can I work from another country?");
   await rc.getByRole("textbox", { name: "Ask anything about this page" }).press("Enter");
-  await rc.locator(".web-ask-answer", { hasText: "11:00" }).waitFor({ timeout: 10000 });
-  const caret = await rc.locator(".web-ask-caret").evaluate((el) => getComputedStyle(el).animationName);
+  await rLast().locator(".web-ask-answer", { hasText: "11:00" }).waitFor({ timeout: 10000 });
+  const caret = await rLast().locator(".web-ask-caret").evaluate((el) => getComputedStyle(el).animationName);
   check("reduced motion: the caret does not blink", caret === "none", caret);
-  const kept = (await rc.locator(".web-ask-answer").innerText()).trim();
+  const kept = (await rLast().locator(".web-ask-answer").innerText()).trim();
   await rc.getByRole("button", { name: "Stop the answer" }).click();
-  await rc.locator(".web-ask-note", { hasText: "Stopped" }).waitFor({ timeout: 5000 });
-  check("Stop in the card keeps the text, marked Stopped, with no chips", (await rc.locator(".web-ask-answer").innerText()).trim() === kept && (await rc.locator(".web-ask-chip, .web-ask-stop").count()) === 0, kept);
+  await rLast().locator(".web-ask-note", { hasText: "Stopped" }).waitFor({ timeout: 5000 });
+  check("Stop in the card keeps the text, marked Stopped, with no chips", (await rLast().locator(".web-ask-answer").innerText()).trim() === kept && (await rc.locator(".web-ask-chip, .web-ask-stop").count()) === 0, kept);
   check("…and ended the request", (await rp1.evaluate(() => window.__askStream.aborted)) === 1);
   check("…and Start over is offered again", await rc.getByRole("button", { name: "Start over" }).isEnabled());
 
@@ -745,7 +747,8 @@ try {
   await rp1.evaluate(() => (window.__askStream.gate = "writing"));
   await rbox.fill("Can I work from another country?");
   await rbox.press("Enter");
-  await rc.locator(".web-ask-answer", { hasText: "11:00" }).last().waitFor({ timeout: 10000 });
+  // The new turn's own text, never the stopped turn's above it.
+  await rc.locator(".web-ask-turn").nth(1).locator(".web-ask-answer", { hasText: "11:00" }).waitFor({ timeout: 10000 });
   check("Start over can be pressed while the answer is written", await rc.getByRole("button", { name: "Start over" }).isEnabled());
   await rc.getByRole("button", { name: "Start over" }).click();
   await rp1.waitForFunction(() => !document.querySelector(".web-page-ask-card .web-ask-turn"), null, { timeout: 5000 });
@@ -756,7 +759,7 @@ try {
   await rp1.evaluate(() => (window.__askStream.gate = "writing"));
   await rbox.fill("Can I work from another country?");
   await rbox.press("Enter");
-  await rc.locator(".web-ask-answer", { hasText: "11:00" }).waitFor({ timeout: 10000 });
+  await rLast().locator(".web-ask-answer", { hasText: "11:00" }).waitFor({ timeout: 10000 });
   await rp1.keyboard.press("Escape");
   await rc.waitFor({ state: "detached", timeout: 5000 });
   await rp1.evaluate(() => window.__askStreamRelease());
@@ -774,7 +777,7 @@ try {
   await rp1.evaluate(() => Object.assign(window.__askStream, { chunkMs: 20, chunkChars: 30 }));
   await rbox.fill("Tell me everything about remote work");
   await rbox.press("Enter");
-  await rc.locator(".web-ask-answer", { hasText: "Line 25" }).waitFor({ timeout: 20000 });
+  await rLast().locator(".web-ask-answer", { hasText: "Line 25" }).waitFor({ timeout: 20000 });
   const cardFollow = await rp1.evaluate(() => {
     const l = document.querySelector(".web-page-ask-log");
     const c = document.querySelector(".web-page-ask-log .web-ask-caret")?.getBoundingClientRect();
@@ -782,6 +785,27 @@ try {
     return { overflow: l.scrollHeight - l.clientHeight, inView: c ? c.bottom <= b.bottom + 1 : null };
   });
   check("the card's list follows a long answer's newest text", cardFollow.overflow > 200 && cardFollow.inView === true, JSON.stringify(cardFollow));
+  // At the end when it settles: the chips come into view (#263 review B).
+  await rLast().locator(".web-ask-chip").waitFor({ timeout: 20000 });
+  const chipInView = async () =>
+    rp1.evaluate(() => {
+      const l = document.querySelector(".web-page-ask-log").getBoundingClientRect();
+      const c = [...document.querySelectorAll(".web-page-ask-log .web-ask-turn")].pop().querySelector(".web-ask-chip").getBoundingClientRect();
+      return c.bottom <= l.bottom + 1 && c.top >= l.top - 1;
+    });
+  await rp1.waitForTimeout(150);
+  check("a reader at the end sees the chips come into view when the answer is done", await chipInView());
+  // Scrolled up to read: done leaves them where they were.
+  await rc.getByRole("button", { name: "Start over" }).click();
+  await rbox.fill("Tell me everything about remote work, again");
+  await rbox.press("Enter");
+  await rLast().locator(".web-ask-answer", { hasText: "Line 18" }).waitFor({ timeout: 20000 });
+  const cardLog = rc.locator(".web-page-ask-log");
+  const cardParked = await cardLog.evaluate((el) => (el.scrollTop = Math.max(0, el.scrollTop - 400)));
+  await rLast().locator(".web-ask-chip").waitFor({ timeout: 20000 });
+  await rp1.waitForTimeout(150);
+  const cardAfter = await cardLog.evaluate((el) => el.scrollTop);
+  check("a reader who scrolled up stays where they were when the answer is done", Math.abs(cardAfter - cardParked) < 2 && !(await chipInView()), JSON.stringify({ cardParked, cardAfter }));
   await rm.close();
 
   // ── Phone ─────────────────────────────────────────────────────────────────

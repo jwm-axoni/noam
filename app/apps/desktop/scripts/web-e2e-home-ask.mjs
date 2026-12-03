@@ -392,6 +392,8 @@ try {
   check("Home: a long answer writes past the screen and its newest text stays in view", followed.overflow > 200 && followed.caretInView === true, JSON.stringify(followed));
   await turnNow().locator(".web-home-ask-by:not(.is-streaming)").first().waitFor({ timeout: 20000 }).catch(() => {});
   await page.waitForFunction(() => !document.querySelector(".web-home-ask-answer .web-ask-caret"), null, { timeout: 20000 });
+  // Slower, so it is still writing when the check looks.
+  await page.evaluate(() => Object.assign(window.__askStream, { chunkMs: 60 }));
   await page.locator(".web-home-ask-follow").fill("All of it again?");
   await page.locator(".web-home-ask-follow").press("Enter");
   await turnNow().locator(".web-home-ask-text", { hasText: "Line 18" }).waitFor({ timeout: 20000 });
@@ -400,9 +402,48 @@ try {
   const after = await scrollerOf();
   check("Home: a reader who scrolled up is not pulled down while it writes", Math.abs(after.top - parked) < 2 && after.caretInView === false, JSON.stringify({ parked, after }));
   await page.waitForFunction(() => !document.querySelector(".web-home-ask-answer .web-ask-caret"), null, { timeout: 20000 });
+  await page.waitForTimeout(150);
+  const settledHome = await scrollerOf();
+  check("Home: …nor when the answer is done (#263 review B)", Math.abs(settledHome.top - parked) < 2, JSON.stringify({ parked, settledHome }));
   mode = "answer";
   await page.evaluate(() => Object.assign(window.__askStream, { chunkMs: 30, chunkChars: 14 }));
   await page.getByRole("button", { name: "Close the answer" }).click();
+
+  // One turn, one name: the helper's saved name arrives after a mid-stream error, and the error says it (#263 review C).
+  {
+    const late = await browser.newContext({ viewport: { width: 1280, height: 900 }, storageState: await context.storageState() });
+    const p3 = await late.newPage();
+    p3.on("pageerror", (err) => problems.push(`pageerror(late-helper): ${err.message}`));
+    await streamAskAnswers(p3);
+    let releaseHelper;
+    const helperGate = new Promise((r) => (releaseHelper = r));
+    await p3.route("**/api/me/helper", async (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      const resp = await route.fetch();
+      const json = await resp.json();
+      await helperGate;
+      return route.fulfill({ response: resp, json: { ...json, name: "Ziggy" } });
+    });
+    await p3.route("**/api/orgs/*/ask/status", routeStatus);
+    await p3.route("**/api/orgs/*/ask", routeAsk);
+    await p3.goto(`${ORIGIN}/v/sample-org`, { waitUntil: "load" });
+    await p3.locator(".web-home-ask-chip").first().waitFor({ timeout: 15000 });
+    await p3.evaluate(() => Object.assign(window.__askStream, { gate: "writing", errorAfter: 3 }));
+    await p3.locator(".web-home-ask-chip").first().click();
+    await p3.locator(".web-home-ask-text", { hasText: "Parents" }).waitFor({ timeout: 10000 });
+    check("late helper: while the saved name loads, the line says the default", (await p3.locator(".web-home-ask-by").innerText()).includes("Peekaboo"));
+    await p3.evaluate(() => window.__askStreamRelease());
+    await p3.locator(".web-home-ask-error").waitFor({ timeout: 10000 });
+    const before = await p3.locator(".web-home-ask-error").innerText();
+    releaseHelper();
+    await p3.locator(".web-home-ask-error", { hasText: "Ziggy" }).waitFor({ timeout: 10000 });
+    check(
+      "late helper: the error names the helper the person has once their name arrives",
+      before === "Peekaboo couldn't be reached. Try again in a moment." && (await p3.locator(".web-home-ask-error").innerText()) === "Ziggy couldn't be reached. Try again in a moment.",
+      before,
+    );
+    await late.close();
+  }
 
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light", storageState: await context.storageState() });
   const p2 = await phone.newPage();

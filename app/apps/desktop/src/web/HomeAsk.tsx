@@ -11,7 +11,18 @@ import { SHIELD_FILLED } from "./VerifiedShield";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiError, type ApiClient } from "../lib/api";
 import { ASK_MAX_QUESTION_CHARS, historyFor, type AskStatus, type AskTurn } from "./askModel";
-import { answererName, askLine, draftText, landStream, streamDone, streamFailed, streamStarted, streamWrote, type AskStreamProgress } from "./askStreamModel";
+import {
+  answererName,
+  askLine,
+  draftText,
+  landStream,
+  streamDone,
+  streamFailed,
+  streamStarted,
+  streamWrote,
+  turnErrorText,
+  type AskStreamProgress,
+} from "./askStreamModel";
 import { AskWhoLine, useFollowWriting } from "./AskShared";
 import { useHelperPrefs } from "./HelperPrefs";
 import {
@@ -123,7 +134,7 @@ export function HomeAsk({
         (err: unknown) => {
           const body = err instanceof ApiError ? (err.body as { error?: string; reason?: string } | undefined) : undefined;
           land(
-            streamFailed({ stopped: halt.signal.aborted, status: err instanceof ApiError ? err.status : 0, code: body?.error, reason: body?.reason, name: helperName }),
+            streamFailed({ stopped: halt.signal.aborted, status: err instanceof ApiError ? err.status : 0, code: body?.error, reason: body?.reason }),
           );
         },
       )
@@ -189,7 +200,7 @@ export function HomeAsk({
   const helperName = answererName({}, { name: helperPrefs.saved.name, status: helperPrefs.status });
   const answerRef = useRef<HTMLElement>(null);
   const lastTurn = turns[turns.length - 1];
-  useFollowWriting(answerRef, lastTurn?.id ?? null, lastTurn?.stream?.text ?? "");
+  useFollowWriting(answerRef, null, turns.length, lastTurn);
   const byline = answerByline(helperName, cards);
 
   return (
@@ -266,7 +277,7 @@ export function HomeAsk({
               )}
               {t.state === "failed" && (
                 <p className="web-home-ask-error" role="alert">
-                  {t.error}
+                  {turnErrorText(t, helperName)}
                 </p>
               )}
               {t.state === "answered" && t.reply && (

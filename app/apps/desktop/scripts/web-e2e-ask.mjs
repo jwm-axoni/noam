@@ -144,7 +144,8 @@ try {
     );
     if (mode === "long") {
       const answer = Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of a long answer about the rota and its weeks.`).join("\n\n");
-      return route.fulfill({ json: { answer, model: "claude-sonnet-5-5", citations: [], suggestions: [] } });
+      const leave = seed.notes.find((n) => n.title === "Parental leave");
+      return route.fulfill({ json: { answer, model: "claude-sonnet-5-5", citations: [{ docId: leave.docId, title: "Parental leave", revision: "x", approved: true }], suggestions: [] } });
     }
     return route.fulfill({
       json: {
@@ -380,7 +381,15 @@ try {
   const overflowing = await log.evaluate((el) => el.scrollHeight > el.clientHeight + 200);
   check("a long answer writes past the list's height", overflowing);
   check("…and its newest text stays in view while the reader is at the end", (await caretInView()) === true);
-  await lastTurn().locator(".web-ask-changes, .web-ask-who:not(.is-streaming)").first().waitFor({ timeout: 20000 });
+  await lastTurn().locator(".web-ask-chip").waitFor({ timeout: 20000 });
+  const chipInView = () =>
+    page.evaluate(() => {
+      const l = document.querySelector('.web-drawer[data-tab="ask"] .web-ask-log').getBoundingClientRect();
+      const c = [...document.querySelectorAll('.web-drawer[data-tab="ask"] .web-ask-turn')].pop().querySelector(".web-ask-chip").getBoundingClientRect();
+      return c.bottom <= l.bottom + 1 && c.top >= l.top - 1;
+    });
+  await page.waitForTimeout(150);
+  check("…and a reader at the end sees the chips come into view when it is done (#263 review B)", await chipInView());
   // … and leaves a reader who scrolled up to read where they are.
   await input.fill("And again, all of it.");
   await input.press("Enter");
@@ -389,7 +398,9 @@ try {
   const parked = await log.evaluate((el) => el.scrollTop);
   await lastTurn().locator(".web-ask-answer", { hasText: "Line 32" }).waitFor({ timeout: 20000 });
   check("a reader who scrolled up is not pulled down while it writes", Math.abs((await log.evaluate((el) => el.scrollTop)) - parked) < 2 && (await caretInView()) === false);
-  await lastTurn().locator(".web-ask-who:not(.is-streaming)").waitFor({ timeout: 20000 });
+  await lastTurn().locator(".web-ask-chip").waitFor({ timeout: 20000 });
+  await page.waitForTimeout(150);
+  check("…nor when it is done: still where they were, the chips below (#263 review B)", Math.abs((await log.evaluate((el) => el.scrollTop)) - parked) < 2 && !(await chipInView()));
   mode = "edit";
   await page.evaluate(() => Object.assign(window.__askStream, { chunkMs: 40, chunkChars: 14 }));
 

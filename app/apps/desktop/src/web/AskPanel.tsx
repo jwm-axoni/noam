@@ -7,11 +7,9 @@
 // the status and the drawing of a turn are shared with the floating "Ask about
 // this page" card (`./AskShared`), so "Open in panel" continues its thread.
 
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject } from "react";
+import { useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject } from "react";
 import { ASK_MAX_QUESTION_CHARS, statusMessage } from "./askModel";
 import { AskTurnView, applyAskTurn, useFollowWriting, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
-import { answererName } from "./askStreamModel";
-import { useHelperPrefs } from "./HelperPrefs";
 import { threadBusy, threadKey } from "./askThreads";
 import { askFootText } from "./localAskModel";
 import { resolveWikilink } from "./links";
@@ -51,14 +49,8 @@ export function AskPanel({
   const [question, setQuestion] = useState("");
   const asking = threadBusy(turns);
   const endRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    endRef.current?.scrollIntoView?.({ block: "end" });
-  }, [turns.length, turns[turns.length - 1]?.state]);
   const logRef = useRef<HTMLDivElement>(null);
-  const last = turns[turns.length - 1];
-  useFollowWriting(logRef, last?.id ?? null, last?.stream?.text ?? "");
-  const helper = useHelperPrefs();
-  const nameOf = (t: (typeof turns)[number]) => answererName(t, { name: helper.saved.name, status: helper.status });
+  useFollowWriting(logRef, endRef, turns.length, turns[turns.length - 1]);
 
   const send = (e?: FormEvent) => {
     e?.preventDefault();
@@ -103,8 +95,8 @@ export function AskPanel({
             onOpenLink={openTarget}
             onOpenNote={onOpenNote}
             canApply={editable}
-            onApply={() => void applyAskTurn(editHandle, t, nameOf(t)).then((p) => asks.patch(key, t.id, p))}
-            onReject={() => asks.patch(key, t.id, { changes: "rejected", error: undefined })}
+            onApply={() => void applyAskTurn(editHandle, t).then((p) => asks.patch(key, t.id, p))}
+            onReject={() => asks.patch(key, t.id, { changes: "rejected", error: undefined, refusal: undefined })}
             onStop={() => asks.stop(key, t.id)}
           />
         ))}

@@ -284,6 +284,25 @@ try {
   check("the editor had the note's text before", editorText.length > 40);
   await shot(page, "3-applied");
 
+  // Start over waits for this Mac's tool, which cannot be stopped, as before streaming (#263 review A).
+  await page.locator('[data-drawer-toggle="ask"]').click();
+  await panel.waitFor({ state: "detached", timeout: 10000 });
+  await page.locator(".web-page-ask-pill").click();
+  const macCard = page.locator(".web-page-ask-card");
+  await macCard.waitFor({ timeout: 10000 });
+  const cardBox = macCard.getByRole("textbox", { name: "Ask anything about this page" });
+  await cardBox.fill("Is the first line short now?");
+  await cardBox.press("Enter");
+  await macCard.locator(".web-ask-turn").last().locator(".muted", { hasText: "Thinking" }).waitFor({ timeout: 10000 });
+  check("while this Mac's tool answers, Start over is off", await macCard.getByRole("button", { name: "Start over" }).isDisabled());
+  await macCard.locator(".web-ask-turn").last().locator(".web-ask-answer").waitFor({ timeout: 15000 });
+  check("…and on again once it has answered", await macCard.getByRole("button", { name: "Start over" }).isEnabled());
+  check("…and the tool was asked once for it", ((await standIn(page)).prompts ?? []).length === 2);
+  await page.keyboard.press("Escape");
+  await macCard.waitFor({ state: "detached", timeout: 5000 });
+  await page.locator('[data-drawer-toggle="ask"]').click();
+  await panel.waitFor({ timeout: 10000 });
+
   // ---- Company AI only --------------------------------------------------------------------
   const token = (await standIn(page)).keychain[`session-v2:${SERVER}`];
   const put = await fetch(`${SERVER}/api/orgs/${orgId}/connections/ai`, {
@@ -296,7 +315,7 @@ try {
   await input.fill("And the second line?");
   await input.press("Enter");
   await page.waitForFunction(() => /now uses company AI only/.test(document.querySelector('.web-drawer[data-tab="ask"]')?.textContent ?? ""), null, { timeout: 15000 }).catch(() => {});
-  check("an open session asks nothing of the CLI once the policy changes", ((await standIn(page)).prompts ?? []).length === 1);
+  check("an open session asks nothing of the CLI once the policy changes", ((await standIn(page)).prompts ?? []).length === 2);
   check("and says so in plain words", (await panel.innerText()).includes("now uses company AI only"));
   await page.waitForFunction(() => !/runs on this Mac/.test(document.querySelector('.web-drawer[data-tab="ask"]')?.textContent ?? ""), null, { timeout: 10000 }).catch(() => {});
   check("the footer stops saying it runs on this Mac", !(await panel.innerText()).includes("runs on this Mac"));
@@ -318,7 +337,7 @@ try {
   const panelText = await panel2.innerText();
   check("the note's Ask goes back to the company's Claude (not set up here)", panelText.includes("isn't set up"), panelText.slice(0, 300));
   check("and no longer says it runs on this Mac", !panelText.includes("runs on this Mac"));
-  check("still nothing sent to a CLI", ((await standIn(page)).prompts ?? []).length === 1);
+  check("still nothing sent to a CLI", ((await standIn(page)).prompts ?? []).length === 2);
   await shot(page, "5-note-company-only");
 
   check("no page errors", problems.length === 0, problems.slice(0, 5).join(" | "));
