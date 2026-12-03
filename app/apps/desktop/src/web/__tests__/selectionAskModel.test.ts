@@ -5,7 +5,7 @@ import {
   RESELECT_MESSAGE,
   SELECTION_TOO_LONG_MESSAGE,
   SELECTION_MAX_CHARS,
-  STALE_MESSAGE,
+  staleMessage,
   quoteLabel,
   retrySelectionRequest,
   selectionAskOffered,
@@ -15,6 +15,8 @@ import {
   selectionChips,
   selectionExcerpt,
   selectionOutcome,
+  stoppedMessage,
+  selectionBusyMessage,
   selectionPending,
   selectionTooLong,
   selectionTypedRequest,
@@ -154,7 +156,7 @@ describe("mapping the plan to decoration ranges", () => {
 });
 
 describe("what an answer becomes in the box", () => {
-  const base = { editable: true, sameNote: true, liveRevision: "rev", docLength: page.length };
+  const base = { editable: true, sameNote: true, liveRevision: "rev", docLength: page.length, name: "Peekaboo" };
   const edit = suggestion({ type: "replace", find: sel, replace: "New." });
   const ops = planAskEdits(page, [edit.edit]);
 
@@ -162,6 +164,40 @@ describe("what an answer becomes in the box", () => {
     expect(selectionOutcome({ ...base, turn: undefined, ops: null }).kind).toBe("asking");
     expect(selectionOutcome({ ...base, turn: { id: 1, question: "q", state: "asking" }, ops: null }).kind).toBe("asking");
     expect(selectionOutcome({ ...base, turn: { id: 1, question: "q", state: "failed", error: "No." }, ops: null })).toEqual({ kind: "failed", message: "No." });
+  });
+
+  it("stopped (Stop pressed in the rail or the card while it was written): nothing to keep, said plainly", () => {
+    expect(selectionOutcome({ ...base, turn: { id: 1, question: "q", state: "stopped", stream: { pages: [], readsOpen: true, text: "Half" } }, ops: null })).toEqual({
+      kind: "failed",
+      message: "Stopped before Peekaboo finished. Nothing was changed.",
+    });
+  });
+
+  it("a stale change names the helper as a word, whatever the name is (#263 review D)", () => {
+    const edit2 = suggestion({ type: "replace", find: sel, replace: "New." });
+    for (const name of ["Ask again", "Claude", "Try again", "$1"]) {
+      // A moved revision: the refusal is built with the name, never patched afterwards.
+      expect(selectionOutcome({ ...base, name, liveRevision: "other", turn: answered([edit2]), ops: planAskEdits(page, [edit2.edit]) })).toEqual({
+        kind: "stale",
+        message: `This page changed after ${name} read it. Try again to get changes for the current text.`,
+      });
+      // A Keep the editor refused, named with the name the person has now.
+      expect(selectionOutcome({ ...base, name, turn: { ...answered([edit2]), changes: "stale", refusal: "changed" }, ops: null })).toEqual({
+        kind: "stale",
+        message: `This page changed after ${name} read it. Try again to get changes for the current text.`,
+      });
+    }
+    // A failed ask, named at render.
+    expect(selectionOutcome({ ...base, name: "Ziggy", turn: { id: 1, question: "q", state: "failed", failure: { status: 502, code: "ask_provider_error" } }, ops: null })).toEqual({
+      kind: "failed",
+      message: "Ziggy couldn't be reached. Try again in a moment.",
+    });
+  });
+
+  it("names the person's helper in its own lines", () => {
+    expect(stoppedMessage("Ziggy")).toBe("Stopped before Ziggy finished. Nothing was changed.");
+    expect(staleMessage("Ziggy")).toBe("This page changed after Ziggy read it. Try again to get changes for the current text.");
+    expect(selectionBusyMessage("Ziggy")).toBe("Ziggy is still answering another question on this page. Try again in a moment.");
   });
 
   it("no edits: the answer, as text in the box", () => {
@@ -180,8 +216,8 @@ describe("what an answer becomes in the box", () => {
 
   it("a moved revision or a plan that no longer fits is refused, not drawn", () => {
     const moved = selectionOutcome({ ...base, liveRevision: "other", turn: answered([edit]), ops });
-    expect(moved).toEqual({ kind: "stale", message: STALE_MESSAGE });
-    expect(selectionOutcome({ ...base, turn: answered([edit]), ops: null })).toEqual({ kind: "stale", message: STALE_MESSAGE });
+    expect(moved).toEqual({ kind: "stale", message: staleMessage("Peekaboo") });
+    expect(selectionOutcome({ ...base, turn: answered([edit]), ops: null })).toEqual({ kind: "stale", message: staleMessage("Peekaboo") });
     expect(selectionOutcome({ ...base, sameNote: false, turn: answered([edit]), ops }).kind).toBe("stale");
   });
 

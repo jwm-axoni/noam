@@ -14,7 +14,8 @@
 
 import { ChangeSet } from "@codemirror/state";
 import { quoteDisplayText } from "./commentsModel";
-import { ASK_MAX_QUESTION_CHARS, applyRefusal, type AskStatus, type AskSuggestion, type AskTurn, type TextOp } from "./askModel";
+import { ASK_MAX_QUESTION_CHARS, applyRefusal, applyRefusalText, type AskStatus, type AskSuggestion, type AskTurn, type TextOp } from "./askModel";
+import { turnErrorText } from "./askStreamModel";
 
 /** The server's cap on a selection (`ASK_MAX_QUESTION_CHARS`, `selection_too_long`). */
 export const SELECTION_MAX_CHARS = ASK_MAX_QUESTION_CHARS;
@@ -187,7 +188,8 @@ export function trackedRanges(docLength: number, ops: readonly TextOp[]): Tracke
   return out;
 }
 
-export const STALE_MESSAGE = "This page changed after Claude read it. Try again to get changes for the current text.";
+export const staleMessage = (name: string) => applyRefusalText("changed", name, "Try again");
+export const stoppedMessage = (name: string) => `Stopped before ${name} finished. Nothing was changed.`;
 export const READ_ONLY_MESSAGE = "You can read this page but not edit it, so no changes are offered.";
 
 /** How an answered selection ask is shown in the box. */
@@ -220,15 +222,20 @@ export function selectionOutcome(input: {
   docLength: number;
   /** `planAskEdits` of the turn's suggestions against the editor's text now. */
   ops: readonly TextOp[] | null;
+  /** Who answers (the person's helper), for the box's own lines. */
+  name: string;
 }): SelectionOutcome {
   const t = input.turn;
   if (!t || t.state === "asking") return { kind: "asking" };
-  if (t.state === "failed") return { kind: "failed", message: t.error ?? "Something went wrong. Try again." };
+  if (t.state === "failed") return { kind: "failed", message: turnErrorText(t, input.name) || "Something went wrong. Try again." };
+  if (t.state === "stopped") return { kind: "failed", message: stoppedMessage(input.name) };
   if (t.changes === "applied" || t.changes === "rejected") return { kind: "settled", changes: t.changes };
   const suggestions: readonly AskSuggestion[] = t.reply?.suggestions ?? [];
   if (suggestions.length === 0) return { kind: "answer", note: null };
   if (!input.editable) return { kind: "answer", note: READ_ONLY_MESSAGE };
-  if (t.changes === "stale" || t.changes === "failed") return { kind: "stale", message: t.error ?? STALE_MESSAGE };
+  if (t.changes === "stale" || t.changes === "failed") {
+    return { kind: "stale", message: t.refusal ? applyRefusalText(t.refusal, input.name, "Try again") : (t.error ?? staleMessage(input.name)) };
+  }
   const refusal = applyRefusal({
     editable: input.editable,
     sameNote: input.sameNote,
@@ -236,7 +243,7 @@ export function selectionOutcome(input: {
     suggestions,
     planned: input.ops !== null,
   });
-  if (refusal || !input.ops) return { kind: "stale", message: refusal ? refusal.replace("Ask again", "Try again") : STALE_MESSAGE };
+  if (refusal || !input.ops) return { kind: "stale", message: applyRefusalText(refusal ?? "changed", input.name, "Try again") };
   return { kind: "tracked", ranges: trackedRanges(input.docLength, input.ops) };
 }
 
@@ -266,7 +273,7 @@ export interface SelectionBoxEffect {
  * - Closing (Esc, a click outside) while a change is pending is a Discard.
  */
 export function selectionBoxEffect(action: SelectionBoxAction, pending: boolean): SelectionBoxEffect {
-  const rejected = pending ? { changes: "rejected" as const, error: undefined } : null;
+  const rejected = pending ? { changes: "rejected" as const, error: undefined, refusal: undefined } : null;
   switch (action) {
     case "keep":
       return { patch: null, apply: pending, resend: false, untrack: false, close: false };
@@ -285,4 +292,4 @@ export function selectionPending(outcome: SelectionOutcome): boolean {
 }
 
 /** The notice when another question in this page's conversation is still being answered. */
-export const SELECTION_BUSY_MESSAGE = "Claude is still answering another question on this page. Try again in a moment.";
+export const selectionBusyMessage = (name: string) => `${name} is still answering another question on this page. Try again in a moment.`;

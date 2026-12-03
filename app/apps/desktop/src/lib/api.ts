@@ -1,5 +1,6 @@
 import type { SpaceAdminsView } from "./spaceAdminsTypes";
 import type { AskHistoryTurn, AskReply, AskStatus, HelperPrefsResponse, HelperPrefsWire, NoteReadState } from "./askTypes";
+import { askReplyOf, isEventStream, readAskStream, type AskStreamHooks } from "./askStream";
 import type { ConnectionsOverview, MyConnections, PersonalTools } from "./connectionsTypes";
 import type {
   FactorySummary,
@@ -2225,14 +2226,64 @@ export class ApiClient {
       body,
       timeoutMs: 120_000,
     });
-    return {
-      answer: typeof data?.answer === "string" ? data.answer : "",
-      model: data?.model ?? "",
-      citations: Array.isArray(data?.citations) ? data.citations : [],
-      ...(Array.isArray(data?.suggestions) ? { suggestions: data.suggestions } : {}),
-      ...(data?.suggestionsWithheld ? { suggestionsWithheld: data.suggestionsWithheld } : {}),
-      ...(data?.changes && typeof data.changes === "object" ? { changes: data.changes } : {}),
+    return askReplyOf(data);
+  }
+
+  /**
+   * {@link ask}, streamed (`Accept: text/event-stream`, `lib/askStream.ts`):
+   * the pages sent to the model and the answer's text go to `hooks` as they
+   * arrive, and it resolves to the same reply `ask` would. A refusal before
+   * the model, or a server that answers JSON anyway, is read exactly as `ask`
+   * reads it. `signal` (Stop) aborts the request, and with it the model call.
+   */
+  async askStreamed(
+    organizationId: string,
+    body: Parameters<ApiClient["ask"]>[1],
+    hooks: AskStreamHooks & { signal?: AbortSignal },
+  ): Promise<AskReply> {
+    const headers: Record<string, string> = {
+      Accept: "text/event-stream",
+      "Content-Type": "application/json",
+      [ORIGIN_HEADER]: this.clientId,
     };
+    try {
+      headers.Origin = new URL(this.baseUrl).origin;
+    } catch {
+      /* leave unset */
+    }
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    // Today's 120 s budget for the whole answer, and the person's Stop.
+    const controller = new AbortController();
+    const stop = () => controller.abort(hooks.signal?.reason);
+    if (hooks.signal?.aborted) stop();
+    else hooks.signal?.addEventListener("abort", stop, { once: true });
+    const timer = setTimeout(() => controller.abort(), 120_000);
+    try {
+      const res = await this.fetchImpl(`${this.baseUrl}/api/orgs/${encodeURIComponent(organizationId)}/ask`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      if (res.ok && isEventStream(res.headers.get("content-type"))) return await readAskStream(res, hooks);
+      const text = await res.text();
+      let parsed: unknown = undefined;
+      if (text) {
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          parsed = text;
+        }
+      }
+      if (!res.ok) {
+        const code = parsed && typeof parsed === "object" && "error" in parsed ? String((parsed as { error?: unknown }).error) : `HTTP ${res.status}`;
+        throw new ApiError(res.status, code, parsed);
+      }
+      return askReplyOf(parsed as Partial<AskReply> | undefined);
+    } finally {
+      clearTimeout(timer);
+      hooks.signal?.removeEventListener("abort", stop);
+    }
   }
 
   /**

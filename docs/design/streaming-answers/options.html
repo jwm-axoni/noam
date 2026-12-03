@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Streaming answers options</title>
+<style>
+/* Tokens copied from app/apps/desktop/src/web/web.css and styles/theme-presets.css (the demo's
+   Inter preset, as in docs/design/ask-citations/). Inter is loaded from the repo's own bundled
+   copy when this file is opened in a checkout; otherwise it falls back to the system UI font.
+   One file, many frames: the hash picks one (#a-states, #b-rail-1280, #b-card-390-dark, ...). */
+@font-face {
+  font-family: "Inter Variable";
+  font-weight: 100 900;
+  src: url("../../../app/apps/desktop/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+}
+:root {
+  --bg-app: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f7f7f5;
+  --bg-sidebar: #f7f7f5;
+  --bg-hover: #f1f0ee;
+  --bg-active: #ecebe8;
+  --text-primary: #2b2a27;
+  --text-secondary: #6f6d68;
+  --text-tertiary: #a3a19c;
+  --text-faint: #c4c2bd;
+  --border: #ecebe8;
+  --border-strong: #dedcd8;
+  --accent: #3a6ea5;
+  --verified-ink: #1f63d6;
+  --q-bg: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  --shadow-lg: 0 14px 36px rgba(30, 28, 24, 0.13), 0 2px 6px rgba(30, 28, 24, 0.06);
+  --cover: linear-gradient(110deg, #cfe0e6 0%, #a9c4cf 45%, #6f98aa 100%);
+  --sheet-bg: #f3f2ef;
+  --scrim: rgba(30, 28, 24, 0.28);
+  --font: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.dark {
+  --bg-app: #1e1d1b;
+  --bg-surface: #1e1d1b;
+  --bg-subtle: #242321;
+  --bg-sidebar: #222120;
+  --bg-hover: #2b2a27;
+  --bg-active: #33322e;
+  --text-primary: #e7e5e0;
+  --text-secondary: #a8a69f;
+  --text-tertiary: #7a7872;
+  --text-faint: #5c5a55;
+  --border: #302f2b;
+  --border-strong: #3e3d39;
+  --accent: #8db4dc;
+  --verified-ink: #7fa9f2;
+  --q-bg: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.5);
+  --cover: linear-gradient(110deg, #33464f 0%, #2a3d47 45%, #1f3039 100%);
+  --sheet-bg: #161514;
+  --scrim: rgba(0, 0, 0, 0.5);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg-app); color: var(--text-primary); font-family: var(--font); font-size: 14px; line-height: 1.5; }
+button { font: inherit; color: inherit; }
+svg.i { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- Window (1280) ---------- */
+.win { width: 1280px; height: 860px; display: flex; overflow: hidden; position: relative; background: var(--bg-app); }
+.side { width: 236px; flex: none; background: var(--bg-sidebar); border-right: 1px solid var(--border); padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; }
+.ws { display: flex; align-items: center; gap: 9px; padding: 4px 6px 12px; }
+.ws .mono { width: 26px; height: 26px; border-radius: 7px; background: #2b2a27; color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+.dark .ws .mono { background: #e7e5e0; color: #1e1d1b; }
+.ws b { display: block; font-size: 13.5px; }
+.ws small { color: var(--text-tertiary); font-size: 11.5px; }
+.nav { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 8px; border-radius: 6px; color: var(--text-primary); }
+.nav svg { color: var(--text-secondary); }
+.nav .n { margin-left: auto; font-size: 11.5px; color: var(--text-secondary); background: var(--bg-active); border-radius: 10px; padding: 0 7px; }
+.sec { margin: 14px 8px 4px; font-size: 11px; letter-spacing: 0.06em; color: var(--text-tertiary); font-weight: 600; }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.topbar { height: 44px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 16px; font-size: 13.5px; color: var(--text-tertiary); }
+.topbar b { color: var(--text-primary); font-weight: 500; }
+.topbar .sp { flex: 1; }
+.tb-btn { height: 30px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 7px; display: inline-flex; align-items: center; gap: 6px; color: var(--text-primary); font-size: 13px; }
+.cover { height: 170px; flex: none; background: var(--cover); }
+.page { padding: 34px 0 0 64px; max-width: 700px; }
+.page h1 { margin: 0 0 10px; font-size: 32px; letter-spacing: -0.02em; font-weight: 700; }
+.byline { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 13.5px; margin-bottom: 22px; }
+.av { width: 24px; height: 24px; border-radius: 50%; background: #5f8a5a; color: #fff; display: grid; place-items: center; font-size: 10px; font-weight: 700; }
+.ver { color: var(--verified-ink); display: inline-flex; align-items: center; gap: 4px; font-weight: 500; }
+.page h3 { margin: 22px 0 8px; font-size: 18px; }
+.page p { margin: 0 0 10px; font-size: 15.5px; line-height: 1.7; }
+.rail-strip { width: 46px; flex: none; border-left: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; gap: 14px; padding-top: 14px; color: var(--text-tertiary); }
+.rail-strip .on { color: var(--accent); background: var(--bg-active); border-radius: 8px; padding: 6px; }
+
+/* ---------- Ask rail panel ---------- */
+.drawer { width: 340px; flex: none; border-left: 1px solid var(--border); display: flex; flex-direction: column; background: var(--bg-surface); }
+.drawer-head { height: 44px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 14px; font-size: 13.5px; }
+.drawer-head .t { font-weight: 600; }
+.drawer-head .sub { color: var(--text-tertiary); font-weight: 500; }
+.drawer-head .x { margin-left: auto; color: var(--text-tertiary); }
+.drawer-head .spark { color: var(--accent); display: inline-flex; }
+.drawer-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 4px 14px 10px; gap: 10px; }
+.log { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 18px; padding-top: 4px; }
+.foot { font-size: 11.5px; color: var(--text-tertiary); display: flex; gap: 6px; align-items: center; }
+
+/* A turn (AskTurnView) */
+.turn { display: flex; flex-direction: column; gap: 12px; }
+.q { align-self: flex-end; max-width: 88%; padding: 9px 12px; border-radius: 12px; background: var(--q-bg); }
+.reply { display: flex; flex-direction: column; gap: 8px; line-height: 1.55; }
+.who { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; color: var(--text-tertiary); }
+.who svg { width: 13px; height: 13px; color: var(--accent); }
+.who .state { color: var(--text-tertiary); }
+.who .stop-link { margin-left: auto; border: 0; background: none; padding: 0 2px; font-size: 12px; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.who .stop-link .sq { width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
+.ans { overflow-wrap: anywhere; color: var(--text-primary); }
+.ans b { font-weight: 650; }
+.lnk { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.caret { display: inline-block; width: 2px; height: 1.05em; margin-left: 1px; vertical-align: -0.15em; background: var(--text-secondary); border-radius: 1px; }
+.muted { color: var(--text-tertiary); margin: 0; }
+.dots { display: inline-flex; gap: 3px; margin-left: 2px; }
+.dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--text-faint); }
+.dots i:nth-child(2) { background: var(--text-tertiary); }
+.cited { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-size: 12px; }
+.cited .lab { color: var(--text-tertiary); }
+.chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary); white-space: nowrap; }
+.chip.open { border-color: var(--accent); }
+.chip.dashed { border-style: dashed; border-color: var(--border-strong); color: var(--text-secondary); }
+.chip .chev { color: var(--text-tertiary); font-size: 10px; margin-left: 2px; }
+.shield { width: 12px; height: 12px; flex: none; color: var(--verified-ink); }
+.shield .cut { stroke: var(--bg-surface); }
+
+/* Sections popover (option B of ask-citations) */
+.pop { position: absolute; z-index: 5; width: 312px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg-surface); box-shadow: var(--shadow-lg); font-size: 13px; overflow: hidden; }
+.pop-head { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.pop-head b { font-weight: 600; }
+.pop-head .where { margin-left: auto; color: var(--text-tertiary); font-size: 12px; }
+.pop-sec { padding: 9px 12px 4px; }
+.pop-sec .h { font-weight: 600; }
+.pop-sec .h::before { content: "#"; color: var(--text-faint); margin-right: 6px; font-weight: 400; }
+.pop-sec .x { color: var(--text-secondary); line-height: 1.45; }
+.pop-foot { padding: 6px 12px 10px; color: var(--text-tertiary); font-size: 12px; }
+
+/* Composer */
+.compose { flex: none; display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-surface); }
+.compose .ph { flex: 1; min-height: 40px; padding: 4px 0; color: var(--text-tertiary); }
+.send { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--text-primary); color: var(--bg-surface); opacity: 0.35; }
+.send svg { width: 15px; height: 15px; }
+.send.stop { opacity: 1; }
+.send.stop .sq { width: 10px; height: 10px; border-radius: 2px; background: var(--bg-surface); }
+.stop-pill-row { display: flex; justify-content: center; }
+.stop-pill { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--bg-surface); font-size: 12.5px; color: var(--text-primary); box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
+.stop-pill .sq { width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
+
+/* ---------- Floating page card ---------- */
+.card { position: absolute; width: 350px; padding: 14px 16px 16px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--bg-surface); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; gap: 12px; }
+.card-head { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--text-tertiary); }
+.card-head .sp { flex: 1; }
+.mascot { display: inline-block; width: 34px; height: 30px; position: relative; flex: none; }
+.mascot .back { position: absolute; left: 13px; top: 0; width: 18px; height: 24px; border-radius: 5px; background: color-mix(in srgb, var(--text-primary) 35%, var(--bg-surface)); transform: rotate(12deg); }
+.mascot .front { position: absolute; left: 2px; top: 6px; width: 18px; height: 24px; border-radius: 5px; background: #2b2a27; }
+.dark .mascot .front { background: #e7e5e0; }
+.mascot .front::before, .mascot .front::after { content: ""; position: absolute; top: 9px; width: 3px; height: 3px; border-radius: 50%; background: #fff; }
+.dark .mascot .front::before, .dark .mascot .front::after { background: #1e1d1b; }
+.mascot .front::before { left: 4px; } .mascot .front::after { right: 4px; }
+.pill-float { position: absolute; right: 26px; bottom: 22px; }
+.pill-float .mascot { transform: scale(1.6); transform-origin: right bottom; }
+
+/* ---------- Phone (390) ---------- */
+.phone { width: 390px; height: 844px; position: relative; overflow: hidden; background: var(--bg-app); }
+.ph-top { height: 48px; display: flex; align-items: center; gap: 10px; padding: 0 14px; color: var(--text-tertiary); font-size: 13px; }
+.ph-top b { color: var(--text-primary); font-weight: 500; }
+.ph-cover { height: 150px; background: var(--cover); }
+.ph-page { padding: 18px 20px; }
+.ph-page h1 { margin: 0 0 8px; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
+.ph-page p { margin: 0 0 10px; font-size: 15px; line-height: 1.65; }
+.ph-panel { position: absolute; inset: 0; background: var(--bg-surface); display: flex; flex-direction: column; }
+.ph-panel .drawer-head { padding: 0 18px; height: 52px; }
+.ph-panel .drawer-body { padding: 4px 18px 14px; }
+.scrim { position: absolute; inset: 0; background: var(--scrim); }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; top: 270px; background: var(--bg-surface); border-radius: 16px 16px 0 0; padding: 10px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
+.grab { width: 36px; height: 4px; border-radius: 2px; background: var(--border-strong); align-self: center; margin-bottom: 4px; }
+.sheet .log { gap: 14px; flex: none; overflow: visible; }
+
+/* ---------- States sheet (one option, three moments) ---------- */
+.states { width: 1280px; padding: 30px 36px 34px; background: var(--sheet-bg); }
+.states h1 { margin: 0 0 4px; font-size: 22px; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; }
+.states h1 .tag { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--text-primary); color: var(--bg-app); font-size: 16px; font-weight: 700; }
+.states .lede { margin: 0 0 20px; color: var(--text-secondary); max-width: 1100px; }
+.cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+.col .cap { font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px; }
+.col .cap b { color: var(--text-primary); }
+.mini { height: 520px; border: 1px solid var(--border-strong); border-radius: 12px; overflow: hidden; display: flex; position: relative; }
+.mini .drawer { width: 100%; border-left: 0; }
+.note { margin-top: 18px; padding: 12px 14px; border-left: 3px solid var(--border-strong); background: var(--bg-surface); border-radius: 0 8px 8px 0; color: var(--text-secondary); font-size: 13px; }
+.note p { margin: 0 0 5px; } .note p:last-child { margin: 0; } .note b { color: var(--text-primary); font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const ic = {
+  spark: '<svg class="i" viewBox="0 0 16 16"><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3M8 4.5c.4 2 1.5 3.1 3.5 3.5-2 .4-3.1 1.5-3.5 3.5-.4-2-1.5-3.1-3.5-3.5 2-.4 3.1-1.5 3.5-3.5z"/></svg>',
+  x: '<svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+  up: '<svg class="i" viewBox="0 0 16 16" style="stroke-width:2"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg>',
+  lock: '<svg class="i" viewBox="0 0 16 16" style="width:11px;height:11px"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>',
+  home: '<svg class="i" viewBox="0 0 16 16"><path d="M2.5 7L8 2.5 13.5 7v6.5h-11z"/></svg>',
+  inbox: '<svg class="i" viewBox="0 0 16 16"><path d="M2.5 9.5l1.5-6h8l1.5 6v4h-11zM2.5 9.5h3l1 1.5h3l1-1.5h3"/></svg>',
+  book: '<svg class="i" viewBox="0 0 16 16"><path d="M3 3h4a1.5 1.5 0 011.5 1.5V13 M13 3H9a1.5 1.5 0 00-1.5 1.5M3 3v9h4.5M13 3v9H8.5"/></svg>',
+  doc: '<svg class="i" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z M9 2.5v3h3"/></svg>',
+  menu: '<svg class="i" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/></svg>',
+};
+const shield = '<svg class="shield" viewBox="0 0 16 16"><path d="M8 1.2l5.3 2v4.3c0 3.3-2.3 5.9-5.3 7.1-3-1.2-5.3-3.8-5.3-7.1V3.2z" fill="currentColor"/><path class="cut" d="M5.4 8.1l1.8 1.8 3.5-3.6" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const chip = (name, { verified = false, cls = "", chev = false } = {}) =>
+  `<span class="chip ${cls}">${verified ? shield : ""}<span>${name}</span>${chev ? '<span class="chev">⌃</span>' : ""}</span>`;
+
+// The scenario: "Can I work from another country?" on "Remote work". Four other pages were sent;
+// the answer cites three of them (Travel policy was read but not used).
+const SENT = [["Working from home", true], ["Expense reimbursement", true], ["Get a laptop", false], ["Travel policy", false]];
+const CITED = SENT.slice(0, 3);
+const Q = "Can I work from another country?";
+const FULL = 'You can work from abroad for up to <b>20 working days</b> a year, see <span class="lnk">Working from home</span>. The company pays once for your equipment, and <span class="lnk">Expense reimbursement</span> covers the claim. <span class="lnk">Get a laptop</span> covers the laptop.';
+const PART = 'You can work from abroad for up to <b>20 working days</b> a year, see <span class="lnk">Working from home</span>. The company pays once for your equip<span class="caret"></span>';
+
+const pop = (style) => `<div class="pop" style="${style}">
+  <div class="pop-head"><b>Working from home</b>${shield}<span class="where">Knowledge base · HR</span></div>
+  <div class="pop-sec"><div class="h">Working from another country</div><div class="x">“You can work from abroad for up to 20 working days a year. Tell The People team two weeks…</div></div>
+  <div class="pop-foot">Approved version · click a section to jump there</div>
+</div>`;
+
+/* The reply part of one turn, per option and phase (waiting | writing | done). */
+function reply(opt, phase, { popover = false } = {}) {
+  const who = (extra = "") => `<p class="who">${ic.spark}<span>Claude</span>${extra}</p>`;
+  const sentRow = (label, cls) => `<p class="cited"><span class="lab">${label}</span>${SENT.map(([n, v], i) => chip(n, { verified: v, cls: (popover && i === 0 ? "open " : "") + cls, chev: popover && i === 0 })).join("")}</p>`;
+  const citedRow = (label) => `<p class="cited"><span class="lab">${label}</span>${CITED.map(([n, v]) => chip(n, { verified: v })).join("")}</p>`;
+  if (opt === "a") {
+    if (phase === "waiting") return who() + sentRow("Reading 4 pages", "") + `<p class="muted">Writing<span class="dots"><i></i><i></i><i></i></span></p>`;
+    if (phase === "writing") return who() + sentRow("Reading 4 pages", "") + `<div class="ans">${PART}</div>`;
+    return who() + citedRow("Used") + `<div class="ans">${FULL}</div>`;
+  }
+  if (opt === "b") {
+    const stop = `<button class="stop-link"><span class="sq"></span>Stop</button>`;
+    if (phase === "waiting") return who(`<span class="state">· reading 4 pages</span><span class="dots"><i></i><i></i><i></i></span>${stop}`);
+    if (phase === "writing") return who(`<span class="state">· writing</span>${stop}`) + `<div class="ans">${PART}</div>`;
+    return who() + `<div class="ans">${FULL}</div>` + citedRow("Also looked at");
+  }
+  // c
+  if (phase === "waiting") return who() + `<div class="ans"><span class="caret"></span></div>` + sentRow("Looking at", "dashed");
+  if (phase === "writing") return who() + `<div class="ans">${PART}</div>` + sentRow("Looking at", "dashed");
+  return who() + `<div class="ans">${FULL}</div>` + citedRow("Also looked at");
+}
+const turn = (opt, phase, o) => `<div class="turn"><div class="q">${Q}</div><div class="reply">${reply(opt, phase, o)}</div></div>`;
+
+function composer(opt, phase, placeholder) {
+  const busy = phase !== "done";
+  if (opt === "a" && busy) return `<div class="compose"><div class="ph">Claude is answering…</div><div class="send stop" title="Stop"><span class="sq"></span></div></div>`;
+  const box = `<div class="compose"><div class="ph">${placeholder}</div><div class="send">${ic.up}</div></div>`;
+  if (opt === "c" && busy) return `<div class="stop-pill-row"><span class="stop-pill"><span class="sq"></span>Stop</span></div>` + box;
+  return box;
+}
+
+const drawer = (opt, phase, o = {}) => `<aside class="drawer">
+  <div class="drawer-head"><span class="spark">${ic.spark}</span><span class="t">Ask</span><span class="sub">· on this page</span><span class="x">${ic.x}</span></div>
+  <div class="drawer-body"><div class="log" style="position:relative">${turn(opt, phase, o)}${o.popover ? pop(o.popStyle ?? "left:0; top:128px") : ""}</div>
+    ${composer(opt, phase, "Ask about this page or ask for an edit…")}
+    <div class="foot">${ic.lock}claude-sonnet-5-5 · runs through Demo Workspace's server</div></div>
+</aside>`;
+
+const sidebar = () => `<nav class="side">
+  <div class="ws"><span class="mono">D</span><span><b>Demo Workspace</b><small>Company space</small></span></div>
+  <div class="nav">${ic.home}Home</div><div class="nav">${ic.inbox}Inbox<span class="n">12</span></div>
+  <div class="nav">${ic.book}Knowledge base</div><div class="nav">${ic.doc}All notes</div><div class="nav">${ic.lock}My notes</div>
+  <div class="sec">TYPES</div><div class="nav">${ic.doc}Policies</div><div class="nav">${ic.doc}Guides</div><div class="nav">${ic.doc}Projects</div><div class="nav">${ic.doc}Meetings</div>
+  <div class="sec">FILTERS</div><div class="nav">${ic.menu}HR policies to review</div><div class="nav">${ic.menu}My drafts</div>
+</nav>`;
+const page = () => `<div class="topbar"><span>HR</span>/<span>Policies</span>/<b>Remote work</b><span class="sp"></span><span class="tb-btn">${ic.lock}Everyone in the workspace</span><span class="tb-btn">Edit</span></div>
+  <div class="cover"></div>
+  <div class="page"><h1>Remote work</h1>
+    <div class="byline"><span class="av">PN</span>By Priya Nair · <span class="ver">${shield}Verified</span></div>
+    <p>Who can work remotely, core hours across time zones, the home-office stipend and how equipment is shipped.</p>
+    <h3>Core hours</h3><p>Core hours are 11:00 to 15:00 in your own time zone. Meetings that need everyone go inside them, and recordings go to the team channel.</p>
+    <h3>Home-office stipend</h3><p>The home-office stipend is $600 a year for a desk, chair or monitor. Submit receipts within 30 days through the expense tool.</p>
+  </div>`;
+const strip = (askOn) => `<div class="rail-strip"><span>${ic.doc}</span><span>${ic.lock}</span><span class="${askOn ? "on" : ""}">${ic.spark}</span><span>${ic.menu}</span></div>`;
+const mascot = `<span class="mascot"><span class="back"></span><span class="front"></span></span>`;
+const cardHead = `<div class="card-head">${mascot}<span class="sp"></span><span>Start over</span><span>Open in panel ↗</span></div>`;
+
+const frames = {
+  states(opt) {
+    const titles = { a: "Sources on top", b: "A quiet status line", c: "Chips where they land" };
+    const ledes = {
+      a: "The pages Claude reads appear first, above the answer, as the chips people already know. They work at once: hover one for its sections. The text writes in below them. When the answer is done the row keeps its place, renamed Used, and drops the pages the answer did not cite. Stop is the send button, turned into a square while Claude answers.",
+      b: "Nothing new on screen. The Claude line says what is happening: reading 4 pages, then writing, with Stop at its end. The text writes in with a soft caret. When it is done the line reads Claude again and today's Also looked at chips appear under the answer, the cited pages only, so the finished turn is exactly what people see now.",
+      c: "The chips appear at once, in the place they keep: under the answer, dashed while it is being written, labelled Looking at. They work at once. The text writes in above them and pushes them down. When it is done the pages it did not cite drop out and the rest turn solid, as today's Also looked at. Stop is a small pill above the box.",
+    };
+    const notes = {
+      a: "<p><b>Trade-off:</b> sources are clickable from the first moment and never move, but the finished turn changes shape: the chips sit above the answer, not under it as today.</p><p><b>Citations:</b> hover works on every page read while writing (its sent sections); at the end only cited pages stay. Home's numbered cards appear when the answer is done.</p>",
+      b: "<p><b>Trade-off:</b> the calmest, and nothing jumps: the status lives in the Claude line that is already there, and the finished turn is today's. But the pages cannot be opened until the answer is done (their names are in the line's tooltip).</p><p><b>Citations:</b> the chips and their section popovers arrive with the final answer, so a chip never points at a page the answer ends up not using. Home's numbered cards appear when the answer is done.</p>",
+      c: "<p><b>Trade-off:</b> sources are clickable early and the finished turn is today's, but the chips slide down as each line of text arrives, so a chip moves away from a pointer resting on it.</p><p><b>Citations:</b> hover works while writing; uncited pages drop at the end. Home's numbered cards appear when the answer is done.</p>",
+    };
+    const mini = (phase, o = {}) => `<div class="mini">${drawer(opt, phase, o)}</div>`;
+    return `<div class="states"><h1><span class="tag">${opt.toUpperCase()}</span>${titles[opt]}</h1><p class="lede">${ledes[opt]}</p>
+      <div class="cols">
+        <div class="col"><div class="cap"><b>1 · Before the first word.</b> The sources event has arrived.</div>${mini("waiting")}</div>
+        <div class="col"><div class="cap"><b>2 · Writing.</b> ${opt === "b" ? "Text arrives; Stop is at the end of the Claude line." : "Text arrives; hovering a source shows its sections."}</div>${mini("writing", opt === "b" ? {} : { popover: true, popStyle: opt === "a" ? "left:0; top:150px" : "left:0; top:0" })}</div>
+        <div class="col"><div class="cap"><b>3 · Done.</b> The final event replaces the draft; cited pages only.</div>${mini("done")}</div>
+      </div><div class="note">${notes[opt]}</div></div>`;
+  },
+  rail1280(opt) {
+    return `<div class="win">${sidebar()}<div class="main">${page()}</div>${drawer(opt, "writing")}${strip(true)}</div>`;
+  },
+  card1280(opt) {
+    return `<div class="win">${sidebar()}<div class="main">${page()}
+      <div class="card" style="right:22px; bottom:96px">${cardHead}${turn(opt, "writing")}${composer(opt, "writing", "Ask Peekaboo anything…")}</div>
+      <div class="pill-float">${mascot}</div></div>${strip(false)}</div>`;
+  },
+  rail390(opt) {
+    return `<div class="phone"><div class="ph-panel">
+      <div class="drawer-head"><span class="spark">${ic.spark}</span><span class="t">Ask</span><span class="sub">· on this page</span><span class="x">${ic.x}</span></div>
+      <div class="drawer-body" style="flex:1"><div class="log">${turn(opt, "writing")}</div>${composer(opt, "writing", "Ask about this page or ask for an edit…")}
+      <div class="foot">${ic.lock}claude-sonnet-5-5 · runs through Demo Workspace's server</div></div></div></div>`;
+  },
+  card390(opt) {
+    return `<div class="phone"><div class="ph-top">${ic.menu}<span>HR</span>/<b>Remote work</b></div><div class="ph-cover"></div>
+      <div class="ph-page"><h1>Remote work</h1><p>Who can work remotely, core hours across time zones, the home-office stipend and how equipment is shipped.</p></div>
+      <div class="scrim"></div>
+      <div class="sheet"><div class="grab"></div>${cardHead}<div class="log">${turn(opt, "writing")}</div><div style="flex:1"></div>${composer(opt, "writing", "Ask Peekaboo anything…")}</div></div>`;
+  },
+};
+
+// #<opt>-<frame>[-dark]: a-states, b-rail-1280, b-card-390-dark, ...
+const m = /^#([abc])-(states|rail-1280|card-1280|rail-390|card-390)(-dark)?$/.exec(location.hash) ?? [null, "b", "states", null];
+if (m[3]) document.documentElement.classList.add("dark");
+document.getElementById("root").innerHTML = frames[m[2].replace("-", "")](m[1]);
+</script>
+</body>
+</html>

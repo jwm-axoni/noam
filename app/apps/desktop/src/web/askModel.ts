@@ -10,6 +10,7 @@
 // revision: a page that moved on since the ask is refused, never patched.
 
 import type { AskEdit, AskSuggestion, AskCitation, AskReply, AskStatus, AskHistoryTurn } from "../lib/askTypes";
+import type { AskStreamProgress } from "./askStreamModel";
 
 export type { AskEdit, AskSuggestion, AskCitation, AskReply, AskStatus, AskHistoryTurn };
 
@@ -24,9 +25,22 @@ export interface AskTurn {
   quote?: string;
   /** Who answers, when it is not the company's Claude (Ask on this Mac: "Claude Code", "Codex"). */
   who?: string;
-  state: "asking" | "answered" | "failed";
+  /** Answered by this Mac's own tool (the local route): never streamed, no Stop. */
+  local?: boolean;
+  /** `stopped`: the person pressed Stop while it was written (askStreamModel.ts). */
+  state: "asking" | "answered" | "failed" | "stopped";
   reply?: AskReply;
+  /** While a streamed answer is read and written (and what a Stop kept): askStreamModel.ts. */
+  stream?: AskStreamProgress;
+  /** Words of their own (the Mac's local route, an Apply that threw); a server failure is `failure`. */
   error?: string;
+  /**
+   * Why the server's ask failed, as the server said it. Never words: they name
+   * the helper, so they are put together when drawn (`askStreamModel.ts turnErrorText`).
+   */
+  failure?: { status: number; code?: string; reason?: string };
+  /** Why its changes could not be applied (`applyRefusalText` makes the words when drawn). */
+  refusal?: ApplyRefusal;
   /** What happened to this turn's suggested changes. */
   changes?: "applied" | "rejected" | "stale" | "failed";
 }
@@ -133,8 +147,11 @@ export function suggestionDiff(edit: AskEdit): { before: string; after: string }
   }
 }
 
+/** Why an Apply can't go ahead. */
+export type ApplyRefusal = "other_page" | "read_only" | "changed";
+
 /**
- * Why an Apply can't go ahead, in plain words, or null when it can.
+ * Why an Apply can't go ahead, or null when it can.
  * `liveRevision` is the sha256 of the editor's text right now.
  */
 export function applyRefusal(input: {
@@ -143,29 +160,43 @@ export function applyRefusal(input: {
   liveRevision: string;
   suggestions: readonly AskSuggestion[];
   planned: boolean;
-}): string | null {
-  if (!input.sameNote) return "Open this page again to apply these changes.";
-  if (!input.editable) return "You can read this page but not edit it, so these changes can't be applied.";
-  if (input.suggestions.some((s) => s.revision !== input.liveRevision) || !input.planned) {
-    return "This page changed after Claude read it. Ask again to get changes for the current text.";
-  }
+}): ApplyRefusal | null {
+  if (!input.sameNote) return "other_page";
+  if (!input.editable) return "read_only";
+  if (input.suggestions.some((s) => s.revision !== input.liveRevision) || !input.planned) return "changed";
   return null;
 }
 
+/**
+ * A refused Apply in plain words. `name` (who answered) and `again` (what the
+ * surface offers: the rail's "Ask again", the selection box's "Try again") go
+ * in as words where the sentence is built, never by replacing text in it.
+ */
+export function applyRefusalText(r: ApplyRefusal, name: string, again: "Ask again" | "Try again" = "Ask again"): string {
+  switch (r) {
+    case "other_page":
+      return "Open this page again to apply these changes.";
+    case "read_only":
+      return "You can read this page but not edit it, so these changes can't be applied.";
+    case "changed":
+      return `This page changed after ${name} read it. ${again} to get changes for the current text.`;
+  }
+}
+
 /** Why there are no suggestions although the person asked for an edit. */
-export function withheldMessage(reason: AskReply["suggestionsWithheld"]): string | null {
+export function withheldMessage(reason: AskReply["suggestionsWithheld"], name: string): string | null {
   switch (reason) {
     case "managed_taint":
-      return "Claude read protected pages from another space for this answer, so it can't suggest edits here.";
+      return `${name} read protected pages from another space for this answer, so it can't suggest edits here.`;
     case "open_note_served_approved_text":
-      return "Claude answered from this page's approved version, so it can't suggest edits to the current draft.";
+      return `${name} answered from this page's approved version, so it can't suggest edits to the current draft.`;
     default:
       return null;
   }
 }
 
-/** A refused or failed ask, in plain words. `code` is the server's `error`. */
-export function askErrorMessage(status: number, code: string | undefined, reason?: string): string {
+/** A refused or failed ask, in plain words. `code` is the server's `error`; `name` is who answers. */
+export function askErrorMessage(status: number, code: string | undefined, reason: string | undefined, name: string): string {
   switch (code) {
     case "rate_limited":
       return "You've asked a lot in the last minute. Wait a moment and try again.";
@@ -185,13 +216,13 @@ export function askErrorMessage(status: number, code: string | undefined, reason
     case "question_too_long":
       return "That question is too long. Shorten it and try again.";
     case "ask_refused":
-      return "Claude declined to answer that.";
+      return `${name} declined to answer that.`;
     case "ask_provider_error":
-      return "Claude couldn't be reached. Try again in a moment.";
+      return `${name} couldn't be reached. Try again in a moment.`;
     case "not_a_member":
       return "You're not a member of this workspace.";
     case "selection_not_in_note":
-      return "The selected text isn't in the copy of this page Claude reads yet. Wait a moment and try again, or select other text.";
+      return `The selected text isn't in the copy of this page ${name} reads yet. Wait a moment and try again, or select other text.`;
     case "selection_too_long":
       return "That selection is too long to ask about. Select less text and try again.";
   }
