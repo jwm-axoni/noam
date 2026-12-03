@@ -1,7 +1,8 @@
-// The Home page (Portal, picked option B; Featured and News, picked homepage
-// option A): pure decisions, no DOM, no fetch. The banner, the Featured cards,
-// the News posts, the "Find your way" tiles and the Recent changes feed all
-// come from the server; everything here is how they read on screen.
+// The Home page (Serenity refresh, PR 2: option A "Morning Briefing" on the
+// desktop, option B "Reading Room" below 700 px): pure decisions, no DOM, no
+// fetch. The banner, the Featured cards, the News posts, the "Find your way"
+// tiles and the Recent changes feed all come from the server; everything here
+// is how they read on screen.
 
 import { coverPreset } from "@noam/contracts/covers";
 import type {
@@ -140,10 +141,71 @@ export function bannerFootnote(banner: HomeBanner): string {
   return banner.updatedBy?.name ? `Shown to everyone · edited by ${banner.updatedBy.name}` : "Shown to everyone";
 }
 
-/** The first letter shown in the banner's badge (as the sidebar's vault monogram). */
-export function bannerMonogram(name: string): string {
-  const ch = name.trim().match(/[\p{L}\p{N}]/u);
-  return ch ? ch[0].toUpperCase() : "N";
+// ---- The welcome card (Serenity option A; a plain greeting below 700 px) ----
+
+/**
+ * "Good morning, Elena." by the reader's local clock (5 to 11 morning, 12 to
+ * 17 afternoon, else evening), with the first word of their name. No usable
+ * name (none, blank, or an email address standing in for one) gives
+ * "Good morning."
+ */
+export function homeGreeting(name: string | null | undefined, now: Date): string {
+  const h = now.getHours();
+  const part = h >= 5 && h < 12 ? "morning" : h >= 12 && h < 18 ? "afternoon" : "evening";
+  const first = (name ?? "").trim().split(/\s+/)[0] ?? "";
+  return first && !first.includes("@") ? `Good ${part}, ${first}.` : `Good ${part}.`;
+}
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS_LONG = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/** The phone's small line under the greeting: "Northstar Studio · Monday, December 1". */
+export function homeDateLine(workspaceName: string, now: Date): string {
+  const day = `${WEEKDAYS[now.getDay()]}, ${MONTHS_LONG[now.getMonth()]} ${now.getDate()}`;
+  return joinMeta([workspaceName.trim(), day]);
+}
+
+/**
+ * The one line under the greeting: the admin's banner message when there is
+ * one, else the default welcome. The banner's title is no longer drawn on Home
+ * (it stays in the Edit home panel and the API). Only an owner/admin on a Home
+ * nobody has saved is told what to put there.
+ */
+export function welcomeLine(
+  banner: HomeBanner | null,
+  unsaved: boolean,
+  canEdit: boolean,
+): { text: string; kind: "admin" | "default" } {
+  if (banner && banner.body.trim() !== "") return { text: banner.body, kind: "admin" };
+  if (unsaved && canEdit) {
+    return {
+      text: "Greet everyone who opens this workspace: a short message, the links people need, featured pages and news.",
+      kind: "default",
+    };
+  }
+  return {
+    text: "Everything you need to do your job, in one place. Ask a question, or search any page with the box at the top of the sidebar.",
+    kind: "default",
+  };
+}
+
+/** What the top bar says after "Home": "Company space", else the space's own name. */
+export function homeTrailSub(space: { kind: "company" | "team" | "personal"; name: string } | null): string {
+  if (!space || space.kind === "company") return "Company space";
+  return space.name;
 }
 
 /**
@@ -273,6 +335,11 @@ export interface FeaturedCard {
   cover: CardCover;
 }
 
+/** A Featured row's meta line on the phone: "team · owner". */
+export function featuredMeta(card: Pick<FeaturedCard, "team" | "owner">): string {
+  return joinMeta([card.team, card.owner?.name]);
+}
+
 /** The Featured cards a reader sees, in the admins' order; a page they can't open is not drawn. */
 export function featuredCards(items: readonly HomeFeatured[]): FeaturedCard[] {
   const out: FeaturedCard[] = [];
@@ -297,7 +364,12 @@ export interface NewsRow {
   key: string;
   title: string;
   body: string | null;
+  /** "People · Nov 29" (desktop), from the two parts below. */
   meta: string;
+  /** "Nov 29": the phone's date column. */
+  date: string;
+  /** The post's team, or null. */
+  team: string | null;
   /** Where the post opens: a page, an https link, or nowhere (also when the page is one this reader can't open). */
   open: { kind: "app"; href: string } | { kind: "external"; href: string } | null;
   /** Its megaphone's tint (`TILE_TINTS` index), steady per post. */
@@ -322,7 +394,9 @@ export function newsRow(post: HomeNewsPost, vaults: readonly WebVault[], current
     key: post.id,
     title: post.title,
     body: post.body.trim() === "" ? null : post.body,
-    meta: joinMeta(["News", post.group?.name, shortDate(post.postedAt)]),
+    meta: joinMeta([post.group?.name, shortDate(post.postedAt)]),
+    date: shortDate(post.postedAt),
+    team: post.group?.name?.trim() ? post.group.name : null,
     open: t && (t.kind === "app" || t.kind === "external") ? t : null,
     tint: NEWS_TINTS[hashString(post.id) % NEWS_TINTS.length],
   };

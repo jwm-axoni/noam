@@ -750,6 +750,8 @@ export function NoteTopBar({
   page?: {
     label: string;
     icon: ReactNode;
+    /** Quiet words after the label ("Home · Company space"); hidden below 700 px. */
+    sub?: string;
     /** The page above it ("Home › News"): a link back. */
     parent?: { label: string; href: string; onNavigate: (to: string) => void };
     /** A team home's trail ("Sales › GTM Ops › Deal desk"): crumbs with `onSelect` open that space. */
@@ -834,6 +836,11 @@ export function NoteTopBar({
         <span className="web-crumb web-crumb-page">
           {page.icon}
           <span>{page.label}</span>
+          {page.sub && (
+            <span className="web-crumb-page-sub">
+              <span aria-hidden="true">·</span> {page.sub}
+            </span>
+          )}
         </span>
       )}
       {crumb && (

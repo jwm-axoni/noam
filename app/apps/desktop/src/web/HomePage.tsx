@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { ApiClient } from "../lib/api";
 import type { OrgHome } from "../lib/homeTypes";
 import { HomeAsk } from "./HomeAsk";
@@ -9,24 +10,29 @@ import { FeaturedGrid, inApp, NewsList } from "./HomeSections";
 import { ICON } from "./WebChrome";
 import {
   bannerFootnote,
-  bannerMonogram,
   featuredCards,
   HOME_FEATURED_SHOWN,
   HOME_NEWS_SHOWN,
+  homeDateLine,
+  homeGreeting,
   newsRow,
   tileIcon,
   tileTarget,
   tileTint,
   type TileIcon,
+  welcomeLine,
 } from "./homeModel";
 import { homeHref, noteHref, vaultKey, type WebVault } from "./routes";
 
-// The vault's Home page (Portal, picked option B; homepage option A): the
-// admin's welcome banner with the Ask box, the pages admins feature, their
-// News posts, and the "Find your way" link tiles. Every word on it comes from
-// the server (`GET /api/orgs/:orgId/home`); a section with nothing to show is
-// left out. Page changes are not listed here: they live behind the quiet
-// "Recent changes" link, so nothing lands on Home by itself.
+// The vault's Home page (Serenity refresh, PR 2: option A "Morning Briefing"
+// on the desktop, option B "Reading Room" below 700 px; parity list in
+// docs/design/serenity-refresh/README.md). A welcome card greets the reader by
+// the time of day and holds the Ask bar; under it Featured and News on the
+// left, "Find your way" on the right. Edit home sits in the top bar (portalled
+// into the slot WebApp gives it). Every word but the greeting comes from the
+// server (`GET /api/orgs/:orgId/home`); a section with nothing to show is left
+// out. Page changes are not listed here: they live behind the quiet "Recent
+// changes" link, so nothing lands on Home by itself.
 
 const stroke = (d: ReactNode) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -82,6 +88,8 @@ export function HomePage({
   onNewNote,
   onInvite,
   navigate,
+  userName,
+  topBarSlot,
 }: {
   api: ApiClient;
   vault: WebVault;
@@ -93,6 +101,10 @@ export function HomePage({
   onNewNote: () => void;
   onInvite: () => void;
   navigate: (to: string) => void;
+  /** The reader's name, for the greeting (their first word of it). */
+  userName: string | null;
+  /** The top bar's slot for Edit home; null until it is mounted (then no button). */
+  topBarSlot: HTMLElement | null;
 }) {
   const orgId = vault.organizationId;
   const [home, setHome] = useState<{ orgId: string; home: OrgHome | null; version: number } | null>(null);
@@ -143,6 +155,24 @@ export function HomePage({
         {label}
       </button>
     );
+  // The greeting follows the reader's own clock; it is read once per render.
+  const now = new Date();
+  const line = welcomeLine(banner, unsaved, settings?.canEdit === true);
+  const topEdit =
+    canEdit && topBarSlot
+      ? createPortal(
+          <button
+            type="button"
+            className="web-home-edit-btn web-home-edit-top"
+            data-home-edit="banner"
+            onClick={() => setEditing("banner")}
+          >
+            {ICON.pencil}
+            <span className="web-home-edit-word">{banner || !unsaved ? "Edit home" : "Set up Home"}</span>
+          </button>,
+          topBarSlot,
+        )
+      : null;
 
   const featuredHref = homeHref(vaultKey(vault), "featured");
   const newsHref = homeHref(vaultKey(vault), "news");
@@ -150,28 +180,15 @@ export function HomePage({
 
   return (
     <div className="web-home">
-      {/* The banner always carries the Ask box (picked option B). Its title and
-          message are the admin's, else the default welcome a Home nobody has set
-          up shows; a banner cleared on purpose leaves only the box. While a
-          conversation is open the answer takes the message's room. */}
-      <section className={`web-home-banner${askOpen ? " is-asking" : ""}`} aria-label="Welcome">
-        {chrome.edit && editButton("banner", banner || !unsaved ? "Edit home" : "Set up Home")}
-        {(banner || unsaved) && (
-          <h1>
-            <span className="web-home-mono" aria-hidden="true">
-              {bannerMonogram(vault.name)}
-            </span>
-            {banner ? banner.title : `Welcome to ${vault.name}`}
-          </h1>
-        )}
-        {chrome.body && banner && banner.body.trim() !== "" && <p>{banner.body}</p>}
-        {chrome.body && !banner && unsaved && (
-          <p>
-            {canEdit
-              ? "Greet everyone who opens this workspace: a title, a short message, the links people need, featured pages and news."
-              : "Everything you need to do your job, in one place. Ask a question, or search any page with the box at the top of the sidebar."}
-          </p>
-        )}
+      {topEdit}
+      {/* The welcome card (option A; a plain greeting below 700 px, option B):
+          the greeting, one line (the admin's message, else the default
+          welcome), the Ask bar and its answer. The banner's title is not drawn
+          here any more; it stays in the Edit home panel. */}
+      <section className={`web-home-banner web-home-welcome${askOpen ? " is-asking" : ""}`} aria-label="Welcome">
+        <h1 className="web-home-greet">{homeGreeting(userName, now)}</h1>
+        <p className="web-home-date">{homeDateLine(vault.name, now)}</p>
+        {chrome.body && <p className={`web-home-lede${line.kind === "default" ? " is-default" : ""}`}>{line.text}</p>}
         <HomeAsk
           api={api}
           orgId={orgId}
@@ -241,7 +258,7 @@ export function HomePage({
               {news.length === 0 ? (
                 <p className="web-home-quiet">No news yet. Posts you add show here, newest first.</p>
               ) : (
-                <NewsList rows={news} navigate={navigate} />
+                <NewsList rows={news} navigate={navigate} grouped />
               )}
             </section>
           )}

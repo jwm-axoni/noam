@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { AskTurn } from "../askModel";
 import {
   HOME_ASK_SUGGESTIONS,
-  SOURCES_FOOT,
   APPROVAL_LOOKUP_CAP,
+  answerByline,
   answerParts,
   approvalLookups,
   bannerChrome,
@@ -14,7 +14,6 @@ import {
   latestCitations,
   showSuggestions,
   sourceCards,
-  sourcesHeading,
 } from "../homeAskModel";
 
 const notes = [
@@ -79,9 +78,9 @@ describe("sending", () => {
 });
 
 describe("banner chrome", () => {
-  it("steps the message, footnote and edit button aside while a conversation is open", () => {
+  it("keeps the message and Edit home while a conversation is open; only the footnote steps aside", () => {
     expect(bannerChrome(false)).toEqual({ body: true, foot: true, edit: true });
-    expect(bannerChrome(true)).toEqual({ body: false, foot: false, edit: false });
+    expect(bannerChrome(true)).toEqual({ body: true, foot: false, edit: true });
   });
 });
 
@@ -95,10 +94,10 @@ describe("source cards", () => {
       ]).citations,
       notes,
     );
-    expect(cards.map((c) => [c.n, c.title, c.place, c.badge.label])).toEqual([
-      [1, "Remote work", "HR · Policies", "Approved"],
-      [2, "Expenses", "Finance", "Approved"],
-      [3, "Welcome", null, "Not approved"],
+    expect(cards.map((c) => [c.title, c.place, c.badge.label])).toEqual([
+      ["Remote work", "HR · Policies", "Approved"],
+      ["Expenses", "Finance", "Approved"],
+      ["Welcome", null, "Not approved"],
     ]);
     expect(cards[0].badge.tone).toBe("approved");
     expect(cards[2].badge.tone).toBe("live");
@@ -113,9 +112,9 @@ describe("source cards", () => {
       notes,
     );
     expect(cards).toHaveLength(2);
-    expect(cards[0]).toMatchObject({ n: 1, title: "On call", place: "Ops" });
+    expect(cards[0]).toMatchObject({ title: "On call", place: "Ops" });
     // An older server sends no path: a neutral name, still not its title.
-    expect(cards[1]).toMatchObject({ n: 2, title: "A note", place: null });
+    expect(cards[1]).toMatchObject({ title: "A note", place: null });
     // In the tree, the tree's path wins over the citation's.
     const inTree = sourceCards(reply([{ docId: "d-exp", title: "Server title", relPath: "Old/Name.md", approved: true }]).citations, notes);
     expect(inTree[0]).toMatchObject({ title: "Expenses", place: "Finance" });
@@ -150,32 +149,39 @@ describe("source cards", () => {
     expect(some).not.toContain("d0");
     expect(some[0]).toBe("d3");
   });
-  it("heads the list with a count, singular for one", () => {
-    expect(sourcesHeading(3)).toBe("From 3 notes · approved text first");
-    expect(sourcesHeading(1)).toBe("From 1 note · approved text first");
-    expect(SOURCES_FOOT).toBe("Only notes you can open are used.");
+  it("the answer's byline names the helper and how many approved pages it read", () => {
+    const cites = (approved: boolean[]) =>
+      sourceCards(reply(approved.map((a, i) => ({ docId: `d${i}`, title: `T${i}`, approved: a }))).citations, []);
+    expect(answerByline("Peekaboo", cites([true]))).toBe("Peekaboo · from 1 approved page");
+    expect(answerByline("Peekaboo", cites([true, true]))).toBe("Peekaboo · from 2 approved pages");
+    expect(answerByline("Pip", cites([false]))).toBe("Pip · from 1 page");
+    expect(answerByline("Pip", cites([true, false, false]))).toBe("Pip · from 3 pages, 1 approved");
+    // "Approved text used" is still approved text.
+    expect(answerByline("Pip", sourceCards(reply([{ docId: "d-exp", title: "E", approved: true }]).citations, notes, { "d-exp": "draft" }))).toBe(
+      "Pip · from 1 approved page",
+    );
+    expect(answerByline("Pip", [])).toBeNull();
   });
 });
 
 describe("answer parts", () => {
-  const cards = sourceCards(reply([{ docId: "d-exp", title: "Expenses", approved: true }]).citations, notes);
-  it("draws bold, opens wikilinks and numbers a cited one", () => {
-    const parts = answerParts("The stipend is **$600 a year**. See [[Expenses]] and [[Get a laptop|the laptop page]].", cards, notes);
+  it("draws bold and opens wikilinks, with no source numbers in the text (the owner's pick)", () => {
+    const parts = answerParts("The stipend is **$600 a year**. See [[Expenses]] and [[Get a laptop|the laptop page]].", notes);
     expect(parts).toEqual([
       { kind: "text", text: "The stipend is ", bold: false },
       { kind: "text", text: "$600 a year", bold: true },
       { kind: "text", text: ". See ", bold: false },
-      { kind: "link", label: "Expenses", docId: "d-exp", cite: 1 },
+      { kind: "link", label: "Expenses", docId: "d-exp" },
       { kind: "text", text: " and ", bold: false },
-      { kind: "link", label: "the laptop page", docId: "d-laptop", cite: null },
+      { kind: "link", label: "the laptop page", docId: "d-laptop" },
       { kind: "text", text: ".", bold: false },
     ]);
   });
   it("leaves a link to no known note as plain text", () => {
-    expect(answerParts("[[Nowhere]]", cards, notes)).toEqual([{ kind: "link", label: "Nowhere", docId: null, cite: null }]);
+    expect(answerParts("[[Nowhere]]", notes)).toEqual([{ kind: "link", label: "Nowhere", docId: null }]);
   });
   it("treats any other markup as text", () => {
-    expect(answerParts("<b>x</b> [y](javascript:z)", [], notes)).toEqual([
+    expect(answerParts("<b>x</b> [y](javascript:z)", notes)).toEqual([
       { kind: "text", text: "<b>x</b> [y](javascript:z)", bold: false },
     ]);
   });

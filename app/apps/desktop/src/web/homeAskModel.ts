@@ -1,9 +1,10 @@
-// The Ask box in the Home banner (picked option B: a big box in the banner,
-// the answer opening in place under it with its sources as cards on the
-// right). Every decision the box makes is here, pure: what the box and the
-// notice say, which suggested questions show, how the banner changes while a
-// conversation is open, how an answer's links, bold and citation numbers are
-// drawn, and how each source card reads.
+// The Ask bar in Home's welcome card (Serenity refresh, option A: a pill box
+// with an "Ask" button, the answer opening in a soft card under it with its
+// sources by name). Every decision the box makes is here, pure: what the box
+// and the notice say, which suggested questions show, how the card changes
+// while a conversation is open, how an answer's links and bold are drawn (no
+// source numbers in the text, the owner's pick), the answer's byline, and how
+// each source row reads.
 //
 // It uses the same server Ask as the note rail (`GET …/ask/status`,
 // `POST …/ask`), with NO docId: Home has no open note, so the ask is about the
@@ -68,17 +69,17 @@ export function showSuggestions(availability: HomeAskAvailability, turns: readon
 }
 
 /**
- * How the banner reads around the box. With a conversation open the answer
- * takes the banner's room, as in the mockup: the message, the footnote and
- * the edit button step aside until the conversation is closed.
+ * How the welcome card reads around the box. The picked mockup keeps the
+ * greeting's line over an open answer, and Edit home lives in the top bar
+ * now, so both stay; only the quiet "Shown to everyone" footnote steps aside
+ * while a conversation is open.
  */
 export function bannerChrome(conversationOpen: boolean): { body: boolean; foot: boolean; edit: boolean } {
-  return conversationOpen ? { body: false, foot: false, edit: false } : { body: true, foot: true, edit: true };
+  return { body: true, foot: !conversationOpen, edit: true };
 }
 
-/** One source card on the right of the answer. */
+/** One source row under the answer, by name. */
 export interface SourceCard {
-  n: number;
   docId: string;
   title: string;
   /** The folders it sits in ("HR · Policies"), or null at the root or when unknown. */
@@ -142,7 +143,6 @@ export function sourceCards(
     const path = notes.find((n) => n.docId === c.docId)?.path ?? (typeof c.relPath === "string" ? c.relPath : "");
     const folders = path.split("/").slice(0, -1).filter((s) => s !== "");
     out.push({
-      n: out.length + 1,
       docId: c.docId,
       title: noteLabel(path) || "A note",
       place: folders.length ? folders.join(" · ") : null,
@@ -157,25 +157,33 @@ export function sourceCards(
   return out;
 }
 
-/** "From 3 notes · approved text first" (the CSS draws it in capitals). */
-export function sourcesHeading(count: number): string {
-  return `From ${count} ${count === 1 ? "note" : "notes"} · approved text first`;
+/**
+ * The small line over an answer: "Peekaboo · from 1 approved page". A source
+ * read as approved text (including "Approved text used") counts as approved;
+ * a mix says how many of them were. No sources, no line.
+ */
+export function answerByline(helperName: string, cards: readonly SourceCard[]): string | null {
+  if (cards.length === 0) return null;
+  const n = cards.length;
+  const approved = cards.filter((c) => c.badge.tone !== "live").length;
+  const pages = (k: number) => `${k} ${k === 1 ? "page" : "pages"}`;
+  const from =
+    approved === n ? `from ${n} approved ${n === 1 ? "page" : "pages"}` : approved === 0 ? `from ${pages(n)}` : `from ${pages(n)}, ${approved} approved`;
+  return `${helperName} · ${from}`;
 }
-
-export const SOURCES_FOOT = "Only notes you can open are used.";
 
 /** One run of an answer as drawn. */
 export type AnswerPart =
   | { kind: "text"; text: string; bold: boolean }
-  /** A `[[wikilink]]`: opens `docId` when it resolves, else drawn as plain text; `cite` is its source card's number. */
-  | { kind: "link"; label: string; docId: string | null; cite: number | null };
+  /** A `[[wikilink]]`: opens `docId` when it resolves, else drawn as plain text. */
+  | { kind: "link"; label: string; docId: string | null };
 
 /**
- * The answer as text: `[[wikilinks]]` open the note they name (and carry the
- * number of its source card when it is one), `**bold**` is bold, nothing else
- * is markup.
+ * The answer as text: `[[wikilinks]]` open the note they name, `**bold**` is
+ * bold, nothing else is markup. No source numbers: sources are listed by name
+ * under the answer (the owner's pick).
  */
-export function answerParts(text: string, cards: readonly SourceCard[], notes: readonly HomeAskNote[]): AnswerPart[] {
+export function answerParts(text: string, notes: readonly HomeAskNote[]): AnswerPart[] {
   const out: AnswerPart[] = [];
   for (const p of splitWikilinks(text)) {
     if (p.type === "text") {
@@ -183,8 +191,7 @@ export function answerParts(text: string, cards: readonly SourceCard[], notes: r
       continue;
     }
     const hit = resolveWikilink(notes, p.target);
-    const card = hit ? cards.find((c) => c.docId === hit.docId) : undefined;
-    out.push({ kind: "link", label: p.label, docId: hit?.docId ?? null, cite: card?.n ?? null });
+    out.push({ kind: "link", label: p.label, docId: hit?.docId ?? null });
   }
   return out;
 }

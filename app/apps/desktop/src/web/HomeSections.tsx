@@ -5,6 +5,7 @@ import type { OrgHome, WhatsNewFilter, WhatsNewItem } from "../lib/homeTypes";
 import { indexBlobs, onBlobSettled, resolveWebAsset, UNAVAILABLE_ASSET } from "./blobAssets";
 import {
   featuredCards,
+  featuredMeta,
   feedRows,
   isFilterUnsupported,
   newsRow,
@@ -16,9 +17,11 @@ import {
 } from "./homeModel";
 import { noteHref, vaultKey, type HomeSubPage, type WebVault } from "./routes";
 
-// Home's Featured cards, News list and Recent changes feed (picked homepage
-// option A), shared by Home itself and by its three own pages ("See all",
-// "All news", "Recent changes").
+// Home's Featured cards, News list and Recent changes feed, shared by Home
+// itself and by its three own pages ("See all", "All news", "Recent changes").
+// Their look on Home is the Serenity refresh's (PR 2): elevated cards with a
+// Verified pill and one grouped News card on the desktop (option A), a list
+// with thumbnails and News by date below 700 px (option B).
 
 const stroke = (d: ReactNode) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -27,6 +30,7 @@ const stroke = (d: ReactNode) => (
 );
 
 export const MEGAPHONE = stroke(<path d="M4 10v4h3l7 4V6l-7 4zM17 9.5a3.5 3.5 0 0 1 0 5" />);
+const CHEVRON = stroke(<path d="m9.5 6 6 6-6 6" />);
 
 const FEED_ICON: Record<FeedIcon, ReactNode> = {
   approved: SHIELD_FILLED,
@@ -97,6 +101,7 @@ export function FeaturedCardView({
   navigate: (to: string) => void;
 }) {
   const cover = card.cover;
+  const meta = featuredMeta(card);
   return (
     <a className="web-home-card" href={href} onClick={inApp(navigate, href)}>
       <span
@@ -107,18 +112,14 @@ export function FeaturedCardView({
         {cover.kind === "image" && imageUrl && (
           <img src={imageUrl} alt="" style={{ objectPosition: `50% ${cover.y}%` }} loading="lazy" />
         )}
-        <span className="web-home-card-pill">Featured</span>
       </span>
       <span className="web-home-card-body">
         <span className="web-home-card-title">{card.title}</span>
         {card.excerpt && <span className="web-home-card-excerpt">{card.excerpt}</span>}
         <span className="web-home-card-foot">
-          {card.owner && (
-            <span className="web-home-card-avatar" style={card.owner.color ? { background: card.owner.color } : undefined} title={card.owner.name}>
-              {card.owner.initials}
-            </span>
-          )}
+          {/* The desktop card names the team (else the owner); the phone's row reads "team · owner". */}
           <span className="web-home-card-team">{card.team ?? card.owner?.name ?? ""}</span>
+          {meta && <span className="web-home-card-meta">{meta}</span>}
           {card.verified && (
             <span className="web-home-verified" title="Verified">
               {SHIELD_FILLED}
@@ -162,9 +163,22 @@ export function FeaturedGrid({
   );
 }
 
-export function NewsList({ rows, navigate }: { rows: readonly NewsRow[]; navigate: (to: string) => void }) {
+/**
+ * News posts. On Home (`grouped`) one elevated card of rows, a chevron on a
+ * post that opens something and the whole row its link; below 700 px a short
+ * date column on the left. The All news page keeps its tinted megaphones.
+ */
+export function NewsList({
+  rows,
+  navigate,
+  grouped = false,
+}: {
+  rows: readonly NewsRow[];
+  navigate: (to: string) => void;
+  grouped?: boolean;
+}) {
   return (
-    <ul className="web-home-list web-home-news">
+    <ul className={`web-home-list web-home-news${grouped ? " is-grouped" : ""}`}>
       {rows.map((row) => {
         const tint = tileTint(row.tint);
         const title =
@@ -180,17 +194,26 @@ export function NewsList({ rows, navigate }: { rows: readonly NewsRow[]; navigat
             <strong>{row.title}</strong>
           );
         return (
-          <li key={row.key} className="web-home-item">
-            <span className="web-home-item-icon" style={{ background: tint.bg, color: tint.fg }}>
+          <li key={row.key} className={`web-home-item${row.open ? " is-link" : ""}`}>
+            {grouped && (
+              <span className="web-home-news-date">{row.date}</span>
+            )}
+            <span className="web-home-item-icon" style={grouped ? undefined : { background: tint.bg, color: tint.fg }}>
               {MEGAPHONE}
             </span>
             <div className="web-home-item-body">
               <div className="web-home-item-title">{title}</div>
               {row.body && <p className="web-home-item-excerpt">{row.body}</p>}
               <div className="web-home-item-meta">
-                <span>{row.meta}</span>
+                <span className="web-home-news-meta">{row.meta}</span>
+                {grouped && row.team && <span className="web-home-news-team">{row.team}</span>}
               </div>
             </div>
+            {grouped && row.open && (
+              <span className="web-home-news-chevron" aria-hidden="true">
+                {CHEVRON}
+              </span>
+            )}
           </li>
         );
       })}

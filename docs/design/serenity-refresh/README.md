@@ -192,6 +192,127 @@ Inter is wider than Radio Canada Big, so the Share button in a note's top bar no
 
 Known gap: an agent's row in the Agents group keeps its own colour under Plain (it is set inline); that group is leaving the sidebar.
 
+## Home (PR 2)
+
+The owner picked **option A "Morning Briefing"** for the desktop (701 px and up) and **option B "Reading Room"**
+below 700 px (both under "Picked for later PRs" below). The layout is Home's under every colour theme; only the
+welcome card's wash and the cards' elevation belong to Serenity (`--home-wash`, `--home-card-bg` and
+`--home-answer-bg` in `theme-presets.css`, the shadows under `[data-theme-preset="serenity"]` in `web.css`). Every
+other palette draws the same layout on its own surface colour.
+
+The picked mockups, cropped from the option boards:
+
+| Option A, 1280 (desktop) | Option B, 390 (phone) |
+|---|---|
+| ![Option A crop](./proof/home-mockup-a-1280-light.png) | ![Option B crop](./proof/home-mockup-b-390-light.png) |
+
+### Decisions on gaps (the coordinator's calls, recorded here)
+
+- **The line under the greeting** is the admin's banner message when there is one, else the default welcome
+  line. The banner's **title is no longer drawn on Home**; it stays in the Edit home panel and the API.
+- **"Shown to everyone · edited by …"** stays as a quiet footnote at the card's foot (it steps aside while an
+  answer is open). **"Set up Home"** for an admin on a Home nobody set up is the top bar's button, in Edit
+  home's place.
+- **Featured cards** drop the "Featured" chip on the cover and the owner avatar (neither is in option A). The
+  heading reads "Featured" with "See all ›". The /featured page draws the same cards.
+- **The top bar** reads "Home · Company space"; in a team's space or My notes, that space's name.
+- **On the phone** the admin's own message still shows under the date line; the default welcome does not
+  (option B has no line there).
+- **The News megaphones on Home** are neutral grey, as drawn; the All news page keeps its tinted ones.
+
+### Parity list
+
+Option A (desktop):
+
+| Element of the mockup | State |
+|---|---|
+| Top bar "Home · Company space" | Built. The words after "Home" are the primary colour on the frosted bar, as every word there is (readable at Clear). |
+| "Edit home" on the top bar's right | Built, owners/admins only, as before. `HomePage` portals it into a slot the top bar gives it, so the panel, its 409 handling and focus return are unchanged. |
+| Large rounded welcome card with a soft radial wash | Built: 20 px radius, a violet wash top right and a warm one bottom left at under 9%, tokens only. |
+| "Good morning, Elena." | Built, by the reader's local clock: morning 5 to 11, afternoon 12 to 17, evening otherwise. With no usable name it reads "Good morning." |
+| The one line under it ("Your team's verified handbook, …") | Built differently: the admin's banner message, else the default welcome (see Decisions). |
+| "34 of 35 policies verified" pill | **Not built.** It needs a new server count over the pages each reader can read; no server changes in this PR. |
+| Pill Ask bar: sparkle, the question, filled "Ask →" | Built. Same routes, the not-set-up notice, suggestions only on an empty usable box, follow-ups with history, Escape closes. The suggested questions stay under the bar (not in the mockup, kept as existing behaviour). A close × shows while an answer is open. |
+| Answer card: "✦ Peekaboo from 1 approved page" | Built as "<helper name> · from N approved pages", or "from N pages, M approved" for a mix. The name is the reader's own helper name (Your helper). |
+| Answer text with a "1" after it | Built **without the number**, per the owner's standing pick. `[[wikilinks]]` still open notes. |
+| Source row: number badge, title, "HR › Policies · rev a4f9c2", "Approved text used" pill | Built differently: no number badge and **no revision id** (owner's picks). The title is in the link colour, its folders "HR · Policies" under it, and the pill is Approved, Not approved or Approved text used. The whole row opens the page. |
+| "Ask a follow-up…" | Built, as the card's last line under a hairline. |
+| "Open source ›" | **Not built**: each source row already opens its page, so a second "open" link would repeat it. |
+| "FEATURED · VERIFIED SOURCES" heading, "See all ›" | Built differently: the heading is "Featured" (the brief's call). Not every featured page is verified. |
+| Three elevated Featured cards: cover, title, excerpt, team bottom left, "✓ Verified" pill bottom right | Built. The pill is the app's blue verified shield, shown only when the server says `verified`. On a card narrower than 150 px the word hides and the shield stays. The excerpt is two lines. |
+| News card: megaphone tile, title, one line of body, "team · date", chevron, hairlines | Built. A chevron and a whole-row link only on a post that opens something. "All news ›" in the heading. |
+| Find your way: grouped tiles, two per row, about 320 px | Built. Restricted links are not drawn and only https links are followed, as before. |
+| Find your way drops under the left column on narrower screens | Built at a Home width under 900 px. That is a container query, so the page list beside Home counts too. At 1024 px with the sidebar, Home is about 780 px wide and stacks. |
+| The sidebar | Unchanged (PR 1). |
+| (Not in the mockup) the Recent changes line | Kept under News, as before. |
+
+With the page list open beside Home, a Home narrower than 520 px tightens its gutters and the Ask button is its arrow alone, and under 900 px wide Edit home is its pencil. Between 701 and about 800 px wide with the list open, Home is a sliver about 125 px wide, as it was before this PR: nothing leaves the screen, but it is not usable there (follow-up, with the note top bar's narrow-width overflow).
+
+Option B (below 700 px):
+
+| Element of the mockup | State |
+|---|---|
+| Top bar: menu, "Home", round pencil | Built. The pencil is Edit home, whose name stays for screen readers. |
+| "Good morning, Elena" without a card | Built (with the full stop, same as desktop). |
+| "Northstar Studio · Monday, December 1" | Built: "<workspace> · <weekday, month day>". |
+| "34 of 35 verified" | **Not built** (same reason as the desktop pill). |
+| Ask as one line with a small arrow button | Built. The arrow is 40 px in a 52 px bar, and the box's text is 16 px. |
+| The answer as plain text with a left accent rule, then the source | Built. Sources by name as above, with no number and no revision id; a source's approval pill sits under its name and place, as drawn. |
+| A hairline under the Featured, News and Find your way headings | Built. |
+| Featured as a list: thumbnail, title, excerpt, "HR · Priya Nair", Verified pill | Built. The excerpt is clamped to two lines. |
+| News by date: "Nov 29", title, body, team | Built. There's no megaphone and no chevron here; the whole row is still the link when the post opens something. |
+| Find your way as link lists with small icons in two columns | Built. Groups flow into two columns, rows are 44 px. |
+| The Ask button, off | Built differently: an outlined arrow in the secondary text colour instead of a faded one, so it still reads. On, the phone's arrow is a quiet grey fill under every colour theme (the desktop button is ink on paper, and the accent under Serenity). |
+| Touch targets | Rows (Featured, News, links, sources) are at least 44 px tall, checked in the browser run. Inputs are 16 px. |
+
+### Contrast
+
+Text is checked at 4.5:1 against its own composited background in the browser (`web-e2e-home-serenity.mjs`).
+That covers the whole of Home in Serenity light and dark at 1280 and 390, the open answer included. The wash is
+measured by its base colour. Its tints stay under 9%, and at the strongest point the line under the greeting is
+still about 7.7:1 in light and 7.8:1 in dark. Quiet words on the welcome card and inside the answer use the
+secondary colour, never the tertiary, so they hold on the wash and the answer's fill under every theme. In
+Serenity dark the cards stay on the surface colour, not `--bg-elevated`, because the tertiary grey is 4.3:1 on
+`#242229` and 4.7:1 on `#1c1b20`. The glass levels change only the chrome; the top bar's words are the primary
+colour at Clear (checked).
+
+Known gap, not Home's: Graphite on the web sets `--text-tertiary` to `#a3a19c`, which is 2.6:1 on its white.
+That hits every tertiary label in the app (section headings, card meta, the Recent changes line). The run reports
+those runs as a note and passes every other text run. Fixing it is a Graphite palette change, a follow-up.
+
+### Proof (built, demo workspace, headless Chromium at 2x)
+
+`app/apps/desktop/scripts/web-e2e-home-serenity.mjs` (56 checks). It covers the greeting, the top bar, two
+columns at 1280 and one at 768, the Verified pill exactly where the server says verified, the News chevrons, the
+phone's date line, Featured list, dated News and two-column links, the answer's sources by name with no badge or
+revision id, nothing past the right edge at 390, 701, 768, 1024 and 1280, and contrast. `web-e2e-home.mjs` and
+`web-e2e-home-ask.mjs` cover behaviour on the review seed.
+
+Side by side with the picked mockups, whole screen:
+
+![Option A beside the built Home at 1280, light](./proof/sxs-home-pr2-1280-light.png)
+
+![Option B beside the built Home at 390, light](./proof/sxs-home-pr2-390-light.png)
+
+| | Light | Dark |
+|---|---|---|
+| 1280 | ![](./proof/home-1280-light.png) | ![](./proof/home-1280-dark.png) |
+| 390 | ![](./proof/home-390-light.png) | ![](./proof/home-390-dark.png) |
+| Answer, 1280 | ![](./proof/home-answer-1280-light.png) | ![](./proof/home-answer-1280-dark.png) |
+| Answer, 390 | ![](./proof/home-answer-390-light.png) | |
+
+At 768 (stacked) and under Graphite:
+
+![768, light](./proof/home-768-light.png)
+
+| Graphite light | Graphite dark |
+|---|---|
+| ![](./proof/home-graphite-1280-light.png) | ![](./proof/home-graphite-1280-dark.png) |
+
+What differs from the mockups, besides the rows above: the demo workspace's own words, covers and tiles, and the
+suggested questions under the bar. In dark, Find your way's icon tiles keep their light tints (`TILE_TINTS`,
+unchanged by this PR).
+
 ## Picked for later PRs
 
 The owner's other picks, kept here so the later PRs have their approval on file:

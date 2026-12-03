@@ -1,4 +1,5 @@
-// Browser run for the Ask box in the Home banner (picked option B).
+// Browser run for the Ask bar in Home's welcome card (the Serenity refresh,
+// PR 2: option A on the desktop, option B below 700 px).
 //
 //   pnpm --filter desktop build:web && node scripts/web-e2e-home-ask.mjs
 //
@@ -7,14 +8,16 @@
 // 2. Starts the real server with WEB_APP_DIR = ./dist-web. It has no model
 //    key, so the browser answers the two Ask routes itself (status: on; each
 //    ask: a scripted answer citing real notes of the seed).
-// 3. As the owner on Home: the banner holds a big question box with
+// 3. As the owner on Home: the welcome card holds a pill question box with
 //    suggested questions; a suggestion asks with NO docId and no history; the
-//    answer opens in place (bold, a wikilink with its source number, source
-//    cards with folders and approval, the banner's message, footnote and edit
-//    button stepped aside); a follow-up sends the first turn as history; a
-//    card and a wikilink open their notes; the close button brings Home back;
-//    a rate limit is said in plain words; 390 px stacks the cards under the
-//    answer without horizontal scroll. Without the routes answered, the real
+//    answer opens in a soft card under it (a "<helper> · from N pages" byline,
+//    bold, a wikilink with no source number, the sources by name with their
+//    folders and approval pill, no number badge and no revision id; the
+//    message and Edit home stay, the footnote steps aside); a follow-up sends
+//    the first turn as history; a source and a wikilink open their notes; the
+//    close button brings Home back; a rate limit is said in plain words; 390
+//    px keeps the sources under the answer without horizontal scroll. Without
+//    the routes answered, the real
 //    server says Ask isn't set up: a plain notice, the box disabled, no
 //    suggestions; a model the org's rules refuse says so too.
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-home-ask).
@@ -182,7 +185,7 @@ try {
   }
   const box = page.locator(".web-home-ask-input");
   await box.waitFor({ timeout: 15000 });
-  await page.locator(".web-home-banner h1", { hasText: "Welcome to Sample Org" }).waitFor({ timeout: 15000 });
+  await page.locator(".web-home-lede", { hasText: "Everything you need to do your job" }).waitFor({ timeout: 15000 });
   await page.locator(".web-home-ask-chip").first().waitFor({ timeout: 15000 });
   check("the banner holds the Ask box", (await page.locator(".web-home-banner .web-home-ask-box").count()) === 1);
   check("…naming the vault", (await box.getAttribute("placeholder")) === "Ask a question about Sample Org…");
@@ -203,30 +206,38 @@ try {
   const text = await page.locator(".web-home-ask-text").first().innerText();
   check("the answer opens in place under the box", text.includes("Parents get 16 weeks"), text);
   check("…bold drawn as bold", (await page.locator(".web-home-ask-text strong", { hasText: "16 weeks" }).count()) === 1);
-  check("…a cited wikilink carries its source number", (await page.locator(".web-home-ask-link", { hasText: "Parental leave" }).count()) === 1 && (await page.locator(".web-home-ask-cite").first().innerText()) === "1");
+  check(
+    "…a wikilink opens its note and carries no source number (the owner's pick)",
+    (await page.locator(".web-home-ask-link", { hasText: "Parental leave" }).count()) === 1 && (await page.locator(".web-home-ask-text sup, .web-home-ask-cite").count()) === 0,
+  );
   check("…a link to no note is plain text", (await page.locator(".web-home-ask-link", { hasText: "Missing page" }).count()) === 0 && text.includes("Missing page"));
-  const heading = await page.locator(".web-home-ask-sources h3").innerText();
-  check("sources are headed with their count", /from 4 notes · approved text first/i.test(heading), heading);
+  const byline = (await page.locator(".web-home-ask-by").innerText()).trim();
+  check("the answer's byline names the helper and how many approved pages it read", byline === "Peekaboo · from 4 pages, 3 approved", byline);
   await page.locator(".web-home-ask-card-badge", { hasText: "Approved text used" }).waitFor({ timeout: 10000 });
   const cards = await page.locator(".web-home-ask-card").evaluateAll((els) => els.map((e) => e.innerText.replace(/\s+/g, " ").trim()));
   check(
-    "…as numbered cards with folders and approval (an approved note edited since: Approved text used)",
-    cards[0] === "1 Parental leave HR Approved" && cards[1] === "2 Expense reimbursement HR Approved" && cards[2] === "3 Welcome Not approved" &&
-      cards[3] === "4 On-call rota Engineering · Runbooks Approved text used",
+    "…the sources by name with folders and approval (an approved note edited since: Approved text used)",
+    cards[0] === "Parental leave HR Approved" && cards[1] === "Expense reimbursement HR Approved" && cards[2] === "Welcome Not approved" &&
+      cards[3] === "On-call rota Engineering · Runbooks Approved text used",
     JSON.stringify(cards),
   );
-  check("…and say only notes you can open are used", (await page.locator(".web-home-ask-foot").innerText()) === "Only notes you can open are used.");
+  const answerAll = await page.locator(".web-home-ask-answer").innerText();
   check(
-    "the banner's message, footnote and edit button step aside",
-    (await page.locator(".web-home-banner > p").count()) === 0 &&
+    "…with no number badge and no revision id",
+    (await page.locator(".web-home-ask-card-n").count()) === 0 && !/\br[1-4]\b/.test(answerAll) && !/rev /.test(answerAll),
+    answerAll.slice(0, 200),
+  );
+  check(
+    "the message and Edit home stay while the footnote steps aside",
+    (await page.locator(".web-home-lede").count()) === 1 &&
       (await page.locator(".web-home-banner-foot").count()) === 0 &&
-      (await page.getByRole("button", { name: "Edit home" }).count()) === 0,
+      (await page.locator(".web-topbar").getByRole("button", { name: "Edit home" }).count()) === 1,
   );
   check("…the suggestions too", (await page.locator(".web-home-ask-chip").count()) === 0);
   check("…and Featured and News stay below", (await page.locator(".web-home-main > section").count()) >= 2);
-  const answerBox = await page.locator(".web-home-ask-answer").boundingBox();
+  const textBox = await page.locator(".web-home-ask-text").first().boundingBox();
   const sourcesBox = await page.locator(".web-home-ask-sources").boundingBox();
-  check("at 1280 the sources sit on the right of the answer", sourcesBox.x > answerBox.x + answerBox.width / 2, JSON.stringify({ answerBox, sourcesBox }));
+  check("at 1280 the sources sit under the answer, in the same card", sourcesBox.y >= textBox.y + textBox.height - 1 && Math.abs(sourcesBox.x - textBox.x) < 2, JSON.stringify({ textBox, sourcesBox }));
   await page.waitForTimeout(150);
   await page.screenshot({ path: join(SHOTS, "home-ask-answer-1280.png") });
 
@@ -243,7 +254,10 @@ try {
     ]),
     JSON.stringify(asks[1]),
   );
-  check("…and the cards follow the newest answer", (await page.locator(".web-home-ask-card").count()) === 1 && /from 1 note/i.test(await page.locator(".web-home-ask-sources h3").innerText()));
+  check(
+    "…and the sources follow the newest answer",
+    (await page.locator(".web-home-ask-card").count()) === 1 && (await page.locator(".web-home-ask-by").innerText()).trim() === "Peekaboo · from 1 approved page",
+  );
   check("…the follow-up box empties", (await page.locator(".web-home-ask-follow").inputValue()) === "");
 
   // A card opens its note; back on Home a fresh question starts over.
@@ -267,11 +281,14 @@ try {
   await page.locator(".web-home-ask-send").click();
   await page.locator(".web-home-ask-answer").waitFor({ timeout: 10000 });
   await page.getByRole("button", { name: "Close the answer" }).click();
-  await page.getByRole("button", { name: "Edit home" }).waitFor({ timeout: 5000 });
+  // Edit home never leaves now; the footnote coming back is what says the card is closed.
+  await page.locator(".web-home-banner-foot").waitFor({ timeout: 5000 });
+  await page.locator(".web-home-ask-chip").first().waitFor({ timeout: 5000 });
   check(
-    "closing the answer brings back the message, the suggestions and Edit home",
+    "closing the answer brings back the footnote and the suggestions, with the message and Edit home",
     (await page.locator(".web-home-ask-answer").count()) === 0 &&
-      (await page.locator(".web-home-banner > p").count()) === 1 &&
+      (await page.locator(".web-home-lede").count()) === 1 &&
+      (await page.locator(".web-home-banner-foot").count()) === 1 &&
       (await page.locator(".web-home-ask-chip").count()) === 3 &&
       (await page.getByRole("button", { name: "Edit home" }).count()) === 1 &&
       (await box.inputValue()) === "",
@@ -306,7 +323,8 @@ try {
   await p2.locator(".web-home-ask-card").first().waitFor({ timeout: 10000 });
   const pa = await p2.locator(".web-home-ask-text").first().boundingBox();
   const ps = await p2.locator(".web-home-ask-sources").boundingBox();
-  check("phone: the source cards stack under the answer", ps.y > pa.y + pa.height - 1, JSON.stringify({ pa, ps }));
+  check("phone: the sources stay under the answer", ps.y > pa.y + pa.height - 1, JSON.stringify({ pa, ps }));
+  check("phone: the answer is plain text with a left accent rule", await p2.locator(".web-home-ask-answer").evaluate((el) => getComputedStyle(el).borderLeftWidth === "2px" && getComputedStyle(el).borderTopWidth === "0px"));
   check("phone answered: no horizontal scroll", !(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
   await p2.waitForTimeout(150);
   await p2.screenshot({ path: join(SHOTS, "home-ask-answer-390.png"), fullPage: true });
@@ -320,7 +338,7 @@ try {
   check("without a model key the box says Ask isn't set up", notice.includes("Ask isn't set up on this server yet"), notice);
   check("…the box and Send are disabled", (await box.isDisabled()) && (await page.locator(".web-home-ask-send").isDisabled()));
   check("…and no suggestions are offered", (await page.locator(".web-home-ask-chip").count()) === 0);
-  check("…while the banner's message stays", (await page.locator(".web-home-banner > p").count()) === 1);
+  check("…while the banner's message stays", (await page.locator(".web-home-lede").count()) === 1);
   await page.locator(".web-home-main > section").first().waitFor({ timeout: 15000 });
   await page.waitForTimeout(200);
   await page.screenshot({ path: join(SHOTS, "home-ask-not-set-up-1280.png") });
