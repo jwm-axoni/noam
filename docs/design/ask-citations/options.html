@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask citations options</title>
+<style>
+/* Tokens copied from app/apps/desktop/src/web/web.css (default "graphite" calm palette)
+   and styles/tokens.css (verified blue). The product font, Radio Canada Big, is bundled
+   by the app; this file stays self-contained, so it falls back to the system UI font. */
+:root {
+  --bg-app: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f7f7f5;
+  --bg-hover: #f1f0ee;
+  --bg-active: #ecebe8;
+  --text-primary: #2b2a27;
+  --text-secondary: #6f6d68;
+  --text-tertiary: #a3a19c;
+  --text-faint: #c4c2bd;
+  --border: #ecebe8;
+  --border-strong: #dedcd8;
+  --accent: #3a6ea5;
+  --accent-soft: color-mix(in srgb, var(--accent) 17%, transparent);
+  --verified-ink: #1f63d6;
+  --verified-soft: color-mix(in srgb, var(--verified-ink) 11%, var(--bg-surface));
+  --q-bg: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  --cite-n-bg: #eeeaf8;
+  --cite-n-ink: #5b46a8;
+  --cite-sup: #6b5bc4;
+  --ask-line: #9b8fe0;
+  --banner: linear-gradient(135deg, #f1f0f8 0%, #f6f4f4 60%, #f8f1ef 100%);
+  --shadow-lg: 0 14px 36px rgba(30, 28, 24, 0.13), 0 2px 6px rgba(30, 28, 24, 0.06);
+  --flash: color-mix(in srgb, var(--accent) 14%, transparent);
+  --page-bg: #f3f2ef;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Radio Canada Big", sans-serif;
+}
+.dark {
+  --bg-app: #1e1d1b;
+  --bg-surface: #1e1d1b;
+  --bg-subtle: #242321;
+  --bg-hover: #2b2a27;
+  --bg-active: #33322e;
+  --text-primary: #e7e5e0;
+  --text-secondary: #a8a69f;
+  --text-tertiary: #7a7872;
+  --text-faint: #5c5a55;
+  --border: #302f2b;
+  --border-strong: #3e3d39;
+  --accent: #8db4dc;
+  --verified-ink: #7fa9f2;
+  --verified-soft: color-mix(in srgb, var(--verified-ink) 16%, var(--bg-surface));
+  --cite-n-bg: rgba(255, 255, 255, 0.08);
+  --cite-n-ink: var(--text-primary);
+  --cite-sup: #b3a8f5;
+  --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.5);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  width: 1280px;
+  margin: 0 auto;
+  background: var(--page-bg);
+  color: var(--text-primary);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.5;
+}
+button { font: inherit; color: inherit; }
+
+/* ---------- Sheet chrome (the mockup page itself, not the product) ---------- */
+.doc-head { padding: 40px 40px 8px; }
+.doc-head h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: -0.01em; }
+.doc-head p { margin: 0 0 6px; max-width: 900px; color: var(--text-secondary); }
+.scenario {
+  display: grid; grid-template-columns: 150px 1fr; gap: 4px 16px;
+  max-width: 1000px; margin: 14px 0 0; padding: 14px 16px;
+  border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; font-size: 13px;
+}
+.scenario dt { color: var(--text-tertiary); }
+.scenario dd { margin: 0; }
+.option { margin: 28px 40px 0; padding: 28px 28px 30px; border-radius: 16px; background: #fbfbfa; border: 1px solid var(--border-strong); }
+.option > h2 { display: flex; align-items: baseline; gap: 12px; margin: 0 0 4px; font-size: 22px; letter-spacing: -0.01em; }
+.option > h2 .tag {
+  display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 9px;
+  background: var(--text-primary); color: #fff; font-size: 18px; font-weight: 700; flex: none; align-self: center;
+}
+.option > p.lede { margin: 0 0 22px; max-width: 980px; color: var(--text-secondary); }
+.row { display: flex; gap: 28px; align-items: flex-start; margin-top: 8px; }
+.frame-wrap { display: flex; flex-direction: column; gap: 8px; }
+.cap { color: var(--text-tertiary); font-size: 12px; letter-spacing: 0.02em; }
+.cap b { color: var(--text-secondary); font-weight: 600; }
+.notes { margin: 22px 0 0; padding: 14px 16px; border-left: 3px solid var(--border-strong); background: #fff; border-radius: 0 8px 8px 0; color: var(--text-secondary); font-size: 13px; }
+.notes p { margin: 0 0 6px; }
+.notes p:last-child { margin: 0; }
+.notes b { color: var(--text-primary); font-weight: 600; }
+.callout { color: #8a5a12; font-weight: 600; }
+
+/* ---------- Shared product pieces ---------- */
+svg.i { width: 13px; height: 13px; flex: none; }
+.shield { width: 13px; height: 13px; flex: none; color: var(--verified-ink); }
+.shield .cut { stroke: var(--bg-surface); }
+
+/* Right-rail Ask panel (--web-panel-width is 336 px) */
+.rail {
+  width: 340px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg-surface);
+  color: var(--text-primary); overflow: hidden; position: relative;
+}
+.rail-head { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.rail-head .t { font-weight: 600; }
+.rail-head .s { color: var(--text-tertiary); font-size: 12px; }
+.rail-body { padding: 16px 14px 14px; display: flex; flex-direction: column; gap: 12px; }
+.q { align-self: flex-end; max-width: 88%; padding: 9px 12px; border-radius: 12px; background: var(--q-bg); line-height: 1.5; }
+.who { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-tertiary); }
+.who svg { width: 13px; height: 13px; color: var(--accent); }
+.ans { line-height: 1.55; overflow-wrap: anywhere; }
+.ans b { font-weight: 650; }
+.lnk { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.box { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 6px 0 12px; border: 1px solid var(--border-strong); border-radius: 10px; color: var(--text-tertiary); }
+.send { width: 30px; height: 30px; border-radius: 50%; background: var(--bg-active); display: grid; place-items: center; color: var(--text-tertiary); }
+.send svg { width: 14px; height: 14px; }
+
+/* Floating page card */
+.card {
+  width: 350px; padding: 14px 16px 16px; border: 1px solid var(--border-strong); border-radius: 14px;
+  background: var(--bg-surface); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; gap: 10px; position: relative;
+}
+.card-top { display: flex; align-items: center; justify-content: space-between; }
+.card-top .links { display: flex; gap: 14px; color: var(--text-tertiary); font-size: 12.5px; }
+.mascot { width: 30px; height: 34px; position: relative; }
+.mascot .back { position: absolute; left: 10px; top: 0; width: 18px; height: 24px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 45%, var(--bg-surface)); transform: rotate(12deg); }
+.mascot .front { position: absolute; left: 2px; top: 8px; width: 18px; height: 24px; border-radius: 4px; background: var(--text-primary); }
+.mascot .front::before, .mascot .front::after { content: ""; position: absolute; top: 8px; width: 3px; height: 3px; border-radius: 50%; background: var(--bg-surface); }
+.mascot .front::before { left: 5px; } .mascot .front::after { left: 10px; }
+.pill-under { position: absolute; right: 0; bottom: -64px; display: flex; align-items: center; gap: 8px; }
+
+/* Citation chips, as today (.web-ask-chip) */
+.cited { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.cited .lbl { color: var(--text-tertiary); }
+.chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; padding: 2px 8px; height: 24px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg-surface); color: var(--text-primary);
+  white-space: nowrap; cursor: pointer;
+}
+.chip:hover, .chip.is-hover { border-color: var(--accent); }
+.chip .pg { overflow: hidden; text-overflow: ellipsis; flex: 0 0 auto; max-width: 58%; }
+.chip .pg:last-child { flex: 0 1 auto; max-width: none; }
+.chip .sep { color: var(--text-faint); flex: none; }
+/* The section gives way first; the page name keeps up to 58% of the chip, then it cuts too. */
+.chip .sec { overflow: hidden; text-overflow: ellipsis; min-width: 5ch; flex: 0 1 auto; color: var(--text-secondary); }
+
+/* Home banner + answer */
+.home { width: 770px; padding: 22px; border-radius: 16px; background: var(--banner); border: 1px solid var(--border); position: relative; }
+.dark .home, .home.dark { background: linear-gradient(135deg, #25242b 0%, #22211f 100%); }
+.home-title { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+.mono { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--text-primary); color: var(--bg-surface); font-size: 15px; }
+.home-box { display: flex; align-items: center; gap: 10px; height: 50px; padding: 0 6px 0 14px; border: 1.5px solid var(--ask-line); border-radius: 12px; background: var(--bg-surface); box-shadow: 0 0 0 3px rgba(107, 91, 214, 0.1); }
+.home-box svg.sp { width: 15px; height: 15px; color: #6b5bd6; }
+.home-box .qtext { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-box .x { color: #8a80c8; font-size: 18px; }
+.go { width: 38px; height: 38px; border-radius: 9px; background: var(--text-primary); color: var(--bg-surface); display: grid; place-items: center; }
+.go svg { width: 16px; height: 16px; }
+.home-ans { display: flex; gap: 22px; margin-top: 14px; padding: 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-surface); position: relative; }
+.home-text { flex: 1; min-width: 0; }
+.home-text p { margin: 0 0 10px; line-height: 1.6; }
+.home-link { color: var(--accent); border-bottom: 1px solid currentColor; cursor: pointer; }
+.sup { color: var(--cite-sup); font-size: 10px; font-weight: 600; vertical-align: super; line-height: 0; margin-left: 1px; }
+.follow { height: 38px; margin-top: 6px; padding: 0 12px; display: flex; align-items: center; border: 1px solid var(--border-strong); border-radius: 8px; color: var(--text-tertiary); }
+.sources { width: 290px; flex: none; }
+.sources h3 { margin: 0 0 8px; color: var(--text-tertiary); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.sources ol { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.scard { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-surface); cursor: pointer; position: relative; }
+.scard:hover, .scard.is-hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.scard-n { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 5px; background: var(--cite-n-bg); color: var(--cite-n-ink); font-size: 11px; font-weight: 600; }
+.scard-body { display: grid; flex: 1; min-width: 0; }
+.scard-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 13.5px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
+.scard-title.one { -webkit-line-clamp: 1; }
+.scard-sec { overflow: hidden; color: var(--text-secondary); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.scard-place { overflow: hidden; color: var(--text-tertiary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.badge { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 5px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.badge.ok { background: var(--verified-soft); color: var(--verified-ink); }
+.badge.ok .shield { width: 12px; height: 12px; }
+.badge.ok .shield .cut { stroke: var(--verified-soft); }
+.badge.live { background: var(--bg-hover); color: var(--text-secondary); }
+.foot { margin: 10px 0 0; color: var(--text-tertiary); font-size: 12px; }
+
+/* Phone frame: the page card is a bottom sheet below 700 px */
+.phone { width: 390px; height: 760px; border-radius: 28px; border: 1px solid var(--border-strong); background: var(--bg-app); position: relative; overflow: hidden; }
+.phone-note { padding: 52px 16px 0; color: var(--text-primary); }
+.phone-note .crumb { color: var(--text-tertiary); font-size: 12px; margin-bottom: 14px; }
+.phone-note h4 { margin: 0 0 8px; font-size: 24px; }
+.phone-note p { margin: 0 0 10px; color: var(--text-secondary); }
+.scrim { position: absolute; inset: 0; background: rgba(20, 18, 14, 0.28); }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; height: 612px; padding: 8px 16px 16px; border-radius: 16px 16px 0 0; background: var(--bg-surface); display: flex; flex-direction: column; gap: 10px; }
+.grip { width: 36px; height: 4px; border-radius: 2px; background: var(--border-strong); margin: 0 auto 4px; }
+.sheet .spacer { flex: 1; }
+.sheet .chip { height: 30px; font-size: 13px; }
+
+/* ---------- Option B: hover/tap reveal ---------- */
+.chip .more { color: var(--text-tertiary); flex: none; }
+.pop {
+  position: absolute; z-index: 5; width: 300px; padding: 10px 0 6px; border: 1px solid var(--border-strong); border-radius: 10px;
+  background: var(--bg-surface); box-shadow: var(--shadow-lg); font-size: 13px;
+}
+.pop-head { display: flex; align-items: center; gap: 6px; padding: 0 12px 8px; border-bottom: 1px solid var(--border); }
+.pop-head .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pop-head .pl { margin-left: auto; color: var(--text-tertiary); font-size: 12px; white-space: nowrap; }
+.pop-row { display: block; padding: 8px 12px; cursor: pointer; }
+.pop-row:hover, .pop-row.is-hover { background: var(--bg-hover); }
+.pop-row .sn { display: flex; align-items: center; gap: 6px; font-weight: 500; }
+.pop-row .sn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pop-row .sn .hash { color: var(--text-faint); font-weight: 400; flex: none; }
+.pop-row .qt { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin-top: 2px; color: var(--text-secondary); font-size: 12.5px; line-height: 1.45; }
+.pop-foot { padding: 6px 12px 2px; color: var(--text-tertiary); font-size: 11.5px; }
+.inline-pop { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-subtle); padding: 4px 0; font-size: 13.5px; }
+.inline-pop .pop-row { padding: 9px 12px; }
+
+/* ---------- Option C: grouped by page ---------- */
+.glist { display: flex; flex-direction: column; border-top: 1px solid var(--border); padding-top: 8px; font-size: 13px; }
+.glist .lbl { color: var(--text-tertiary); font-size: 12px; margin-bottom: 4px; }
+.gpage { display: flex; align-items: center; gap: 7px; min-height: 28px; padding: 0 6px; margin: 0 -6px; border-radius: 6px; cursor: pointer; }
+.gpage:hover, .gpage.is-hover { background: var(--bg-hover); }
+.gpage .doc { width: 14px; height: 14px; color: var(--text-tertiary); flex: none; }
+.gpage .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.gsec { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 6px 0 27px; margin: 0 -6px; border-radius: 6px; color: var(--text-secondary); cursor: pointer; }
+.gsec:hover, .gsec.is-hover { background: var(--bg-hover); color: var(--text-primary); }
+.gsec .hash { color: var(--text-faint); flex: none; }
+.gsec span.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.scard-secs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; margin-top: 5px; min-width: 0; }
+.scard-secs .gsec { padding-left: 6px; min-height: 24px; font-size: 12.5px; margin: 0 -6px; }
+.sheet .gpage { min-height: 36px; font-size: 14px; }
+.sheet .gsec { min-height: 34px; font-size: 14px; }
+
+/* ---------- Destination (shared) ---------- */
+.dest { margin: 28px 40px 40px; padding: 28px; border-radius: 16px; background: #fbfbfa; border: 1px solid var(--border-strong); }
+.dest > h2 { margin: 0 0 4px; font-size: 22px; }
+.dest > p.lede { margin: 0 0 20px; color: var(--text-secondary); max-width: 1000px; }
+.page { width: 720px; height: 470px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg-app); overflow: hidden; position: relative; }
+.page.small { width: 390px; }
+.topbar { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 16px; border-bottom: 1px solid var(--border); color: var(--text-tertiary); font-size: 13px; }
+.topbar b { color: var(--text-primary); font-weight: 500; }
+.pagebody { padding: 18px 56px; }
+.pagebody h5 { margin: 18px 0 8px; font-size: 18px; }
+.pagebody h4 { margin: 4px 0 6px; font-size: 30px; letter-spacing: -0.01em; }
+.pagebody p { margin: 0 0 12px; line-height: 1.65; }
+.pagebody .ghost { color: var(--text-faint); }
+.flash { margin: 0 -10px 12px; padding: 6px 10px; border-radius: 6px; background: var(--flash); box-shadow: inset 2px 0 0 var(--accent); }
+.anno { position: absolute; padding: 3px 8px; border-radius: 6px; background: #23262b; color: #f4f4f2; font-size: 11.5px; white-space: nowrap; }
+.vbadge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 6px; background: var(--verified-soft); color: var(--verified-ink); font-size: 12.5px; }
+.vbadge .shield .cut { stroke: var(--verified-soft); }
+.rules { margin: 20px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 13px; color: var(--text-secondary); max-width: 1100px; }
+.rules b { color: var(--text-primary); font-weight: 600; }
+</style>
+</head>
+<body>
+
+<!-- Inline icons -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="sparkle" viewBox="0 0 24 24"><path d="M12 4c.6 3.9 2.1 5.4 6 6-3.9.6-5.4 2.1-6 6-.6-3.9-2.1-5.4-6-6 3.9-.6 5.4-2.1 6-6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="doc" viewBox="0 0 24 24"><path d="M7 3.5h7l4 4v13H7zM14 3.5v4h4M9.5 12h6M9.5 15.5h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<header class="doc-head">
+  <h1>Ask citations that jump to the section they came from · options A, B, C</h1>
+  <p>Issue #204, the visible part. The server (PR #245) now sends, per cited page, <code>headingPath</code> (“Page › Section”, null for a page cited whole), <code>blockId</code> and <code>passages</code> (every cited section of that page, best first). Each option below shows the same answer in the rail panel, the floating page card, Home's Ask and a 390 px phone sheet, plus one dark frame. The page you land on after a click is drawn once, at the bottom, for all three.</p>
+  <dl class="scenario">
+    <dt>Open page</dt><dd><b>Working hours</b> (so every source below is another page, as the rail's “Also looked at” works today)</dd>
+    <dt>Question</dt><dd>Can I work from another country for a month, and what equipment do I get?</dd>
+    <dt>Cited</dt><dd><b>Remote work</b> › Working from another country for a short period (approved) · <b>Remote work</b> › Equipment (approved, same page) · <b>Expense reimbursement</b> › Home-office stipend (approved) · <b>Onboarding checklist for new joiners in the Engineering department</b>, cited as a whole page, no section (not approved)</dd>
+    <dt>Names</dt><dd>A page is always its filename stem, as everywhere in the UI. The section is the heading trail after the page (the server's first <code>›</code> segment is the page's title and is dropped).</dd>
+  </dl>
+</header>
+
+<!-- ================================================================ -->
+<!-- OPTION A                                                          -->
+<!-- ================================================================ -->
+<section class="option" id="option-a">
+  <h2><span class="tag">A</span> Section inside the chip</h2>
+  <p class="lede">Every cited section is its own chip or card: “Remote work › Equipment”. What you see is where you land. The page name keeps its place and the section gives way first when space runs out. A page cited whole is a chip with the page name alone.</p>
+
+  <div class="row">
+    <div class="frame-wrap">
+      <div class="rail">
+        <div class="rail-head"><span class="t">Ask</span><span class="s">on Working hours</span></div>
+        <div class="rail-body">
+          <div class="q">Can I work from another country for a month, and what equipment do I get?</div>
+          <span class="who"><svg><use href="#sparkle"/></svg>Claude</span>
+          <div class="ans">Yes, for up to <b>30 days a year</b> if your manager agrees and you tell People Ops two weeks ahead (<span class="lnk">Remote work</span>). You get a laptop and one monitor, and can claim up to <b>$600 a year</b> for a desk or chair through <span class="lnk">Expense reimbursement</span>. New joiners get the laptop on day one.</div>
+          <div class="cited">
+            <span class="lbl">Also looked at</span>
+            <span class="chip" title="Remote work › Working from another country for a short period · Approved version"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Remote work</span><span class="sep">›</span><span class="sec">Working from another country for a short period</span></span>
+            <span class="chip is-hover"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Remote work</span><span class="sep">›</span><span class="sec">Equipment</span></span>
+            <span class="chip"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Expense reimbursement</span><span class="sep">›</span><span class="sec">Home-office stipend</span></span>
+            <span class="chip"><span class="pg">Onboarding checklist for new joiners in the Engineering department</span></span>
+          </div>
+          <div class="box">Ask anything…<span class="send"><svg><use href="#up"/></svg></span></div>
+        </div>
+      </div>
+      <span class="cap"><b>Rail panel</b> · 340 px · second chip shown hovered</span>
+    </div>
+
+    <div class="frame-wrap">
+      <div class="card">
+        <div class="card-top"><div class="mascot"><div class="back"></div><div class="front"></div></div><div class="links"><span>Start over</span><span>Open in panel ↗</span></div></div>
+        <div class="q">Can I work from another country for a month, and what equipment do I get?</div>
+        <span class="who"><svg><use href="#sparkle"/></svg>Claude</span>
+        <div class="ans">Yes, for up to <b>30 days a year</b> if your manager agrees and you tell People Ops two weeks ahead (<span class="lnk">Remote work</span>). You get a laptop and one monitor, and can claim up to <b>$600 a year</b> for a desk or chair through <span class="lnk">Expense reimbursement</span>. New joiners get the laptop on day one.</div>
+        <div class="cited">
+          <span class="lbl">Also looked at</span>
+          <span class="chip"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Remote work</span><span class="sep">›</span><span class="sec">Working from another country for a short period</span></span>
+          <span class="chip"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Remote work</span><span class="sep">›</span><span class="sec">Equipment</span></span>
+          <span class="chip"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Expense reimbursement</span><span class="sep">›</span><span class="sec">Home-office stipend</span></span>
+          <span class="chip"><span class="pg">Onboarding checklist for new joiners in the Engineering department</span></span>
+        </div>
+        <div class="box">Ask anything…<span class="send"><svg><use href="#up"/></svg></span></div>
+      </div>
+      <span class="cap"><b>Floating page card</b> · 350 px</span>
+    </div>
+
+    <div class="frame-wrap">
+      <div class="phone">
+        <div class="phone-note"><div class="crumb">HR / Policies</div><h4>Working hours</h4><p>Core hours are 11:00 to 15:00 in your own time zone.</p></div>
+        <div class="scrim"></div>
+        <div class="sheet">
+          <div class="grip"></div>
+          <div class="card-top"><div class="mascot"><div class="back"></div><div class="front"></div></div><div class="links" style="display:flex;gap:14px;color:var(--text-tertiary);font-size:13px"><span>Start over</span><span>Close</span></div></div>
+          <div class="q">Can I work from another country for a month, and what equipment do I get?</div>
+          <span class="who"><svg><use href="#sparkle"/></svg>Claude</span>
+          <div class="ans">Yes, for up to <b>30 days a year</b> if your manager agrees and you tell People Ops two weeks ahead (<span class="lnk">Remote work</span>). You get a laptop and one monitor, and can claim up to <b>$600 a year</b> through <span class="lnk">Expense reimbursement</span>. New joiners get the laptop on day one.</div>
+          <div class="cited" style="font-size:13px">
+            <span class="lbl" style="width:100%">Also looked at</span>
+            <span class="chip"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Remote work</span><span class="sep">›</span><span class="sec">Working from another country for a short period</span></span>
+            <span class="chip"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Remote work</span><span class="sep">›</span><span class="sec">Equipment</span></span>
+            <span class="chip"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Expense reimbursement</span><span class="sep">›</span><span class="sec">Home-office stipend</span></span>
+            <span class="chip"><span class="pg">Onboarding checklist for new joiners in the Engineering department</span></span>
+          </div>
+          <div class="spacer"></div>
+          <div class="box" style="height:48px">Ask anything…<span class="send"><svg><use href="#up"/></svg></span></div>
+        </div>
+      </div>
+      <span class="cap"><b>Phone</b> · 390 px · the page card as a bottom sheet, 30 px chips</span>
+    </div>
+  </div>
+
+  <div class="row" style="margin-top:34px">
+    <div class="frame-wrap">
+      <div class="home">
+        <div class="home-title"><span class="mono">D</span>Welcome to Demo Workspace</div>
+        <div class="home-box"><svg class="sp"><use href="#sparkle"/></svg><span class="qtext">Can I work from another country for a month, and what equipment do I get?</span><span class="x">×</span><span class="go"><svg><use href="#arrow"/></svg></span></div>
+        <div class="home-ans">
+          <div class="home-text">
+            <p>Yes, for up to <b>30 days a year</b> if your manager agrees and you tell People Ops two weeks ahead, see <span class="home-link">Remote work</span><span class="sup">1,2</span>. Everyone gets a laptop and one monitor.</p>
+            <p>You can claim up to <b>$600 a year</b> for a desk or chair through <span class="home-link">Expense reimbursement</span><span class="sup">3</span>. New joiners get the laptop on day one.</p>
+            <div class="follow">Ask a follow-up…</div>
+          </div>
+          <aside class="sources">
+            <h3>From 3 notes · approved text first</h3>
+            <ol>
+              <li><div class="scard"><span class="scard-n">1</span><span class="scard-body"><span class="scard-title one">Remote work</span><span class="scard-sec">› Working from another country for a short period</span><span class="scard-place">HR · Policies</span></span><span class="badge ok"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Approved</span></div></li>
+              <li><div class="scard is-hover"><span class="scard-n">2</span><span class="scard-body"><span class="scard-title one">Remote work</span><span class="scard-sec">› Equipment</span><span class="scard-place">HR · Policies</span></span><span class="badge ok"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Approved</span></div></li>
+              <li><div class="scard"><span class="scard-n">3</span><span class="scard-body"><span class="scard-title one">Expense reimbursement</span><span class="scard-sec">› Home-office stipend</span><span class="scard-place">HR · Finance</span></span><span class="badge ok"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Approved</span></div></li>
+              <li><div class="scard"><span class="scard-n">4</span><span class="scard-body"><span class="scard-title">Onboarding checklist for new joiners in the Engineering department</span><span class="scard-place">Engineering · Onboarding</span></span><span class="badge live">Not approved</span></div></li>
+            </ol>
+            <p class="foot">Only notes you can open are used.</p>
+          </aside>
+        </div>
+      </div>
+      <span class="cap"><b>Home's Ask</b> · one numbered card per cited section; the heading still counts pages; numbers follow the page's link, as today · card 2 hovered</span>
+    </div>
+
+    <div class="frame-wrap dark">
+      <div class="rail">
+        <div class="rail-head"><span class="t">Ask</span><span class="s">on Working hours</span></div>
+        <div class="rail-body">
+          <div class="q">Can I work from another country for a month, and what equipment do I get?</div>
+          <span class="who"><svg><use href="#sparkle"/></svg>Claude</span>
+          <div class="ans">Yes, for up to <b>30 days a year</b> if your manager agrees (<span class="lnk">Remote work</span>). You get a laptop and one monitor, and can claim up to <b>$600 a year</b> through <span class="lnk">Expense reimbursement</span>.</div>
+          <div class="cited">
+            <span class="lbl">Also looked at</span>
+            <span class="chip"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Remote work</span><span class="sep">›</span><span class="sec">Working from another country for a short period</span></span>
+            <span class="chip is-hover"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Remote work</span><span class="sep">›</span><span class="sec">Equipment</span></span>
+            <span class="chip"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Expense reimbursement</span><span class="sep">›</span><span class="sec">Home-office stipend</span></span>
+            <span class="chip"><span class="pg">Onboarding checklist for new joiners in the Engineering department</span></span>
+          </div>
+          <div class="box">Ask anything…<span class="send"><svg><use href="#up"/></svg></span></div>
+        </div>
+      </div>
+      <span class="cap" style="color:#a3a19c"><b>Dark</b> · rail panel</span>
+    </div>
+  </div>
+
+  <div class="notes">
+    <p><b>Click a section chip or card</b> → the page opens scrolled to that section with the passage briefly lit (see “After a click”). <b>Click a page-only chip</b> → the page opens at the top.</p>
+    <p><b>Long names:</b> the section ellipsizes first (“Working from another cou…”), then the page name; the full trail is the tooltip. <b>Same page twice</b> repeats the page name, which costs a line in the rail.</p>
+  </div>
+</section>
+
+<!-- ================================================================ -->
+<!-- OPTION B                                                          -->
+<!-- ================================================================ -->
+<section class="option" id="option-b">
+  <h2><span class="tag">B</span> Page chip, sections on hover or tap</h2>
+  <p class="lede">Chips and cards stay exactly as today, one per page. Hover (or tap on a phone) shows the sections the answer used, each with a short quote of the passage. A click on the chip itself goes to the best section. Nothing new on screen until you reach for it.</p>
+
+  <div class="row">
+    <div class="frame-wrap">
+      <div class="rail" style="overflow:visible">
+        <div class="rail-head"><span class="t">Ask</span><span class="s">on Working hours</span></div>
+        <div class="rail-body">
+          <div class="q">Can I work from another country for a month, and what equipment do I get?</div>
+          <span class="who"><svg><use href="#sparkle"/></svg>Claude</span>
+          <div class="ans">Yes, for up to <b>30 days a year</b> if your manager agrees and you tell People Ops two weeks ahead (<span class="lnk">Remote work</span>). You get a laptop and one monitor, and can claim up to <b>$600 a year</b> for a desk or chair through <span class="lnk">Expense reimbursement</span>. New joiners get the laptop on day one.</div>
+          <div class="cited" style="position:relative">
+            <span class="lbl">Also looked at</span>
+            <span class="chip is-hover"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Remote work</span></span>
+            <span class="chip"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Expense reimbursement</span></span>
+            <span class="chip"><span class="pg">Onboarding checklist for new joiners in the Engineering department</span></span>
+            <div class="pop" style="left:0; bottom:calc(100% + 6px); width:312px">
+              <div class="pop-head"><span class="nm">Remote work</span><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pl">HR · Policies</span></div>
+              <span class="pop-row is-hover"><span class="sn"><span class="hash">#</span><span>Working from another country for a short period</span></span><span class="qt">“You can work from another country for up to 30 days a year, with your manager's okay and two weeks' notice to People Ops.”</span></span>
+              <span class="pop-row"><span class="sn"><span class="hash">#</span><span>Equipment</span></span><span class="qt">“Everyone gets a laptop and one monitor, shipped to your home before your first day.”</span></span>
+              <div class="pop-foot">Approved version · click a section to jump there</div>
+            </div>
+          </div>
+          <div class="box">Ask anything…<span class="send"><svg><use href="#up"/></svg></span></div>
+        </div>
+      </div>
+      <span class="cap"><b>Rail panel</b> · 340 px · hovering “Remote work”: the popover opens over the answer, never over the other chips</span>
+    </div>
+
+    <div class="frame-wrap">
+      <div class="card">
+        <div class="card-top"><div class="mascot"><div class="back"></div><div class="front"></div></div><div class="links"><span>Start over</span><span>Open in panel ↗</span></div></div>
+        <div class="q">Can I work from another country for a month, and what equipment do I get?</div>
+        <span class="who"><svg><use href="#sparkle"/></svg>Claude</span>
+        <div class="ans">Yes, for up to <b>30 days a year</b> if your manager agrees and you tell People Ops two weeks ahead (<span class="lnk">Remote work</span>). You get a laptop and one monitor, and can claim up to <b>$600 a year</b> for a desk or chair through <span class="lnk">Expense reimbursement</span>. New joiners get the laptop on day one.</div>
+        <div class="cited" style="position:relative">
+          <span class="lbl">Also looked at</span>
+          <span class="chip"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Remote work</span></span>
+          <span class="chip is-hover"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Expense reimbursement</span></span>
+          <span class="chip"><span class="pg">Onboarding checklist for new joiners in the Engineering department</span></span>
+          <div class="pop" style="left:40px; bottom:62px; width:290px">
+            <div class="pop-head"><span class="nm">Expense reimbursement</span><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pl">HR · Finance</span></div>
+            <span class="pop-row"><span class="sn"><span class="hash">#</span><span>Home-office stipend</span></span><span class="qt">“Claim up to $600 a year for a desk, chair or monitor through the expense tool.”</span></span>
+          </div>
+        </div>
+        <div class="box">Ask anything…<span class="send"><svg><use href="#up"/></svg></span></div>
+      </div>
+      <span class="cap"><b>Floating page card</b> · 350 px · hovering a one-section chip (the popover opens upward near the card's foot)</span>
+    </div>
+
+    <div class="frame-wrap">
+      <div class="phone">
+        <div class="phone-note"><div class="crumb">HR / Policies</div><h4>Working hours</h4><p>Core hours are 11:00 to 15:00 in your own time zone.</p></div>
+        <div class="scrim"></div>
+        <div class="sheet">
+          <div class="grip"></div>
+          <div class="card-top"><div class="mascot"><div class="back"></div><div class="front"></div></div><div class="links" style="display:flex;gap:14px;color:var(--text-tertiary);font-size:13px"><span>Start over</span><span>Close</span></div></div>
+          <span class="who"><svg><use href="#sparkle"/></svg>Claude</span>
+          <div class="ans">Yes, for up to <b>30 days a year</b> if your manager agrees and you tell People Ops two weeks ahead (<span class="lnk">Remote work</span>). You get a laptop and one monitor, and can claim up to <b>$600 a year</b> through <span class="lnk">Expense reimbursement</span>.</div>
+          <div class="cited" style="font-size:13px">
+            <span class="lbl" style="width:100%">Also looked at</span>
+            <span class="chip is-hover"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg" style="max-width:none">Remote work</span><span class="more">⌃</span></span>
+            <span class="chip"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Expense reimbursement</span></span>
+          </div>
+          <div class="inline-pop">
+            <span class="pop-row"><span class="sn"><span class="hash">#</span><span>Working from another country for a short period</span></span><span class="qt">“You can work from another country for up to 30 days a year, with your manager's okay and two weeks' notice.”</span></span>
+            <span class="pop-row"><span class="sn"><span class="hash">#</span><span>Equipment</span></span><span class="qt">“Everyone gets a laptop and one monitor, shipped before your first day.”</span></span>
+          </div>
+          <div class="cited" style="font-size:13px"><span class="chip"><span class="pg">Onboarding checklist for new joiners in the Engineering department</span></span></div>
+          <div class="spacer"></div>
+          <div class="box" style="height:48px">Ask anything…<span class="send"><svg><use href="#up"/></svg></span></div>
+        </div>
+      </div>
+      <span class="cap"><b>Phone</b> · 390 px · first tap opens the sections in place under the chip; a second tap on a section jumps</span>
+    </div>
+  </div>
+
+  <div class="row" style="margin-top:34px">
+    <div class="frame-wrap">
+      <div class="home">
+        <div class="home-title"><span class="mono">D</span>Welcome to Demo Workspace</div>
+        <div class="home-box"><svg class="sp"><use href="#sparkle"/></svg><span class="qtext">Can I work from another country for a month, and what equipment do I get?</span><span class="x">×</span><span class="go"><svg><use href="#arrow"/></svg></span></div>
+        <div class="home-ans">
+          <div class="home-text">
+            <p>Yes, for up to <b>30 days a year</b> if your manager agrees and you tell People Ops two weeks ahead, see <span class="home-link">Remote work</span><span class="sup">1</span>. Everyone gets a laptop and one monitor.</p>
+            <p>You can claim up to <b>$600 a year</b> for a desk or chair through <span class="home-link">Expense reimbursement</span><span class="sup">2</span>. New joiners get the laptop on day one.</p>
+            <div class="follow">Ask a follow-up…</div>
+          </div>
+          <aside class="sources" style="position:relative">
+            <h3>From 3 notes · approved text first</h3>
+            <ol>
+              <li><div class="scard is-hover"><span class="scard-n">1</span><span class="scard-body"><span class="scard-title">Remote work</span><span class="scard-place">HR · Policies</span></span><span class="badge ok"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Approved</span></div></li>
+              <li><div class="scard"><span class="scard-n">2</span><span class="scard-body"><span class="scard-title">Expense reimbursement</span><span class="scard-place">HR · Finance</span></span><span class="badge ok"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Approved</span></div></li>
+              <li><div class="scard"><span class="scard-n">3</span><span class="scard-body"><span class="scard-title">Onboarding checklist for new joiners in the Engineering department</span><span class="scard-place">Engineering · Onboarding</span></span><span class="badge live">Not approved</span></div></li>
+            </ol>
+            <p class="foot">Only notes you can open are used.</p>
+            <div class="pop" style="right:302px; top:20px; width:300px">
+              <div class="pop-head"><span class="nm">Sections used</span><span class="pl">Remote work</span></div>
+              <span class="pop-row is-hover"><span class="sn"><span class="hash">#</span><span>Working from another country for a short period</span></span><span class="qt">“You can work from another country for up to 30 days a year, with your manager's okay and two weeks' notice to People Ops.”</span></span>
+              <span class="pop-row"><span class="sn"><span class="hash">#</span><span>Equipment</span></span><span class="qt">“Everyone gets a laptop and one monitor, shipped to your home before your first day.”</span></span>
+            </div>
+          </aside>
+        </div>
+      </div>
+      <span class="cap"><b>Home's Ask</b> · cards as today, one per page · hovering card 1 shows its sections beside it</span>
+    </div>
+
+    <div class="frame-wrap dark">
+      <div class="rail" style="overflow:visible">
+        <div class="rail-head"><span class="t">Ask</span><span class="s">on Working hours</span></div>
+        <div class="rail-body">
+          <div class="q">Can I work from another country for a month, and what equipment do I get?</div>
+          <span class="who"><svg><use href="#sparkle"/></svg>Claude</span>
+          <div class="ans">Yes, for up to <b>30 days a year</b> if your manager agrees (<span class="lnk">Remote work</span>). You can claim up to <b>$600 a year</b> through <span class="lnk">Expense reimbursement</span>.</div>
+          <div class="cited" style="position:relative">
+            <span class="lbl">Also looked at</span>
+            <span class="chip is-hover"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Remote work</span></span>
+            <span class="chip"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pg">Expense reimbursement</span></span>
+            <span class="chip"><span class="pg">Onboarding checklist for new joiners in the Engineering department</span></span>
+            <div class="pop" style="left:0; bottom:calc(100% + 6px); width:312px">
+              <div class="pop-head"><span class="nm">Remote work</span><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pl">HR · Policies</span></div>
+              <span class="pop-row is-hover"><span class="sn"><span class="hash">#</span><span>Working from another country for a short period</span></span><span class="qt">“You can work from another country for up to 30 days a year, with your manager's okay.”</span></span>
+              <span class="pop-row"><span class="sn"><span class="hash">#</span><span>Equipment</span></span><span class="qt">“Everyone gets a laptop and one monitor.”</span></span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <span class="cap" style="color:#a3a19c"><b>Dark</b> · rail panel, popover open</span>
+    </div>
+  </div>
+
+  <div class="notes">
+    <p><b>Click the chip or card</b> → the page opens at its best section (the server's first passage). <b>Click a section in the popover</b> → that section. <b>A page cited whole</b> has no popover; a click opens it at the top. Keyboard: focusing a chip shows the same popover; arrows walk it.</p>
+    <p><span class="callout">Needs a server addition:</span> the quotes. PR #245 sends each passage's heading and block id, not its text. A short excerpt (≤ 160 characters of text the asker was already given) would have to be added to <code>passages</code>. Without it, the popover lists section names only.</p>
+  </div>
+</section>
+
+<!-- ================================================================ -->
+<!-- OPTION C                                                          -->
+<!-- ================================================================ -->
+<section class="option" id="option-c">
+  <h2><span class="tag">C</span> Sources grouped by page, sections listed under each</h2>
+  <p class="lede">The chips become a short list: each page once, with the sections the answer used indented under it. The page row opens the page at the top; a section row jumps to that section. Same page twice reads as one page with two sections, not two sources.</p>
+
+  <div class="row">
+    <div class="frame-wrap">
+      <div class="rail">
+        <div class="rail-head"><span class="t">Ask</span><span class="s">on Working hours</span></div>
+        <div class="rail-body">
+          <div class="q">Can I work from another country for a month, and what equipment do I get?</div>
+          <span class="who"><svg><use href="#sparkle"/></svg>Claude</span>
+          <div class="ans">Yes, for up to <b>30 days a year</b> if your manager agrees and you tell People Ops two weeks ahead (<span class="lnk">Remote work</span>). You get a laptop and one monitor, and can claim up to <b>$600 a year</b> for a desk or chair through <span class="lnk">Expense reimbursement</span>. New joiners get the laptop on day one.</div>
+          <div class="glist">
+            <span class="lbl">Also looked at</span>
+            <div class="gpage"><svg class="doc"><use href="#doc"/></svg><span class="nm">Remote work</span><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <div class="gsec"><span class="hash">#</span><span class="t">Working from another country for a short period</span></div>
+            <div class="gsec is-hover"><span class="hash">#</span><span class="t">Equipment</span></div>
+            <div class="gpage"><svg class="doc"><use href="#doc"/></svg><span class="nm">Expense reimbursement</span><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <div class="gsec"><span class="hash">#</span><span class="t">Home-office stipend</span></div>
+            <div class="gpage"><svg class="doc"><use href="#doc"/></svg><span class="nm">Onboarding checklist for new joiners in the Engineering department</span></div>
+          </div>
+          <div class="box">Ask anything…<span class="send"><svg><use href="#up"/></svg></span></div>
+        </div>
+      </div>
+      <span class="cap"><b>Rail panel</b> · 340 px · “Equipment” hovered</span>
+    </div>
+
+    <div class="frame-wrap">
+      <div class="card">
+        <div class="card-top"><div class="mascot"><div class="back"></div><div class="front"></div></div><div class="links"><span>Start over</span><span>Open in panel ↗</span></div></div>
+        <div class="q">Can I work from another country for a month, and what equipment do I get?</div>
+        <span class="who"><svg><use href="#sparkle"/></svg>Claude</span>
+        <div class="ans">Yes, for up to <b>30 days a year</b> if your manager agrees and you tell People Ops two weeks ahead (<span class="lnk">Remote work</span>). You get a laptop and one monitor, and can claim up to <b>$600 a year</b> for a desk or chair through <span class="lnk">Expense reimbursement</span>. New joiners get the laptop on day one.</div>
+        <div class="glist">
+          <span class="lbl">Also looked at</span>
+          <div class="gpage"><svg class="doc"><use href="#doc"/></svg><span class="nm">Remote work</span><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <div class="gsec"><span class="hash">#</span><span class="t">Working from another country for a short period</span></div>
+          <div class="gsec"><span class="hash">#</span><span class="t">Equipment</span></div>
+          <div class="gpage"><svg class="doc"><use href="#doc"/></svg><span class="nm">Expense reimbursement</span><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <div class="gsec"><span class="hash">#</span><span class="t">Home-office stipend</span></div>
+          <div class="gpage"><svg class="doc"><use href="#doc"/></svg><span class="nm">Onboarding checklist for new joiners in the Engineering department</span></div>
+        </div>
+        <div class="box">Ask anything…<span class="send"><svg><use href="#up"/></svg></span></div>
+      </div>
+      <span class="cap"><b>Floating page card</b> · 350 px</span>
+    </div>
+
+    <div class="frame-wrap">
+      <div class="phone">
+        <div class="phone-note"><div class="crumb">HR / Policies</div><h4>Working hours</h4><p>Core hours are 11:00 to 15:00 in your own time zone.</p></div>
+        <div class="scrim"></div>
+        <div class="sheet">
+          <div class="grip"></div>
+          <div class="card-top"><div class="mascot"><div class="back"></div><div class="front"></div></div><div class="links" style="display:flex;gap:14px;color:var(--text-tertiary);font-size:13px"><span>Start over</span><span>Close</span></div></div>
+          <span class="who"><svg><use href="#sparkle"/></svg>Claude</span>
+          <div class="ans">Yes, for up to <b>30 days a year</b> if your manager agrees and you tell People Ops two weeks ahead (<span class="lnk">Remote work</span>). You get a laptop and one monitor, and can claim up to <b>$600 a year</b> through <span class="lnk">Expense reimbursement</span>.</div>
+          <div class="glist">
+            <span class="lbl">Also looked at</span>
+            <div class="gpage"><svg class="doc"><use href="#doc"/></svg><span class="nm">Remote work</span><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <div class="gsec"><span class="hash">#</span><span class="t">Working from another country for a short period</span></div>
+            <div class="gsec"><span class="hash">#</span><span class="t">Equipment</span></div>
+            <div class="gpage"><svg class="doc"><use href="#doc"/></svg><span class="nm">Expense reimbursement</span><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <div class="gsec"><span class="hash">#</span><span class="t">Home-office stipend</span></div>
+            <div class="gpage"><svg class="doc"><use href="#doc"/></svg><span class="nm">Onboarding checklist for new joiners in the Engineering department</span></div>
+          </div>
+          <div class="spacer"></div>
+          <div class="box" style="height:48px">Ask anything…<span class="send"><svg><use href="#up"/></svg></span></div>
+        </div>
+      </div>
+      <span class="cap"><b>Phone</b> · 390 px · rows grow to 34–36 px for touch</span>
+    </div>
+  </div>
+
+  <div class="row" style="margin-top:34px">
+    <div class="frame-wrap">
+      <div class="home">
+        <div class="home-title"><span class="mono">D</span>Welcome to Demo Workspace</div>
+        <div class="home-box"><svg class="sp"><use href="#sparkle"/></svg><span class="qtext">Can I work from another country for a month, and what equipment do I get?</span><span class="x">×</span><span class="go"><svg><use href="#arrow"/></svg></span></div>
+        <div class="home-ans">
+          <div class="home-text">
+            <p>Yes, for up to <b>30 days a year</b> if your manager agrees and you tell People Ops two weeks ahead, see <span class="home-link">Remote work</span><span class="sup">1</span>. Everyone gets a laptop and one monitor.</p>
+            <p>You can claim up to <b>$600 a year</b> for a desk or chair through <span class="home-link">Expense reimbursement</span><span class="sup">2</span>. New joiners get the laptop on day one.</p>
+            <div class="follow">Ask a follow-up…</div>
+          </div>
+          <aside class="sources">
+            <h3>From 3 notes · approved text first</h3>
+            <ol>
+              <li><div class="scard"><span class="scard-n">1</span><span class="scard-body"><span class="scard-title">Remote work</span><span class="scard-place">HR · Policies</span><span class="scard-secs"><span class="gsec"><span class="hash">#</span><span class="t">Working from another country for a short period</span></span><span class="gsec is-hover"><span class="hash">#</span><span class="t">Equipment</span></span></span></span><span class="badge ok"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Approved</span></div></li>
+              <li><div class="scard"><span class="scard-n">2</span><span class="scard-body"><span class="scard-title">Expense reimbursement</span><span class="scard-place">HR · Finance</span><span class="scard-secs"><span class="gsec"><span class="hash">#</span><span class="t">Home-office stipend</span></span></span></span><span class="badge ok"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Approved</span></div></li>
+              <li><div class="scard"><span class="scard-n">3</span><span class="scard-body"><span class="scard-title">Onboarding checklist for new joiners in the Engineering department</span><span class="scard-place">Engineering · Onboarding</span></span><span class="badge live">Not approved</span></div></li>
+            </ol>
+            <p class="foot">Only notes you can open are used.</p>
+          </aside>
+        </div>
+      </div>
+      <span class="cap"><b>Home's Ask</b> · one card per page, its sections listed inside · “Equipment” hovered</span>
+    </div>
+
+    <div class="frame-wrap dark">
+      <div class="rail">
+        <div class="rail-head"><span class="t">Ask</span><span class="s">on Working hours</span></div>
+        <div class="rail-body">
+          <div class="q">Can I work from another country for a month, and what equipment do I get?</div>
+          <span class="who"><svg><use href="#sparkle"/></svg>Claude</span>
+          <div class="ans">Yes, for up to <b>30 days a year</b> if your manager agrees (<span class="lnk">Remote work</span>). You can claim up to <b>$600 a year</b> through <span class="lnk">Expense reimbursement</span>.</div>
+          <div class="glist">
+            <span class="lbl">Also looked at</span>
+            <div class="gpage"><svg class="doc"><use href="#doc"/></svg><span class="nm">Remote work</span><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <div class="gsec"><span class="hash">#</span><span class="t">Working from another country for a short period</span></div>
+            <div class="gsec is-hover"><span class="hash">#</span><span class="t">Equipment</span></div>
+            <div class="gpage"><svg class="doc"><use href="#doc"/></svg><span class="nm">Expense reimbursement</span><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+            <div class="gsec"><span class="hash">#</span><span class="t">Home-office stipend</span></div>
+            <div class="gpage"><svg class="doc"><use href="#doc"/></svg><span class="nm">Onboarding checklist for new joiners in the Engineering department</span></div>
+          </div>
+        </div>
+      </div>
+      <span class="cap" style="color:#a3a19c"><b>Dark</b> · rail panel</span>
+    </div>
+  </div>
+
+  <div class="notes">
+    <p><b>Click a page row</b> → the page opens at the top. <b>Click a section row</b> → that section, passage lit. <b>A page cited whole</b> is a page row with nothing under it.</p>
+    <p><b>Long names</b> cut to one line each with an ellipsis, full name as the tooltip. <b>Height:</b> a list of 3 pages and 3 sections is 6 rows (~165 px) against today's two lines of chips; past 3 sections on one page it shows 3 and “2 more”.</p>
+  </div>
+</section>
+
+<!-- ================================================================ -->
+<!-- DESTINATION (shared)                                              -->
+<!-- ================================================================ -->
+<section class="dest" id="destination">
+  <h2>After a click (all options)</h2>
+  <p class="lede">The cited page opens in the page column (from the rail or card, the Ask stays where it was), scrolled so the section's heading sits just under the top bar, and the cited passage is lit once in a soft accent wash that fades out over about two seconds. Nothing else changes: no banner, no toast, no lasting mark.</p>
+  <div class="row">
+    <div class="frame-wrap">
+      <div class="page">
+        <div class="topbar">HR / Policies / <b>Remote work</b></div>
+        <div class="pagebody" style="padding-right:200px">
+          <p class="ghost">…pay. Your manager can say no when the team needs you on site that week.</p>
+          <h5>Equipment</h5>
+          <p class="flash">Everyone gets a laptop and one monitor, shipped to your home before your first day. Ask IT for a headset or a dock if you need one.</p>
+          <p>Equipment stays the company's. Return it within two weeks of your last day; IT sends a prepaid box.</p>
+          <h5>Home-office stipend</h5>
+          <p>The stipend is set out in Expense reimbursement and paid once a year.</p>
+        </div>
+        <span class="anno" style="left:540px; top:130px">← scrolled to “Equipment”</span>
+        <span class="anno" style="left:540px; top:186px">← passage lit, fades in ~2 s</span>
+      </div>
+      <span class="cap"><b>Section found</b> · 720 px page column</span>
+    </div>
+    <div class="frame-wrap">
+      <div class="page small">
+        <div class="topbar">HR / Policies / <b>Remote work</b></div>
+        <div class="pagebody" style="padding:18px 28px">
+          <h4>Remote work</h4>
+          <p><span class="vbadge"><svg class="shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor"/><path class="cut" d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Verified · Nov 26</span></p>
+          <p>Who can work remotely, core hours across time zones, the home-office stipend and how equipment is shipped.</p>
+          <h5>Core hours</h5>
+          <p class="ghost">Core hours are 11:00 to 15:00 in your own time zone…</p>
+        </div>
+      </div>
+      <span class="cap"><b>Section no longer exists</b> · the page opens at the top, as a page-level citation would. No error, no note</span>
+    </div>
+  </div>
+  <ul class="rules">
+    <li><b>Finding the place:</b> the passage's <code>blockId</code> first, else its heading trail, else the page top. A renamed heading with a kept <code>^id</code> still lands.</li>
+    <li><b>The wash</b> covers the cited passage when its text is still on the page; if the text has changed since the answer, only the heading is scrolled to, nothing lit.</li>
+    <li><b>Knowledge base pages</b> open on the side the reader would see anyway (Published for a published-only reader); the jump works on that side's text.</li>
+    <li><b>Reduced motion:</b> the wash shows and goes without a fade.</li>
+  </ul>
+</section>
+
+</body>
+</html>

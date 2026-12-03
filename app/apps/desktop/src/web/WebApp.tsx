@@ -2636,6 +2636,7 @@ function WebWorkspace({
                   key={`${topNote.docId}:${kbNote.published.revision}`}
                   api={api}
                   vaultId={vault.id}
+                  docId={topNote.docId}
                   path={topNote.path}
                   title={topNote.label}
                   content={kbNote.published.content}

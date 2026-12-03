@@ -445,7 +445,7 @@ try {
   await page.waitForFunction(() => document.querySelector(".web-localfolder .cm-content")?.textContent?.includes("two-week pilot"), null, { timeout: 10000 });
   check("the page opens with its file's text", (await cm.innerText()).includes("two-week pilot"));
   await cm.click();
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type("\nBudget review on Friday.");
   await page.waitForFunction(
     () => (JSON.parse(localStorage.getItem("__tauri_stand_in")).fs["Acme/Kickoff notes.md"] || "").includes("Budget review on Friday."),

@@ -228,7 +228,13 @@ function stripAnchors(text, kind = "paragraph") {
   return out.join("\n").replace(/\n{2,}$/g, "\n").trim();
 }
 
-function headingText(block) {
+/**
+ * A heading block's text as every heading path names it: the `#` markers, a
+ * closing `##` run and `^id` anchors gone, a setext heading's lines joined.
+ * The web finds a cited section by comparing its own headings through this
+ * same function (`@noam/contracts/excerpt` re-exports it).
+ */
+export function headingText(block) {
   const lines = block.text.split(/\r?\n/);
   if (ATX_PREFIX_RE.test(lines[0])) {
     return stripAnchors(lines[0].replace(ATX_PREFIX_RE, "").replace(ATX_CLOSE_RE, ""));
@@ -423,6 +429,63 @@ function tailOf(text, overlapTokens) {
 
 // ── chunking ────────────────────────────────────────────────────────────────
 
+/** Characters between two packed units ("\n\n"). */
+const SEP = 2;
+
+/** The packing limits for `opts`: tokens per chunk, overlap, and the characters of units one chunk holds. */
+function packing(opts) {
+  const maxTokens = Math.max(16, opts.maxTokens ?? CHUNK_MAX_TOKENS);
+  const overlapTokens = Math.max(0, Math.min(opts.overlapTokens ?? CHUNK_OVERLAP_TOKENS, Math.floor(maxTokens / 4)));
+  // Packing is in characters of the text as it is written out: each unit, the
+  // "\n\n" between units, and room for the overlap and its separator, so no
+  // chunk of splittable text passes maxTokens.
+  const capacity = maxTokens * CHARS_PER_TOKEN - (overlapTokens > 0 ? overlapTokens * CHARS_PER_TOKEN + SEP : 0);
+  return { maxTokens, overlapTokens, capacity };
+}
+
+/**
+ * The section of `blocks` that heading `h` starts (-1: the text above the first heading): its body up to the
+ * next heading of any level, thematic breaks left out.
+ */
+function sectionAt(blocks, h) {
+  const heading = h >= 0 ? blocks[h] : null;
+  const body = [];
+  for (let n = h + 1; n < blocks.length && blocks[n].kind !== "heading"; n++) if (blocks[n].kind !== "hr") body.push(blocks[n]);
+  const next = blocks[h + 1];
+  return {
+    heading,
+    headingLabel: heading ? headingText(heading) : undefined,
+    body,
+    hasChild: !!heading && !!next && next.kind === "heading" && next.headingLevel > heading.headingLevel,
+  };
+}
+
+/** The units a section's chunks are packed from, in page order. */
+function unitsOfSection(s, capacity) {
+  const units = s.body.flatMap((b) => unitsOf(b, capacity));
+  if (units.length > 0) return units;
+  // A heading with nothing under it and no subsection: keep its words findable.
+  if (!s.heading || s.hasChild || !s.headingLabel) return [];
+  return [{ start: s.heading.startOffset, end: s.heading.endOffset, id: null, atomic: true, kind: "heading", chars: s.headingLabel.length, headingOnly: true }];
+}
+
+/** A unit's text as a chunk holds it. */
+function unitText(text, s, u) {
+  return u.headingOnly ? s.headingLabel : stripAnchors(text.slice(u.start, u.end), u.kind);
+}
+
+/**
+ * The units one section's chunks are packed from, each with its span in `text` and its text as a chunk
+ * holds it, exactly as `chunkMarkdown` packs them (a chunk's text is some of them joined by blank lines,
+ * after an overlap cut from the one before). The web reads a cited passage against these (#256). `blocks`
+ * is `parseBlocks(text).blocks` and `h` the section's heading among them (-1 for the text above the first
+ * one). Nothing outside the section is read.
+ */
+export function sectionUnits(text, blocks, h, opts = {}) {
+  const s = sectionAt(blocks, h);
+  return unitsOfSection(s, packing(opts).capacity).map((u) => ({ start: u.start, end: u.end, text: unitText(text, s, u) }));
+}
+
 /**
  * Chunk one note's markdown.
  *
@@ -432,39 +495,23 @@ function tailOf(text, overlapTokens) {
  *   same); it is not part of any chunk id, so a rename keeps every id.
  */
 export function chunkMarkdown(text, opts = {}) {
-  const maxTokens = Math.max(16, opts.maxTokens ?? CHUNK_MAX_TOKENS);
-  const overlapTokens = Math.max(0, Math.min(opts.overlapTokens ?? CHUNK_OVERLAP_TOKENS, Math.floor(maxTokens / 4)));
+  const { overlapTokens, capacity } = packing(opts);
   const title = (opts.title ?? "").trim();
   const parsed = parseBlocks(text);
   const metadata = frontmatterMetadata(parsed.frontmatter?.text ?? "");
 
   // Sections: a heading (or the preamble) and the body blocks under it.
-  const sections = [];
-  const stack = []; // { level, text }
-  let current = { path: [], headingId: null, heading: null, body: [] };
   const blocks = parsed.blocks;
+  const sections = [{ path: [], headingId: null, ...sectionAt(blocks, -1) }];
+  const stack = []; // { level, text }
   for (let n = 0; n < blocks.length; n++) {
     const b = blocks[n];
-    if (b.kind === "heading") {
-      sections.push(current);
-      while (stack.length && stack.at(-1).level >= b.headingLevel) stack.pop();
-      const h = headingText(b);
-      stack.push({ level: b.headingLevel, text: h });
-      const next = blocks[n + 1];
-      current = {
-        path: stack.map((s) => s.text).filter(Boolean),
-        headingId: b.id,
-        heading: b,
-        headingLabel: h,
-        body: [],
-        hasChild: !!next && next.kind === "heading" && next.headingLevel > b.headingLevel,
-      };
-      continue;
-    }
-    if (b.kind === "hr") continue;
-    current.body.push(b);
+    if (b.kind !== "heading") continue;
+    while (stack.length && stack.at(-1).level >= b.headingLevel) stack.pop();
+    const s = sectionAt(blocks, n);
+    stack.push({ level: b.headingLevel, text: s.headingLabel });
+    sections.push({ path: stack.map((x) => x.text).filter(Boolean), headingId: b.id, ...s });
   }
-  sections.push(current);
 
   const dropTitle = title && sections.some((s) => s.path[0]?.toLowerCase() === title.toLowerCase() && s.heading?.headingLevel === 1);
   const chunks = [];
@@ -476,18 +523,9 @@ export function chunkMarkdown(text, opts = {}) {
     return id;
   };
 
-  // Packing is in characters of the text as it is written out: each unit, the
-  // "\n\n" between units, and room for the overlap and its separator, so no
-  // chunk of splittable text passes maxTokens.
-  const SEP = 2;
-  const capacity = maxTokens * CHARS_PER_TOKEN - (overlapTokens > 0 ? overlapTokens * CHARS_PER_TOKEN + SEP : 0);
   for (const s of sections) {
-    let units = s.body.flatMap((b) => unitsOf(b, capacity));
-    if (units.length === 0) {
-      // A heading with nothing under it and no subsection: keep its words findable.
-      if (!s.heading || s.hasChild || !s.headingLabel) continue;
-      units = [{ start: s.heading.startOffset, end: s.heading.endOffset, id: null, atomic: true, kind: "heading", chars: s.headingLabel.length, headingOnly: true }];
-    }
+    const units = unitsOfSection(s, capacity);
+    if (units.length === 0) continue;
     const total = units.reduce((a, u) => a + u.chars, 0) + SEP * (units.length - 1);
     const perChunk = total / Math.max(1, Math.ceil(total / capacity));
     const groups = [];
@@ -508,7 +546,7 @@ export function chunkMarkdown(text, opts = {}) {
     const fullPath = title && !(dropTitle && inPagePath[0]?.toLowerCase() === title.toLowerCase()) ? [title, ...inPagePath] : [...inPagePath];
     groups.forEach((g, gi) => {
       const own = g
-        .map((u) => (u.headingOnly ? s.headingLabel : stripAnchors(text.slice(u.start, u.end), u.kind)))
+        .map((u) => unitText(text, s, u))
         .filter(Boolean)
         .join("\n\n");
       if (!own) return;

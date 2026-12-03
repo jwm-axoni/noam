@@ -1180,13 +1180,17 @@ describe("web Ask", () => {
           approved: false,
           headingPath: "Guide › Travel",
           blockId: "travel",
-          passages: [{ headingPath: "Guide › Travel", blockId: "travel" }],
+          // The excerpt (#204 UI) is the passage's own text as one plain line, for the asker only.
+          passages: [{ headingPath: "Guide › Travel", blockId: "travel", excerpt: "Hotels are capped at gondola-rate per night." }],
         },
       ]);
-      // Cited by the page's own id, a citation names no section (review round 2).
+      // Nothing new reaches the model: the excerpt is never in the prompt as its own element.
+      expect(msg).not.toMatch(/excerpt/i);
+      // Cited by the page's own id, a citation names no section (review round 2), so it has no excerpt either.
       fake.reply = (q) => ({ answer: "ok", cited: [passageWith(q.messages.at(-1)!.content, "gondola-rate")!.split(".")[0]], suggestions: [] });
       const whole = await ask(f.member, f.org, { question: "How are hotels capped per night?", vaultId: f.vault });
       expect(whole.body.citations[0]).toMatchObject({ docId: guide, headingPath: null, blockId: null, passages: [] });
+      expect(JSON.stringify(whole.body.citations[0])).not.toContain("excerpt");
     });
 
     it("passage text comes from the gated read, never from the search index", async () => {
@@ -1218,6 +1222,9 @@ describe("web Ask", () => {
       expect(fake.sent()).not.toContain("draft-ninety");
       expect(fake.sent()).not.toContain("Draft plans");
       expect(res.citations[0]).toMatchObject({ docId: f.plan, approved: true, revision: revisionOf(approved), headingPath: "Plan › Budget" });
+      // The excerpt the asker sees is cut from that same approved text, never the draft or the index's text.
+      expect(res.citations[0].passages[0]).toEqual({ headingPath: "Plan › Budget", blockId: null, excerpt: "The launch budget is forty thousand." });
+      expect(JSON.stringify(res.citations)).not.toContain("draft-ninety");
     });
 
     it("sends a page's properties with its passages, the approved ones for a draft, never noam_* keys", async () => {

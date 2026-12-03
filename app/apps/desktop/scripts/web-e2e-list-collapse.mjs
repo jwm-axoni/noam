@@ -165,7 +165,7 @@ try {
   check("…and shows on hover", (await opacity(hide)) === 1);
   await page.waitForTimeout(250);
   const tip = await page.locator(".web-rail-tip").innerText().catch(() => "");
-  check("…hovering names it with its shortcut", /Hide list/.test(tip) && /Shift/.test(tip), tip);
+  check("…hovering names it with its shortcut", /Hide list/.test(tip) && tip.includes(process.platform === "darwin" ? "⌘⇧\\" : "Ctrl Shift \\"), tip);
   await page.screenshot({ path: join(SHOTS, "list-hide-tip-1280.png") });
   await hide.focus();
   await page.keyboard.press("Enter");
@@ -204,10 +204,10 @@ try {
   const cm = page.locator(".cm-content").first();
   if ((await cm.count()) && (await cm.getAttribute("contenteditable")) === "true") {
     await cm.click();
-    await page.keyboard.press("Control+End");
+    await page.keyboard.press("ControlOrMeta+End");
     await page.keyboard.type(" (x)");
     await page.keyboard.press("ArrowLeft");
-    await page.keyboard.press("Control+Shift+Backslash");
+    await page.keyboard.press("ControlOrMeta+Shift+Backslash");
     await page.waitForTimeout(400);
     check("in the editor next to a bracket, the shortcut still hides the list", !(await colShown(page)));
     await page.keyboard.press("Control+Shift+Backslash");

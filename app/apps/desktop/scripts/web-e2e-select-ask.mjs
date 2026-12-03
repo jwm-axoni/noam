@@ -397,7 +397,7 @@ try {
   await page.mouse.move(900, 700);
   await page.screenshot({ path: join(SHOTS, "04-after-keep-1280.png") });
   await editor.click();
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await page.waitForTimeout(300);
   check("one undo takes the whole Keep back", (await docText(page)) === original);
   check("…on the server too", (await waitServerRevision(page, remote, originalRev)) === true);
@@ -576,7 +576,7 @@ try {
   await page.screenshot({ path: join(SHOTS, "rail-apply-1280.png") });
   // Back into the editor for the undo (a click at its centre lands on the drawer's focus instead).
   await editor.focus();
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await page.waitForTimeout(300);
   check("…and one undo takes it back", (await docText(page)) === baseline);
   await page.locator('[data-drawer-toggle="ask"]').click();

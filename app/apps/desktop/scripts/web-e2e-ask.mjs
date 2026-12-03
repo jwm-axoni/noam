@@ -195,7 +195,7 @@ try {
   }
   check("the applied text reaches the server", synced);
   await editor.click();
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await page.waitForTimeout(300);
   check("one undo takes the whole Apply back", (await editor.innerText()).includes("two-week cycle") && !(await editor.innerText()).includes("public holiday") && !(await editor.innerText()).includes("Rota."));
   await page.screenshot({ path: join(SHOTS, "ask-applied.png") });
@@ -205,7 +205,7 @@ try {
   await input.press("Enter");
   await panel.locator(".web-ask-changes").nth(1).waitFor({ timeout: 15000 });
   await editor.click();
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" Edited.");
   await panel.locator(".web-ask-changes").nth(1).getByRole("button", { name: "Apply changes" }).click();
   await panel.locator(".web-ask-changes").nth(1).locator(".web-ask-error").waitFor({ timeout: 10000 });

@@ -149,17 +149,17 @@ export async function runS2b({ browser, ORIGIN, seed, db, check, watch, serverDi
       [...moved].sort().join("") === [...original].sort().join(""),
   );
   await content(po).focus();
-  await po.keyboard.press("Control+z");
+  await po.keyboard.press("ControlOrMeta+z");
   const undone = await waitServer(s2b.notes.playbook, (t) => t === original);
   const [cUndo, qUndo] = await order(po, ["Confirm budget", "Qualify the opportunity"]);
   check("S2b: ONE undo puts the move back (editor and server)", undone === original && cUndo > qUndo);
 
   // Keyboard move: Mod-Shift-Alt-ArrowUp, then undo.
   await lineWith(po, "Confirm budget").click();
-  await po.keyboard.press("Control+Shift+Alt+ArrowUp");
+  await po.keyboard.press("ControlOrMeta+Shift+Alt+ArrowUp");
   const kb = await waitServer(s2b.notes.playbook, (t) => t.indexOf("Confirm budget") < t.indexOf("## Qualify"));
   check("S2b: Ctrl+Shift+Alt+ArrowUp moves the block up one", kb.indexOf("Confirm budget") < kb.indexOf("## Qualify"));
-  await po.keyboard.press("Control+z");
+  await po.keyboard.press("ControlOrMeta+z");
   check("S2b: …and one undo restores it", (await waitServer(s2b.notes.playbook, (t) => t === original)) === original);
 
   // "/" at the start of a new line: the insert menu, then Heading.
