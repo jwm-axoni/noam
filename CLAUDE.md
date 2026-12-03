@@ -2374,7 +2374,8 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   the doc ids SENT, model, outcome `ok|refused|rate_limited|error` + reason, sizes and tokens — never the
   question, selection, history or answer. **Streamed answers** (#204; the web's client is **Streamed answers** under Web client pages):
   the same POST with `Accept: text/event-stream` (an explicit one with q > 0: fetch's `*/*` and
-  `text/event-stream;q=0` stay JSON). Everything up
+  `text/event-stream;q=0` stay JSON; parsed strictly, so a comma or semicolon inside a quoted parameter
+  never splits and a malformed parameter or q such as `q=0x1` stays JSON, #262). Everything up
   to the model call runs unchanged and a refusal there is the same status + JSON; from the model call on
   the body is SSE: `sources { citations }` (every source sent, in the citation shape, each with all its
   sent passages), then `delta { text }` pieces of the ANSWER only (`ask/answer-stream.ts` decodes the
@@ -2389,7 +2390,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   under ONE overall deadline, the JSON call's timeout (the SDK's own stops at the response headers, so an
   upstream sending only pings is cut there: `error` event, audited `provider_timeout`). A client that goes
   away (before the model too) cancels the body, which aborts the upstream call, frees the slot and is
-  audited `error` / `client_aborted`; deltas that are not the start of the parsed answer (a duplicate
+  audited `error` / `client_aborted` (with no doc ids and no context size when it left before the model call, #262); deltas that are not the start of the parsed answer (a duplicate
   `answer` key) end in an `error` event (`stream_mismatch`), never a `done` that says something else.
   `text/event-stream` is outside Hono's compress filter; the response sends `Cache-Control: no-cache,
   no-transform` and `X-Accel-Buffering: no` (a reverse proxy must not buffer it). Proofs: `tests/ask.test.ts`

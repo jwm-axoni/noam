@@ -922,16 +922,16 @@ export async function runAsk(
   const finish = async (
     outcome: AskOutcome,
     reason: string | null,
-    extra: { suggestions?: number; inputTokens?: number; outputTokens?: number } = {},
+    { nothingSent = false, ...extra }: { suggestions?: number; inputTokens?: number; outputTokens?: number; nothingSent?: boolean } = {},
   ) => {
     recorded = true;
     await recordAsk({
       ...base,
-      docIds: [...sent.map((s) => s.docId), ...(style?.docId ? [style.docId] : [])],
+      docIds: nothingSent ? [] : [...sent.map((s) => s.docId), ...(style?.docId ? [style.docId] : [])],
       outcome,
       reason,
       style: style?.audit ?? null,
-      contextChars: sent.reduce((n, s) => n + s.text.length, 0) + draftChars + (style?.text.length ?? 0),
+      contextChars: nothingSent ? 0 : sent.reduce((n, s) => n + s.text.length, 0) + draftChars + (style?.text.length ?? 0),
       ...extra,
     });
   };
@@ -1186,6 +1186,7 @@ export async function runAsk(
     const modelReq = { system: SYSTEM_PROMPT, messages, maxTokens: limits.maxTokens };
     let reply: AskModelReply;
     let streamed = "";
+    let modelCalled = false;
     try {
       if (!hooks) {
         reply = await provider.complete(modelReq);
@@ -1202,13 +1203,15 @@ export async function runAsk(
           streamed += text;
           hooks.onAnswerDelta(text);
         });
+        modelCalled = true;
         reply = provider.stream
           ? await provider.stream(modelReq, { signal: hooks.signal, onText: decode })
           : await untilAborted(provider.complete(modelReq, { signal: hooks.signal }), hooks.signal);
       }
     } catch (err) {
       if (hooks?.signal.aborted) {
-        await finish("error", "client_aborted");
+        // Gone before the model call: nothing reached the model, so nothing is recorded as sent.
+        await finish("error", "client_aborted", { nothingSent: !modelCalled });
         throw new AskError(499, "client_aborted");
       }
       const code = err instanceof AskProviderError ? err.code : "provider_error";
