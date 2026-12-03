@@ -313,6 +313,156 @@ What differs from the mockups, besides the rows above: the demo workspace's own 
 suggested questions under the bar. In dark, Find your way's icon tiles keep their light tints (`TILE_TINTS`,
 unchanged by this PR).
 
+## Verified page and Ask (PR 3a)
+
+The owner picked **option C** for the byline and **option B's drawer** for the Ask, on one board
+([pr3-r2-verified-light.png](./pr3-r2-verified-light.png), filed under "Picked for later PRs" below). Both are
+Serenity only. Every other colour theme draws the page and the Ask as on `main`: the old byline sizes, the dark
+tooltip, the 336 px drawer and the source chips.
+
+Where it lives: the look is CSS scoped to `[data-theme-preset="serenity"]` in `web.css`, with the chip colours as
+`--state-*` tokens in `theme-presets.css`. The decisions are pure and tested: `askModel.ts` (`quietAsk`,
+`answerSources`, `askPlaceholder`, `askWhoShown`) and `askCitationsModel.ts` (the `"name"` source shape). The
+drawing is `AskShared.tsx` (`AnswerSourcesView`, `FoldedSources`), shared by the rail's drawer, the floating card,
+its phone sheet and the box under a selection.
+
+### Decisions on gaps (the builder's calls, recorded here)
+
+- **The open page in the sources.** The board lists the open page as a link like the others. It is built as the
+  first row in plain text, "Remote work · this page": a link to the page you are on would go nowhere, and the
+  server sends that page whole, so it has no sections to show. Every other page is a link.
+- **Nothing else under the title.** Option C's note says the properties stay in the rail's Properties panel. On a
+  verified page that opens read-only, the properties row under the title steps aside and a hairline closes the
+  head, as drawn. Edit brings the row back, and pages in any other state keep it.
+- **No "Claude" label over an answer.** The board has none. A CLI answering on this Mac ("Claude Code", "Codex") is
+  still named, because who answered matters there.
+- **The header is "Ask" alone**, as drawn; the box says it is about this page.
+- **The placeholder is "Ask about this page…"**, as drawn, so the pill stays one line; the note above an empty
+  drawer still says you can ask for an edit.
+- **The send button, off**, is an outline with the arrow in the secondary colour, as Home's Ask is (PR 2); it is
+  violet once there is a question. The board draws it violet while the box is empty.
+- **The foot line stays** ("claude-sonnet-5-5 · runs through <workspace>'s server"): it says where a question goes.
+  The board has none.
+- **The selection box takes the quiet look too.** The brief says the "Used" chips row goes in Serenity, and that is
+  the selection box's label, so its sources are the same folded line. Its request is the drawer's bubble on the
+  right and its box the same pill (review round 1). One part had to move: the request used to share a row with
+  Keep / Discard / Try again / Done at the top of the box, and a bubble on the right leaves that row no room, so in
+  Serenity the actions follow what came back (the sources, an answer or an error), in the DOM as on screen. The
+  sparkle beside the box you type in is dropped there, as the drawer's pill has none.
+- **`[[wikilinks]]` in the answer stay links**: they are the answer's own words (the plan's default). Only numbers
+  and revision ids are gone.
+- **The drawer is 280 px**, for the Ask tab only. The board's is about 272 px beside a 49 px rail; ours keeps the
+  44 px rail. The other tabs (Comments, Properties, History, …) keep 336 px.
+- **The other states' chips** use the palette's own colours: In review and Not approved a quiet ink chip; Overdue a
+  muted rose; Needs a check, Check due and "Changed since verified" Serenity's ochre. Obsolete is unchanged.
+
+### Parity list
+
+| Element of the board | State |
+|---|---|
+| C: title "Field Travel & Expense Policy" | Not changed: the title is 30 px, the board's about 32 px. Not part of this PR. |
+| C: avatar with initials | Built: 22 px (was 28), the owner's registry colour (the board's orange is its sample person's). |
+| C: "By" in grey, the owner's name in ink | Built: the name at weight 500. |
+| C: "·" | Built. |
+| C: blue shield and "Verified" | Built: 13 px at weight 600, no box at rest; the soft blue fill and ring on hover or focus, as drawn in C's hover state. |
+| C: tooltip "Verified Nov 18, 2026 / by Marcus Reed · next check May 18, 2027 / Click for details" | Built as a light card (it was dark). A line drops what the page lacks: the demo's "Remote work" has no next check, so it reads "by Priya Nair". |
+| C: nothing else under the title | Built on a verified page that opens read-only (see Decisions). |
+| C: a hairline under the byline | Built, on the same pages. |
+| No lock banner, no revision hash | Built: there are none. |
+| C: numbered headings and a `[[Travel Guide]]` chip in the body | The page's own text; the demo's pages differ. Not changed. |
+| Top bar: path, star, avatars, Share, Edit, ⋯ | Unchanged (PR 1). Edit is the verified lock's. |
+| The sidebar and the rail | Unchanged (PR 1). |
+| B: a narrow drawer | Built: 280 px for Ask (see Decisions). |
+| B: "✦ Ask" and × | Built: the " · on this page" after it is hidden in Serenity. |
+| B: the question as a soft bubble on the right | Built: 14 px radius, a lavender grey (`--accent` at 9% over `--bg-subtle`), at most 86% wide. |
+| B: the answer as plain text, bold drawn | Built: no card, no rule, no "Claude" label. |
+| B: "› 2 sources" under each answer, folded | Built: "1 source" or "N sources", folded when the answer lands. Each answer folds on its own. |
+| B: a hairline between turns | Built. |
+| B: opened, the page names as violet links | Built: names are the file name stems, as everywhere. Changed: the open page is first, in plain text (see Decisions). |
+| (#254, after the board) each source's sections | Built: hovering or focusing a name shows "Sections used" with the page beside it, to the left of the name, so the list stays in view; ArrowDown or Enter opens it with focus inside, Escape closes it and returns focus; a section opens the page there. It never reaches the box you type in: low in the drawer it is pulled up, and in a short window it is shortened and its sections scroll (review round 1). On touch and below 700 px a tap shows the sections under the name. |
+| B: no number badges, no revision ids | Built: none in the drawer, the card or the sheet (checked). |
+| B: the pill box "Ask about this page..." with a round violet send button | Built: 40 px tall, 20 px radius, one line where the engine sizes a box to its text (Chromium); a WebKit without `field-sizing` keeps the box's two rows, rounded. The placeholder is a grey between the secondary and tertiary text colours, so it reads at 4.5:1 or more on the pill (the browser's own grey was 3.4:1 on the dark pill). The button is off as an outline (see Decisions). |
+| B: no foot line | Changed: the foot line stays (see Decisions). |
+| (Not on the board) suggested changes | Kept: the numbered diff, the reasons and Apply / Reject, readable in the narrow drawer; the "Not applied yet" pill wraps under the heading there. |
+| (Not on the board) the floating card and its phone sheet | Built with the same bubble, plain answer, folded sources and pill. |
+| (Not on the board) the box under a selection | Built with the same bubble, folded sources and 40 px pill. Changed: its actions follow what came back instead of sharing the request's row, and the pill has no sparkle (see Decisions). Keep, Discard, Try again and the tracked changes work as before. |
+| (Not on the board) the phone drawer | The drawer covers the screen below 700 px, as before, with the same pieces and 40 px source rows. |
+
+### Contrast
+
+Every text run, and an empty box's placeholder, is checked at 4.5:1 against what is really drawn behind it: each
+ancestor's background composited down, the frosted drawer's own glass layer included (behind the drawer is only the
+page's opaque paper, since the note reflows beside it). The lowest ratios the browser run measured
+(`web-e2e-verified-serenity.mjs`):
+
+| Where | Light | Dark |
+|---|---|---|
+| The pill's placeholder (rail, floating card, phone sheet, selection box) | 6.76:1 | 5.70:1 |
+| …the browser's own grey it replaces (review round 1) | 4.61:1 | 3.41:1, failed |
+| The drawer, an answer with its sources open, at the default glass | 5.34:1 | 4.98:1 (with the byline) |
+| The drawer at Clear (glass at 56% light, 70% dark) | 5.38:1 | 4.96:1 |
+| The drawer at 390, with a source's sections open under it | 5.53:1 | 4.69:1 |
+| The floating card at 1280 | 5.53:1 | 4.69:1 |
+| The floating card's phone sheet | 5.53:1 | |
+| The box under a selection, answered | 5.53:1 | 4.69:1 |
+| The "Sections used" popover | 5.53:1 | 4.69:1 |
+| The title, byline and tooltip | 4.63:1 | 4.69:1 (tooltip) |
+| In review / Overdue / Needs a check chips | 7.46 / 6.15 / 5.62:1 | 7.32 / 6.77 / 7.19:1 |
+| "Changed since verified" | 5.62:1 | |
+| The send button, on: arrow on its fill, fill on the pill | 7.36:1 / 7.36:1 | |
+
+The dark tooltip sits on `--bg-surface`, not `--bg-elevated`, because the tertiary grey of "Click for details" is
+4.3:1 on `#242229` and 4.7:1 on `#1c1b20` (the same reason as Home's dark cards).
+
+### Proof (built, demo workspace, headless Chromium at 2x)
+
+`app/apps/desktop/scripts/web-e2e-verified-serenity.mjs` (101 checks, the layout check clean before every
+screenshot). The existing Ask, citations, page Ask, selection Ask, verified lock and Home Ask runs pass too.
+`web-e2e-ask-citations.mjs` now runs in Graphite, since it proves #254's chips, which every theme but Serenity
+draws.
+
+Side by side with the picked board, whole screen (the board's two picked frames on the left):
+
+![The picked board beside the built verified page with the Ask drawer, 1280 light](./proof/sxs-verified-pr3a-1280-light.png)
+
+The verified page with the drawer open, the first answer folded and the second open:
+
+| | Light | Dark |
+|---|---|---|
+| 1280 | ![](./proof/verified-ask-1280-light.png) | ![](./proof/verified-ask-1280-dark.png) |
+| 390, the drawer | ![](./proof/verified-ask-390-light.png) | ![](./proof/verified-ask-390-dark.png) |
+| 390, the page | ![](./proof/verified-page-390-light.png) | ![](./proof/verified-page-390-dark.png) |
+
+The tooltip, the floating card with a source's sections, the phone sheet, and suggested changes in the drawer:
+
+![The byline's tooltip, 1280 light](./proof/verified-byline-tooltip-1280-light.png)
+
+![The floating card, 1280 light](./proof/verified-card-1280-light.png)
+
+![The phone sheet, 390 light](./proof/verified-sheet-390-light.png)
+
+![Suggested changes in the narrow drawer, 1280 light](./proof/verified-ask-changes-1280-light.png)
+
+A source with eight sections low in the drawer: its popover ends above the box you type in (review round 1):
+
+![Eight sections low in the drawer, 1280 light](./proof/verified-sections-low-1280-light.png)
+
+The box under a selection, answered:
+
+| Light | Dark |
+|---|---|
+| ![](./proof/verified-selection-1280-light.png) | ![](./proof/verified-selection-1280-dark.png) |
+
+The other states' chips:
+
+| In review | Overdue | Needs a check | Changed since verified |
+|---|---|---|---|
+| ![](./proof/verified-chip-in-review-1280-light.png) | ![](./proof/verified-chip-overdue-1280-light.png) | ![](./proof/verified-chip-stale-1280-light.png) | ![](./proof/verified-chip-changed-1280-light.png) |
+| ![](./proof/verified-chip-in-review-1280-dark.png) | ![](./proof/verified-chip-overdue-1280-dark.png) | ![](./proof/verified-chip-stale-1280-dark.png) | |
+
+What differs from the board, besides the rows above: the demo's own page (a cover, other headings, other people)
+and the sidebar's demo sections.
+
 ## Picked for later PRs
 
 The owner's other picks, kept here so the later PRs have their approval on file:

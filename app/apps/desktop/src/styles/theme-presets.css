@@ -356,6 +356,12 @@
   --home-card-bg: var(--bg-elevated);
   --home-answer-bg: var(--bg-subtle);
   --home-cover-plain: linear-gradient(120deg, #ebe6f2, #f3eee7);
+  /* PR 3a: the byline's state chips, each ink at 5.5:1 or more on its own fill. */
+  --state-review-bg: #eeedeb;
+  --state-waiting-bg: #f5e9d3;
+  --state-waiting-ink: #7a5418;
+  --state-overdue-bg: #f6e5ea;
+  --state-overdue-ink: #8a3a55;
   --graph-void-core: #fdfcf9;
   --graph-void-mid: #f5f2ec;
   --graph-void-rim: #e7e2d8;
@@ -436,6 +442,11 @@
   --home-card-bg: var(--bg-surface);
   --home-answer-bg: var(--bg-app);
   --home-cover-plain: linear-gradient(120deg, #2a2733, #2c2a2f);
+  --state-review-bg: #2d2c30;
+  --state-waiting-bg: rgba(226, 190, 133, 0.14);
+  --state-waiting-ink: #e2be85;
+  --state-overdue-bg: rgba(232, 150, 175, 0.15);
+  --state-overdue-ink: #eba9bf;
   --graph-void-core: #222027;
   --graph-void-mid: #141317;
   --graph-void-rim: #0b0a0d;

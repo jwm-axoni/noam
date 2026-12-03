@@ -156,7 +156,9 @@ export function VerificationByline({ state, onOpen }: { state: VerificationState
             >
               {author.initials}
             </span>
-            <span className="web-verify-by">By {author.name}</span>
+            <span className="web-verify-by">
+              By <span className="web-verify-name">{author.name}</span>
+            </span>
             <span className="web-verify-sep" aria-hidden="true">
               ·
             </span>

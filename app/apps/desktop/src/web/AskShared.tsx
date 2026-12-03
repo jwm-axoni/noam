@@ -4,27 +4,33 @@
 // status read per org, one conversation per (vault,
 // page) held for the whole signed-in app (so the card and the panel continue
 // each other), one way to send, one way to Apply, and the same drawing of a
-// turn: the answer's text, the other pages it read as chips, and the
-// suggested changes as a numbered diff with Apply / Reject.
+// turn: the answer's text, the other pages it read as chips (in Serenity's
+// quiet drawer, one folded "N sources" line), and the suggested changes as a
+// numbered diff with Apply / Reject.
 
 import { SHIELD_FILLED } from "./VerifiedShield";
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type MutableRefObject, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { ApiError, type ApiClient } from "../lib/api";
 import { DiffText } from "../components/review/DiffText";
 import { splitWikilinks } from "../lib/ask/prompt";
 import { sha256Text } from "../lib/workflows/packages/bytes";
 import {
+  answerSources,
   applyRefusal,
   applyRefusalText,
+  askWhoShown,
   boldParts,
   historyFor,
   planAskEdits,
+  quietAsk,
   suggestionDiff,
   withheldMessage,
+  type AnswerSource,
   type AskCitation,
   type AskStatus,
   type AskTurn,
 } from "./askModel";
+import { useMascotTheme } from "./HelperPrefs";
 import { READ_ONLY_MESSAGE, quoteLabel } from "./selectionAskModel";
 import { quoteDisplayText } from "./commentsModel";
 import { askThreadsReducer, threadBusy, type AskThreads } from "./askThreads";
@@ -278,7 +284,7 @@ export function AskTurnView({
   canApply = true,
 }: {
   turn: AskTurn;
-  /** The open page: chips list only the OTHER pages the answer read. */
+  /** The open page: chips list only the OTHER pages the answer read; the quiet drawer's sources name it first. */
   docId: string | null;
   onOpenLink: (target: string) => void;
   onOpenNote: (docId: string) => void;
@@ -290,7 +296,7 @@ export function AskTurnView({
   canApply?: boolean;
 }) {
   const t = turn;
-  const others = t.reply ? t.reply.citations.filter((c) => c.docId !== docId) : [];
+  const quiet = useQuietAsk();
   const helper = useHelperPrefs();
   const name = answererName(t, { name: helper.saved.name, status: helper.status });
   const withheld = t.reply ? withheldMessage(t.reply.suggestionsWithheld, name) : null;
@@ -300,7 +306,8 @@ export function AskTurnView({
       {t.quote && <SelectionQuote text={t.quote} />}
       <p className="web-ask-question">{t.label ?? t.question}</p>
       <div className="web-ask-reply">
-        <AskWhoLine who={name} line={line} onStop={onStop} />
+        {/* The quiet drawer names the company's Claude only while it works: the status and Stop live on this line. */}
+        {(askWhoShown(t.who, quiet) || !!line) && <AskWhoLine who={name} line={line} onStop={onStop} />}
         {t.state === "asking" && !t.stream && <p className="muted">Thinking…</p>}
         {t.state === "asking" && t.stream?.text && <AnswerText text={draftText(t.stream.text)} onOpen={onOpenLink} writing />}
         {t.state === "stopped" && (
@@ -317,7 +324,7 @@ export function AskTurnView({
         {t.state === "answered" && t.reply && (
           <>
             <AnswerText text={t.reply.answer} onOpen={onOpenLink} />
-            <CitedChips label="Also looked at" citations={others} onOpenNote={onOpenNote} />
+            <AnswerSourcesView label="Also looked at" citations={t.reply.citations} docId={docId} onOpenNote={onOpenNote} />
             {withheld && <p className="muted web-ask-note">{withheld}</p>}
             {(t.reply.suggestions?.length ?? 0) > 0 && <Changes turn={t} name={name} onApply={onApply} onReject={onReject} canApply={canApply} />}
           </>
@@ -474,6 +481,112 @@ export function CitedChips({
         <CitedChip key={c.docId} citation={c} onOpenNote={onOpenNote} />
       ))}
     </p>
+  );
+}
+
+/** Whether this colour theme draws the quiet Ask (Serenity), kept current as the person changes theme. */
+export function useQuietAsk(): boolean {
+  return quietAsk(useMascotTheme().preset);
+}
+
+/**
+ * The pages an answer read: in the quiet drawer one folded "N sources" line,
+ * elsewhere the chips of the other pages (`label` names that row, as before).
+ */
+export function AnswerSourcesView({
+  label,
+  citations,
+  docId,
+  onOpenNote,
+}: {
+  label: string;
+  citations: readonly AskCitation[];
+  /** The open page. */
+  docId: string | null;
+  onOpenNote: (docId: string) => void;
+}) {
+  const view = answerSources(citations, docId, useQuietAsk());
+  if (!view) return null;
+  if (view.layout === "chips") return <CitedChips label={label} citations={view.citations} onOpenNote={onOpenNote} />;
+  return <FoldedSources label={view.label} sources={view.sources} onOpenNote={onOpenNote} />;
+}
+
+const CHEVRON = (
+  <svg viewBox="0 0 16 16" aria-hidden="true">
+    <path d="m6 4 4 4-4 4" />
+  </svg>
+);
+
+/** "› N sources", which opens to the pages by name: the open page as plain text, every other one a link. */
+function FoldedSources({
+  label,
+  sources,
+  onOpenNote,
+}: {
+  label: string;
+  sources: readonly AnswerSource[];
+  onOpenNote: (docId: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  return (
+    <div className={`web-ask-sources${open ? " is-open" : ""}`}>
+      <button
+        type="button"
+        className="web-ask-sources-toggle"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {CHEVRON}
+        <span>{label}</span>
+      </button>
+      {open && (
+        <ul className="web-ask-sources-list" id={listId}>
+          {sources.map((s) => (
+            <li key={s.citation.docId}>
+              {s.here ? (
+                <span className="web-ask-source is-here">
+                  {sourceName(s.citation)}
+                  <span className="web-ask-source-here"> · this page</span>
+                </span>
+              ) : (
+                <SourceNameLink citation={s.citation} onOpenNote={onOpenNote} />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** The top of the folded list a name sits in. */
+const listTop = (name: HTMLElement) => name.closest(".web-ask-sources-list")?.getBoundingClientRect().top ?? name.getBoundingClientRect().top;
+
+/** One page in the folded list: a link, whose sections show beside it like Home's source rows (#254). */
+function SourceNameLink({ citation: c, onOpenNote }: { citation: AskCitation; onOpenNote: (docId: string) => void }) {
+  const name = sourceName(c);
+  const s = useSourceSections({
+    sections: citedSections(c),
+    head: sectionsHead("name", c),
+    foot: sectionsFoot("name", c.approved),
+    side: "left",
+    anchorTop: listTop,
+    within: sourcesBox,
+    floor: composerTop,
+    label: `Sections of ${name} the answer used`,
+    onTop: () => onOpenNote(c.docId),
+    onSection: (target) => openAtSection(c.docId, target, onOpenNote),
+  });
+  return (
+    <>
+      <button type="button" className={`web-ask-source${s.open ? " is-open" : ""}`} title={name} {...s.triggerProps}>
+        {name}
+      </button>
+      {s.inline}
+      {s.popover}
+    </>
   );
 }
 

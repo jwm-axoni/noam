@@ -8,7 +8,8 @@
 //    ask: a scripted answer with two suggested changes planned against the
 //    note's real live revision). The note, its sync and the Apply are real.
 // 3. As the owner on "On-call rota": the rail opens Ask on this page; an
-//    answer draws bold and wikilinks, lists the other page it read and two
+//    answer draws bold and wikilinks, lists the pages it read (Serenity's
+//    folded "N sources" line) and two
 //    numbered changes; Apply writes both into the page as one undoable edit
 //    that reaches the server; an Apply after the page moved on is refused and
 //    writes nothing; Reject closes the changes; history goes with the next
@@ -180,7 +181,8 @@ try {
   await page.locator('[data-drawer-toggle="ask"]').click();
   const panel = page.locator('.web-drawer[data-tab="ask"]');
   await panel.waitFor({ timeout: 10000 });
-  check("the rail opens Ask on this page", (await panel.locator(".web-drawer-title").innerText()).includes("on this page"));
+  // Serenity's quiet drawer (PR 3a) heads it "Ask" alone; the box says it is about this page.
+  check("the rail opens Ask on this page", (await panel.locator(".web-drawer-title").innerText()).trim() === "Ask" && (await panel.getByRole("textbox", { name: "Ask about this page" }).count()) === 1);
   check("the footer names the model and the server", (await panel.locator(".web-ask-foot").innerText()).includes("claude-sonnet-5-5"));
   const askTitle = await panel.locator(".web-drawer-title").boundingBox();
   const headMascot = await panel.locator(".web-drawer-title .ask-mascot").boundingBox();
@@ -201,10 +203,18 @@ try {
   check("the question shows as the person's bubble", (await panel.locator(".web-ask-question").innerText()).includes("holidays"));
   check("bold in the answer is drawn bold", (await panel.locator(".web-ask-answer strong").innerText()) === "two-week");
   check("a wikilink in the answer is a link", (await panel.locator(".web-ask-link", { hasText: "Parental leave" }).count()) === 1);
-  check("another page it read is listed, the open one is not", (await panel.locator(".web-ask-chip").allInnerTexts()).join("|") === "Parental leave");
+  // Serenity (the default) folds the pages it read into one line that opens to their names (PR 3a).
+  // Taken before the sources line is opened: the plain JSON turn below is compared folded.
+  const streamedTurn = await panel.locator(".web-ask-turn").first().innerHTML();
+  await panel.locator(".web-ask-sources-toggle").click();
+  check(
+    "the pages it read fold into '2 sources', which opens to their names, the open page first and not a link",
+    (await panel.locator(".web-ask-sources-toggle").innerText()).trim() === "2 sources" &&
+      (await panel.locator(".web-ask-sources-list > li").allInnerTexts()).map((s) => s.trim()).join("|") === "On-call rota · this page|Parental leave" &&
+      (await panel.locator(".web-ask-sources-list button").allInnerTexts()).join("|") === "Parental leave",
+  );
   check("three numbered changes, not applied yet", (await panel.locator(".web-ask-change").count()) === 3 && (await panel.locator(".web-ask-pill").innerText()) === "Not applied yet");
   check("that answer came as an event stream", (await page.evaluate(() => window.__askStream.streamed)) === 1);
-  const streamedTurn = await panel.locator(".web-ask-turn").first().innerHTML();
   check("a replace shows the old text struck and the new inserted", (await panel.locator(".web-ask-change").nth(1).locator("del").innerText()).includes("two") && (await panel.locator(".web-ask-change").nth(1).locator("ins").innerText()).includes("three"));
   check("nothing in the page changed before Apply", (await editor.innerText()).includes("two-week cycle"));
   await page.screenshot({ path: join(SHOTS, "ask-suggestions.png") });
@@ -307,7 +317,7 @@ try {
   check("before the first word the helper's line reads 'Peekaboo · reading 2 pages' (the open page left out)", readingLine.replace(/\s+/g, " ").includes("Peekaboo · reading 2 pages"), readingLine);
   check("…its tooltip names the pages", (await lastTurn().locator(".web-ask-who").getAttribute("title")) === "Parental leave, Holiday calendar");
   check("…Stop is at the end of the line", (await lastTurn().locator(".web-ask-who .web-ask-stop").count()) === 1);
-  check("…no answer text, no chips, no 'Thinking…' yet", (await lastTurn().locator(".web-ask-answer, .web-ask-chip").count()) === 0 && !(await lastTurn().innerText()).includes("Thinking"));
+  check("…no answer text, no chips, no 'Thinking…' yet", (await lastTurn().locator(".web-ask-answer, .web-ask-sources-toggle").count()) === 0 && !(await lastTurn().innerText()).includes("Thinking"));
   await page.screenshot({ path: join(SHOTS, "stream-reading.png") });
   await page.evaluate(() => {
     window.__askStream.gate = "writing";
@@ -320,15 +330,17 @@ try {
   const partial = await lastTurn().locator(".web-ask-answer").innerText();
   check("…the text written so far shows, with a soft caret", partial.length > 0 && partial.length < 60 && (await lastTurn().locator(".web-ask-answer .web-ask-caret").count()) === 1, partial);
   check("…an unfinished **bold is not drawn as raw markup", !partial.includes("*"), partial);
-  check("…still no chips and no changes", (await lastTurn().locator(".web-ask-chip, .web-ask-changes").count()) === 0);
+  check("…still no chips and no changes", (await lastTurn().locator(".web-ask-sources-toggle, .web-ask-changes").count()) === 0);
   await input.fill("A second question");
   check("…the box waits while it writes", await panel.getByRole("button", { name: "Send" }).isDisabled());
   await input.fill("");
   await page.screenshot({ path: join(SHOTS, "stream-writing.png") });
   await page.evaluate(() => window.__askStreamRelease());
   await lastTurn().locator(".web-ask-changes").waitFor({ timeout: 10000 });
-  check("done: the line reads 'Peekaboo' again, no Stop", (await lastTurn().locator(".web-ask-who").innerText()).trim() === "Peekaboo" && (await lastTurn().locator(".web-ask-stop, .is-streaming").count()) === 0);
-  check("done: the cited pages only, under the answer (a page read but not cited is gone)", (await lastTurn().locator(".web-ask-chip").allInnerTexts()).join("|") === "Parental leave");
+  // Serenity's quiet drawer (PR 3a) names the helper only while it works, and folds the pages it read.
+  check("done: the helper's line steps aside, no Stop", (await lastTurn().locator(".web-ask-who, .web-ask-stop, .is-streaming").count()) === 0);
+  await lastTurn().locator(".web-ask-sources-toggle").click();
+  check("done: the cited pages only, under the answer (a page read but not cited is gone)", (await lastTurn().locator(".web-ask-sources-list button").allInnerTexts()).join("|") === "Parental leave");
   check("done: no caret left", (await lastTurn().locator(".web-ask-caret").count()) === 0);
   await page.screenshot({ path: join(SHOTS, "stream-done.png") });
 
@@ -344,7 +356,7 @@ try {
   await lastTurn().locator(".web-ask-note", { hasText: "Stopped" }).waitFor({ timeout: 5000 });
   check("Stop ends the request", (await page.evaluate(() => window.__askStream.aborted)) === 1);
   check("…the turn keeps what was written under 'Stopped'", (await lastTurn().locator(".web-ask-answer").innerText()).trim() === keptText && keptText.length > 0, keptText);
-  check("…with no chips, no changes, no Stop", (await lastTurn().locator(".web-ask-chip, .web-ask-changes, .web-ask-stop").count()) === 0);
+  check("…with no chips, no changes, no Stop", (await lastTurn().locator(".web-ask-sources-toggle, .web-ask-changes, .web-ask-stop").count()) === 0);
   await page.evaluate(() => window.__askStreamRelease());
   const before = asks.length;
   await input.fill("And after a stop?");
@@ -381,11 +393,11 @@ try {
   const overflowing = await log.evaluate((el) => el.scrollHeight > el.clientHeight + 200);
   check("a long answer writes past the list's height", overflowing);
   check("…and its newest text stays in view while the reader is at the end", (await caretInView()) === true);
-  await lastTurn().locator(".web-ask-chip").waitFor({ timeout: 20000 });
+  await lastTurn().locator(".web-ask-sources-toggle").waitFor({ timeout: 20000 });
   const chipInView = () =>
     page.evaluate(() => {
       const l = document.querySelector('.web-drawer[data-tab="ask"] .web-ask-log').getBoundingClientRect();
-      const c = [...document.querySelectorAll('.web-drawer[data-tab="ask"] .web-ask-turn')].pop().querySelector(".web-ask-chip").getBoundingClientRect();
+      const c = [...document.querySelectorAll('.web-drawer[data-tab="ask"] .web-ask-turn')].pop().querySelector(".web-ask-sources-toggle").getBoundingClientRect();
       return c.bottom <= l.bottom + 1 && c.top >= l.top - 1;
     });
   await page.waitForTimeout(150);
@@ -398,7 +410,7 @@ try {
   const parked = await log.evaluate((el) => el.scrollTop);
   await lastTurn().locator(".web-ask-answer", { hasText: "Line 32" }).waitFor({ timeout: 20000 });
   check("a reader who scrolled up is not pulled down while it writes", Math.abs((await log.evaluate((el) => el.scrollTop)) - parked) < 2 && (await caretInView()) === false);
-  await lastTurn().locator(".web-ask-chip").waitFor({ timeout: 20000 });
+  await lastTurn().locator(".web-ask-sources-toggle").waitFor({ timeout: 20000 });
   await page.waitForTimeout(150);
   check("…nor when it is done: still where they were, the chips below (#263 review B)", Math.abs((await log.evaluate((el) => el.scrollTop)) - parked) < 2 && !(await chipInView()));
   // Before the first word (#263 review B, third pass): an error or Stop while it still says "reading"
@@ -439,7 +451,7 @@ try {
   await page.evaluate(() => Object.assign(window.__askStream, { errorAfter: null, plain: true }));
   await input.fill("One more, in one piece.");
   await input.press("Enter");
-  await lastTurn().locator(".web-ask-chip").waitFor({ timeout: 20000 });
+  await lastTurn().locator(".web-ask-sources-toggle").waitFor({ timeout: 20000 });
   await page.waitForTimeout(150);
   check("…and at the end when a plain JSON answer lands, its chips in view", (await logAtEnd()) && (await chipInView()));
   await page.evaluate(() => Object.assign(window.__askStream, { plain: false }));
@@ -470,7 +482,7 @@ try {
   check("renamed, the line reads 'Ziggy · reading 1 page'", (await lastTurn().locator(".web-ask-who").innerText()).replace(/\s+/g, " ").includes("Ziggy · reading 1 page"));
   await page.evaluate(() => window.__askStreamRelease());
   await lastTurn().locator(".web-ask-changes").waitFor({ timeout: 10000 });
-  check("…and plain 'Ziggy' once done", (await lastTurn().locator(".web-ask-who").innerText()).trim() === "Ziggy");
+  check("…and the line steps aside once done", (await lastTurn().locator(".web-ask-who").count()) === 0);
   check("the default name is put back", (await helperPut("Peekaboo")) === 200);
 
   // The three states at 1280 and 390 px, light and dark, for the parity list.

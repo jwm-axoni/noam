@@ -154,6 +154,14 @@ function watch(page, label) {
   return page;
 }
 
+/** The pages the last answer in `scope` read, by name: Serenity's quiet Ask folds them into one "N sources" line. */
+async function sourceNames(scope) {
+  const sources = scope.locator(".web-ask-sources").last();
+  const toggle = sources.locator(".web-ask-sources-toggle");
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  return (await sources.locator(".web-ask-sources-list > li").allInnerTexts()).map((s) => s.trim());
+}
+
 /** The scripted answers, keyed by what was asked. */
 function scriptedAnswer(body, ctx) {
   const q = body.question;
@@ -472,7 +480,8 @@ try {
   check("the action sent its prompt with the open page", asks[0]?.docId === remote && asks[0]?.vaultId === vault.id && asks[0]?.question.includes('related to "Remote work"') && !asks[0]?.since);
   check("the bubble shows the action's label", (await card.locator(".web-ask-question").innerText()) === "Find related pages");
   check("the related pages are links in the answer", (await card.locator(".web-ask-answer .web-ask-link").allInnerTexts()).join("|") === "Working hours|Expense reimbursement|Get a laptop");
-  check("…and chips for the other pages it read", (await card.locator(".web-ask-chip").allInnerTexts()).join("|") === "Working hours|Expense reimbursement|Get a laptop");
+  // Serenity (the default) folds the pages it read into one "N sources" line (PR 3a).
+  check("…and one folded line for the pages it read", (await sourceNames(card)).join("|") === "Remote work · this page|Working hours|Expense reimbursement|Get a laptop");
   await page.waitForFunction(() => document.querySelector(".web-page-ask-card svg.ask-mascot")?.getAttribute("data-state") === "idle", null, { timeout: 4000 });
   check("…and settles back to idle", true);
   await page.mouse.move(400, 400);
@@ -534,7 +543,7 @@ try {
     await card.locator(`[data-action="${id}"]`).click();
     await card.locator(DONE_ANSWER).waitFor({ timeout: 10000 });
     check(`the ${id} action sends its prompt`, asks.at(-1).question.includes(needle) && asks.at(-1).docId === remote);
-    if (id === "check") check("the check's answer cites the approved page", (await card.locator(".web-ask-chip").allInnerTexts()).join("|") === "Expense reimbursement");
+    if (id === "check") check("the check's answer cites the approved page", (await sourceNames(card)).join("|") === "Remote work · this page|Expense reimbursement");
   }
   await card.getByRole("button", { name: "Start over" }).click();
   await box.fill("Who can work remotely?");
@@ -707,11 +716,13 @@ try {
       await release(sp, "writing");
       await sc.locator('[data-ask-status="writing"]').waitFor({ timeout: 10000 });
       await sc.locator(".web-ask-answer", { hasText: "11:00" }).waitFor({ timeout: 5000 });
-      check(`${tag}: then "writing" with Stop, the text so far and no chips`, (await sc.locator(".web-ask-stop").count()) === 1 && (await sc.locator(".web-ask-chip").count()) === 0);
+      check(`${tag}: then "writing" with Stop, the text so far and no chips`, (await sc.locator(".web-ask-stop").count()) === 1 && (await sc.locator(".web-ask-chip, .web-ask-sources-toggle").count()) === 0);
       await sp.screenshot({ path: join(SHOTS, `built-card-${tag}-writing.png`) });
       await release(sp);
       await sc.locator(DONE_ANSWER).waitFor({ timeout: 10000 });
-      check(`${tag}: done is today's turn: the line reads Peekaboo, the chips under the answer`, (await sc.locator(".web-ask-who").innerText()).trim() === "Peekaboo" && (await sc.locator(".web-ask-chip").allInnerTexts()).join("|") === "Working hours");
+      // Serenity's quiet card (PR 3a): the helper's line steps aside once it has answered, and the pages fold.
+      await sc.locator(".web-ask-sources-toggle").click();
+      check(`${tag}: done is today's turn: the helper's line steps aside, the pages it read under the answer`, (await sc.locator(".web-ask-who").count()) === 0 && (await sc.locator(".web-ask-sources-list button").allInnerTexts()).join("|") === "Working hours");
       await sp.screenshot({ path: join(SHOTS, `built-card-${tag}-done.png`) });
       check(`${tag}: no horizontal scroll`, await noOverflow(sp));
       await sctx.close();
@@ -738,7 +749,7 @@ try {
   const kept = (await rLast().locator(".web-ask-answer").innerText()).trim();
   await rc.getByRole("button", { name: "Stop the answer" }).click();
   await rLast().locator(".web-ask-note", { hasText: "Stopped" }).waitFor({ timeout: 5000 });
-  check("Stop in the card keeps the text, marked Stopped, with no chips", (await rLast().locator(".web-ask-answer").innerText()).trim() === kept && (await rc.locator(".web-ask-chip, .web-ask-stop").count()) === 0, kept);
+  check("Stop in the card keeps the text, marked Stopped, with no chips", (await rLast().locator(".web-ask-answer").innerText()).trim() === kept && (await rc.locator(".web-ask-sources-toggle, .web-ask-stop").count()) === 0, kept);
   check("…and ended the request", (await rp1.evaluate(() => window.__askStream.aborted)) === 1);
   check("…and Start over is offered again", await rc.getByRole("button", { name: "Start over" }).isEnabled());
 
@@ -769,7 +780,7 @@ try {
   await rc.locator(DONE_ANSWER).waitFor({ timeout: 10000 });
   check(
     "closing the card mid-answer does not stop it: reopened, the whole answer is there, as on the JSON path",
-    (await rc.locator(DONE_ANSWER).innerText()).includes("Working hours") && (await rp1.evaluate(() => window.__askStream.aborted)) === 2 && (await rc.locator(".web-ask-chip").count()) === 1,
+    (await rc.locator(DONE_ANSWER).innerText()).includes("Working hours") && (await rp1.evaluate(() => window.__askStream.aborted)) === 2 && (await rc.locator(".web-ask-sources-toggle").count()) === 1,
   );
 
   // A long answer keeps its newest text in view in the card's list.
@@ -786,11 +797,11 @@ try {
   });
   check("the card's list follows a long answer's newest text", cardFollow.overflow > 200 && cardFollow.inView === true, JSON.stringify(cardFollow));
   // At the end when it settles: the chips come into view (#263 review B).
-  await rLast().locator(".web-ask-chip").waitFor({ timeout: 20000 });
+  await rLast().locator(".web-ask-sources-toggle").waitFor({ timeout: 20000 });
   const chipInView = async () =>
     rp1.evaluate(() => {
       const l = document.querySelector(".web-page-ask-log").getBoundingClientRect();
-      const c = [...document.querySelectorAll(".web-page-ask-log .web-ask-turn")].pop().querySelector(".web-ask-chip").getBoundingClientRect();
+      const c = [...document.querySelectorAll(".web-page-ask-log .web-ask-turn")].pop().querySelector(".web-ask-sources-toggle").getBoundingClientRect();
       return c.bottom <= l.bottom + 1 && c.top >= l.top - 1;
     });
   await rp1.waitForTimeout(150);
@@ -802,7 +813,7 @@ try {
   await rLast().locator(".web-ask-answer", { hasText: "Line 18" }).waitFor({ timeout: 20000 });
   const cardLog = rc.locator(".web-page-ask-log");
   const cardParked = await cardLog.evaluate((el) => (el.scrollTop = Math.max(0, el.scrollTop - 400)));
-  await rLast().locator(".web-ask-chip").waitFor({ timeout: 20000 });
+  await rLast().locator(".web-ask-sources-toggle").waitFor({ timeout: 20000 });
   await rp1.waitForTimeout(150);
   const cardAfter = await cardLog.evaluate((el) => el.scrollTop);
   check("a reader who scrolled up stays where they were when the answer is done", Math.abs(cardAfter - cardParked) < 2 && !(await chipInView()), JSON.stringify({ cardParked, cardAfter }));
