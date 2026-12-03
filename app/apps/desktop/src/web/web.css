@@ -18923,3 +18923,302 @@ form.web-kbhome-card.is-add {
 .web-ask-chip .web-ask-chip-verified svg {
   color: var(--verified-ink);
 }
+
+/* ---- Serenity (PR 3b, picked option 2 "Quiet column"; option 3 "Peek sheet" below 700 px) ----
+   docs/design/serenity-refresh/. The Inbox and every page list sit on the page's paper: no cards and
+   no strips, hairlines between rows, the row in hand a soft fill with an ink edge (never violet: violet
+   is for Ask and links). A row is its name and time, then ONE line: the reason (Inbox) or the start of
+   the page (lists). The Inbox's actions are words, the main one sapphire, shown on the selected,
+   hovered or focused row and always on touch. Every other colour theme keeps the column as it was. */
+/* The quiet words on a row (its time, an old name, a group's heading): between the tertiary and
+   secondary greys, as the Ask pill's placeholder (PR 3a). The tertiary grey alone is 4.0:1 in dark on
+   the selected row's fill. */
+:root[data-theme-preset="serenity"] {
+  --list-quiet-ink: color-mix(in srgb, var(--text-tertiary) 55%, var(--text-secondary));
+}
+:root[data-theme-preset="serenity"] .web-list-when,
+:root[data-theme-preset="serenity"] .web-inbox-when,
+:root[data-theme-preset="serenity"] .web-inbox-reason s,
+:root[data-theme-preset="serenity"] .web-list-group-head {
+  color: var(--list-quiet-ink);
+}
+:root[data-theme-preset="serenity"] .web-list-item,
+:root[data-theme-preset="serenity"] .web-inbox-row {
+  gap: 3px;
+  padding: 11px 18px 11px 16px;
+  border-left: 2px solid transparent;
+}
+:root[data-theme-preset="serenity"] .web-inbox-row:hover,
+:root[data-theme-preset="serenity"] .web-list-item:hover {
+  background: var(--bg-hover);
+}
+:root[data-theme-preset="serenity"] .web-inbox-row.is-selected,
+:root[data-theme-preset="serenity"] .web-list-item.is-selected {
+  border-left-color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
+/* Page lists: icon, name, the shield and the time on the first line; the page's first words under it. */
+:root[data-theme-preset="serenity"] .web-list-title {
+  font-size: 13.5px;
+}
+:root[data-theme-preset="serenity"] .web-list-col .web-list-shield {
+  margin-left: 0;
+}
+:root[data-theme-preset="serenity"] .web-list-when.is-top {
+  flex: none;
+  margin-left: auto;
+  padding-left: 8px;
+  font-weight: 400;
+}
+:root[data-theme-preset="serenity"] .web-list-excerpt,
+:root[data-theme-preset="serenity"] .web-list-foot {
+  padding-left: 24px;
+}
+:root[data-theme-preset="serenity"] .web-list-excerpt {
+  display: block;
+  overflow: hidden;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-theme-preset="serenity"] .web-list-foot {
+  margin-top: 3px;
+}
+/* Status, when View switches it on, in the palette's own state colours (as the byline's chips, PR 3a):
+   the shared pills' ochre on cream is 4.2:1 here. */
+:root[data-theme-preset="serenity"] .web-list-pill.is-review,
+:root[data-theme-preset="serenity"] .web-list-pill.is-draft {
+  background: var(--state-review-bg);
+  color: var(--text-secondary);
+}
+:root[data-theme-preset="serenity"] .web-list-pill.is-stale {
+  background: var(--state-waiting-bg);
+  color: var(--state-waiting-ink);
+}
+
+/* The Inbox: its tabs belong to its header, and the hairline is under them. */
+:root[data-theme-preset="serenity"] .web-inbox-col .web-list-head {
+  border-bottom: 0;
+}
+:root[data-theme-preset="serenity"] .web-inbox-open:hover .web-inbox-name {
+  text-decoration: none;
+}
+:root[data-theme-preset="serenity"] .web-inbox-tabs {
+  display: flex;
+  flex: none;
+  gap: 18px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+:root[data-theme-preset="serenity"] .web-inbox-tabs::-webkit-scrollbar {
+  display: none;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col .web-review-chip.web-inbox-tab {
+  height: 34px;
+  margin-bottom: -1px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  box-shadow: inset 0 -2px 0 transparent;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col .web-review-chip.web-inbox-tab:hover {
+  color: var(--text-primary);
+}
+:root[data-theme-preset="serenity"] .web-inbox-col .web-review-chip.web-inbox-tab.is-active {
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--text-primary);
+}
+:root[data-theme-preset="serenity"] .web-inbox-tab .web-inbox-tab-count {
+  margin-left: 2px;
+  color: var(--text-tertiary);
+  font-weight: 400;
+  opacity: 1;
+}
+:root[data-theme-preset="serenity"] .web-inbox-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+:root[data-theme-preset="serenity"] .web-inbox-open {
+  gap: 3px;
+}
+:root[data-theme-preset="serenity"] .web-inbox-name {
+  font-size: 13.5px;
+}
+:root[data-theme-preset="serenity"] .web-inbox-reason {
+  display: block;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-theme-preset="serenity"] .web-inbox-reason strong {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+/* The actions: words on the row in hand, nothing on the others. */
+:root[data-theme-preset="serenity"] .web-inbox-strip {
+  display: none;
+  min-height: 0;
+  margin-top: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 12.5px;
+}
+:root[data-theme-preset="serenity"] .web-inbox-row:is(:hover, :focus-within, .is-selected, .is-held) .web-inbox-strip {
+  display: flex;
+}
+:root[data-theme-preset="serenity"] .web-inbox-strip.is-confirming .web-inbox-strip-text {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+:root[data-theme-preset="serenity"] .web-inbox-strip-actions {
+  gap: 16px;
+  margin-left: 0;
+}
+:root[data-theme-preset="serenity"] .web-inbox-strip.is-confirming .web-inbox-strip-actions {
+  margin-left: 6px;
+}
+:root[data-theme-preset="serenity"] .web-btn.web-inbox-btn {
+  gap: 3px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+:root[data-theme-preset="serenity"] .web-btn.web-inbox-btn:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+:root[data-theme-preset="serenity"] .web-btn.web-inbox-btn.is-main {
+  color: var(--verified-ink);
+  font-weight: 600;
+}
+:root[data-theme-preset="serenity"] .web-btn.web-inbox-btn:focus-visible {
+  outline-offset: 2px;
+}
+/* Touch has no hover: the actions are always there. */
+@media (hover: none), (pointer: coarse) {
+  :root[data-theme-preset="serenity"] .web-inbox-strip {
+    display: flex;
+  }
+}
+
+/* Phone width: every control a finger lands on is 40 px or more. */
+@media (max-width: 700px) {
+  :root[data-theme-preset="serenity"] .web-list-col .web-list-head .web-icon-btn {
+    flex: none;
+    width: 40px;
+    height: 40px;
+  }
+  /* Six 40 px buttons and the list's name share 390 px: the buttons sit side by side, no gaps. */
+  :root[data-theme-preset="serenity"] .web-list-col .web-list-head {
+    gap: 4px;
+    padding-right: 4px;
+    padding-left: 6px;
+  }
+  :root[data-theme-preset="serenity"] .web-list-col .web-list-tools {
+    gap: 0;
+  }
+  :root[data-theme-preset="serenity"] .web-list-col .web-list-sortbtn {
+    justify-content: center;
+    min-width: 40px;
+    height: 40px;
+  }
+  /* With finger-sized buttons the sort is its icon alone (its name stays in its label and tooltip),
+     so the list's name keeps the room. */
+  :root[data-theme-preset="serenity"] .web-list-col .web-list-sortbtn span {
+    display: none;
+  }
+  /* A long name ("Knowledge base") beside six finger-sized buttons: the count gives way, the name never does. */
+  :root[data-theme-preset="serenity"] .web-list-head.is-long > .web-list-count {
+    display: none;
+  }
+  :root[data-theme-preset="serenity"] .web-list-col .web-list-group-head,
+  :root[data-theme-preset="serenity"] .web-list-col .web-list-more .web-btn,
+  :root[data-theme-preset="serenity"] .web-list-col .web-list-quiet .web-btn {
+    min-height: 40px;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-col .web-review-chip.web-inbox-tab {
+    min-width: 40px;
+    height: 40px;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-strip {
+    margin-top: 2px;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-strip-actions {
+    gap: 6px;
+    margin-left: -8px;
+  }
+  :root[data-theme-preset="serenity"] .web-btn.web-inbox-btn {
+    justify-content: center;
+    min-width: 40px;
+    height: 40px;
+    padding: 0 8px;
+  }
+  /* Over an open page the Inbox is a bottom sheet (option 3): the page stays in view above it,
+     dimmed, and a tap there, the handle or Escape puts it away. */
+  :root[data-theme-preset="serenity"] .web-workspace.inbox-sheet .web-inbox-col.is-sheet {
+    display: flex;
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 72;
+    max-height: min(78vh, calc(100% - 96px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-right: 0;
+    border-radius: 16px 16px 0 0;
+    background: var(--bg-surface);
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.16);
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-col.is-sheet .web-list-head {
+    display: none;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 72;
+    background: rgba(20, 18, 24, 0.22);
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-handle {
+    display: flex;
+    flex: none;
+    align-items: center;
+    align-self: center;
+    justify-content: center;
+    width: 120px;
+    height: 40px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    cursor: pointer;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-handle span {
+    width: 36px;
+    height: 4px;
+    border-radius: 3px;
+    background: var(--border-strong);
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-handle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+}
