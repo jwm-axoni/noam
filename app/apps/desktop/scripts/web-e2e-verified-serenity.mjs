@@ -620,7 +620,7 @@ try {
   };
   let low = await placed();
   check("eight sections low in the drawer: the popover ends above the box and leaves its foot clickable", low.sections === 8 && low.top >= 8 && low.bottom <= low.boxTop && low.lockFree, JSON.stringify(low));
-  await page.screenshot({ path: join(SHOTS, "verified-ask-many-sections-1280-light.png") });
+  await page.screenshot({ path: join(SHOTS, "verified-sections-low-1280-light.png") });
   await page.mouse.move(640, 700);
   await pop.waitFor({ state: "detached", timeout: 5000 });
   await page.setViewportSize({ width: 1280, height: 460 });

@@ -445,7 +445,7 @@ The tooltip, the floating card with a source's sections, the phone sheet, and su
 
 A source with eight sections low in the drawer: its popover ends above the box you type in (review round 1):
 
-![Eight sections low in the drawer, 1280 light](./proof/verified-ask-many-sections-1280-light.png)
+![Eight sections low in the drawer, 1280 light](./proof/verified-sections-low-1280-light.png)
 
 The box under a selection, answered:
 
