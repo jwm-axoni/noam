@@ -67,17 +67,24 @@ export function sourceName(c: Pick<AskCitation, "title" | "relPath">): string {
   return noteLabel(c.relPath ?? "") || c.title || "A page";
 }
 
-/** The popover's head: the page (rail, card) or "Sections used" with the page beside it (Home, whose card already names it). */
+/**
+ * Where a source is drawn: a chip (rail, card), a card on Home, or a name in
+ * the quiet drawer's folded sources list (Serenity), which names the page but
+ * not whether its text was approved.
+ */
+export type SourceShape = "chip" | "card" | "name";
+
+/** The popover's head: the page (a chip) or "Sections used" with the page beside it (a card or a name, which already show it). */
 export function sectionsHead(
-  where: "chip" | "card",
+  where: SourceShape,
   c: Pick<AskCitation, "title" | "relPath" | "approved">,
 ): { name: string; approved: boolean; aside: string | null } {
-  if (where === "card") return { name: "Sections used", approved: false, aside: sourceName(c) };
+  if (where !== "chip") return { name: "Sections used", approved: false, aside: sourceName(c) };
   return { name: sourceName(c), approved: c.approved, aside: placeOf(c.relPath) };
 }
 
 /** The popover's foot line, or null (Home's cards already say whether the text was approved). */
-export function sectionsFoot(where: "chip" | "card", approved: boolean): string | null {
+export function sectionsFoot(where: SourceShape, approved: boolean): string | null {
   if (where === "card") return null;
   return approved ? "Approved version · click a section to jump there" : "Click a section to jump there";
 }

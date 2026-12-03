@@ -17,7 +17,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type M
 import { createPortal } from "react-dom";
 import { sha256Text } from "../lib/workflows/packages/bytes";
 import { ASK_MAX_QUESTION_CHARS, planAskEdits, statusMessage } from "./askModel";
-import { AnswerText, CitedChips, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
+import { AnswerSourcesView, AnswerText, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
 import { inSourceSections } from "./AskSources";
 import { threadKey } from "./askThreads";
 import { resolveWikilink } from "./links";
@@ -280,7 +280,7 @@ export function SelectionAsk({
   };
 
   const label = request?.label ?? turn?.label ?? "";
-  const others = turn?.reply ? turn.reply.citations.filter((c) => c.docId !== docId) : [];
+  const cited = turn?.reply?.citations ?? [];
   const asking = !!turn && (turn.state === "asking" || outcome === null || outcome.kind === "asking");
   const showCompose = ready && !tooLong && !gone && (!turn || outcome?.kind === "answer" || outcome?.kind === "failed");
 
@@ -379,7 +379,7 @@ export function SelectionAsk({
     body = (
       <>
         {bar(["keep", "discard", "retry"])}
-        <CitedChips label="Used" citations={others} onOpenNote={onOpenNote} />
+        <AnswerSourcesView label="Used" citations={cited} docId={docId} onOpenNote={onOpenNote} />
       </>
     );
   } else if (outcome?.kind === "tracked" || outcome?.kind === "stale") {
@@ -399,7 +399,7 @@ export function SelectionAsk({
           <AnswerText text={turn.reply.answer} onOpen={openTarget} />
         </div>
         {outcome.note && <p className="sel-ask-note muted">{outcome.note}</p>}
-        <CitedChips label="Used" citations={others} onOpenNote={onOpenNote} />
+        <AnswerSourcesView label="Used" citations={cited} docId={docId} onOpenNote={onOpenNote} />
       </>
     );
   } else {

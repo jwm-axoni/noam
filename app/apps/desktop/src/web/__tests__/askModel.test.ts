@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  answerSources,
   applyOps,
   applyRefusal,
   askErrorMessage,
+  askPlaceholder,
+  askWhoShown,
   boldParts,
   historyFor,
   planAskEdits,
+  quietAsk,
   statusMessage,
   suggestionDiff,
+  type AskCitation,
   type AskSuggestion,
   type AskTurn,
 } from "../askModel";
@@ -120,6 +125,49 @@ describe("messages", () => {
     expect(statusMessage({ configured: false, model: null, allowed: false })).toMatch(/isn't set up/);
     expect(statusMessage({ configured: true, model: "m", allowed: false })).toMatch(/AI rules/);
     expect(statusMessage({ configured: true, model: "m", allowed: true })).toBeNull();
+  });
+});
+
+describe("the quiet drawer (Serenity)", () => {
+  const cite = (docId: string, title: string): AskCitation => ({ docId, title, relPath: `HR/${title}.md`, revision: "r", approved: true });
+  const open = cite("d-open", "Remote work");
+  const a = cite("d-a", "Working from home");
+  const b = cite("d-b", "Get a laptop");
+
+  it("is Serenity's alone", () => {
+    expect(quietAsk("serenity")).toBe(true);
+    for (const p of ["graphite", "noam", "paper-ink", "minimal", "black", null]) expect(quietAsk(p)).toBe(false);
+  });
+
+  it("folds every page the answer read into one line, the open page first and once", () => {
+    const view = answerSources([a, open, b, a], "d-open", true);
+    expect(view).toEqual({
+      layout: "folded",
+      label: "3 sources",
+      sources: [
+        { citation: open, here: true },
+        { citation: a, here: false },
+        { citation: b, here: false },
+      ],
+    });
+    expect(answerSources([open], "d-open", true)).toMatchObject({ label: "1 source", sources: [{ citation: open, here: true }] });
+    expect(answerSources([a, b], null, true)).toMatchObject({ label: "2 sources", sources: [{ here: false }, { here: false }] });
+    expect(answerSources([], "d-open", true)).toBeNull();
+  });
+
+  it("keeps every other theme's chips: the other pages only, as before", () => {
+    expect(answerSources([open, a, b], "d-open", false)).toEqual({ layout: "chips", citations: [a, b] });
+    expect(answerSources([open], "d-open", false)).toBeNull();
+  });
+
+  it("keeps the pill's placeholder to one line, and names a CLI on this Mac but not the company's Claude", () => {
+    expect(askPlaceholder(true, true)).toBe("Ask about this page…");
+    expect(askPlaceholder(true, false)).toBe("Ask about this page or ask for an edit…");
+    expect(askPlaceholder(false, true)).toBe("Ask about this workspace…");
+    expect(askPlaceholder(false, false)).toBe("Ask about this workspace…");
+    expect(askWhoShown(undefined, true)).toBe(false);
+    expect(askWhoShown("Claude Code", true)).toBe(true);
+    expect(askWhoShown(undefined, false)).toBe(true);
   });
 });
 

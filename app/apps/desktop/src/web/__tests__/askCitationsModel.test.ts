@@ -66,6 +66,12 @@ describe("how a source reads", () => {
     expect(sectionsFoot("card", true)).toBeNull();
   });
 
+  it("gives a name in the quiet drawer's sources Home's head and the chip's foot (the name shows no approval)", () => {
+    expect(sectionsHead("name", cite)).toEqual({ name: "Sections used", approved: false, aside: "Remote work" });
+    expect(sectionsFoot("name", true)).toBe("Approved version · click a section to jump there");
+    expect(sectionsFoot("name", false)).toBe("Click a section to jump there");
+  });
+
   it("gives Home's cards their sections", () => {
     const [card] = sourceCards([cite], []);
     expect(card.sections.map((s) => s.label)).toEqual(["Working from another country", "Equipment › Shipping", OPENING_SECTION]);

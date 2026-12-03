@@ -207,6 +207,59 @@ export function statusMessage(status: AskStatus | null): string | null {
   return null;
 }
 
+// ---- The quiet drawer (Serenity refresh PR 3a, picked option B) ----
+
+/** Whether a colour theme draws the quiet Ask: Serenity only; every other theme keeps the Ask as it was. */
+export function quietAsk(preset: string | null): boolean {
+  return preset === "serenity";
+}
+
+/** One page an answer read, in the quiet drawer's folded list. */
+export interface AnswerSource {
+  citation: AskCitation;
+  /** The page the ask is on: named, never a link (it is already open). */
+  here: boolean;
+}
+
+export type AnswerSources =
+  | { layout: "folded"; label: string; sources: AnswerSource[] }
+  | { layout: "chips"; citations: AskCitation[] };
+
+/**
+ * How an answer lists the pages it read, or null when there is nothing to
+ * list. Quiet: one folded "N sources" line that opens to every page by name,
+ * the open page first (as the picked drawer draws it). Otherwise: chips for
+ * the OTHER pages only, exactly as before.
+ */
+export function answerSources(citations: readonly AskCitation[], docId: string | null, quiet: boolean): AnswerSources | null {
+  if (!quiet) {
+    const others = citations.filter((c) => c.docId !== docId);
+    return others.length > 0 ? { layout: "chips", citations: others } : null;
+  }
+  const seen = new Set<string>();
+  const here: AnswerSource[] = [];
+  const rest: AnswerSource[] = [];
+  for (const c of citations) {
+    if (seen.has(c.docId)) continue;
+    seen.add(c.docId);
+    (c.docId === docId ? here : rest).push({ citation: c, here: c.docId === docId });
+  }
+  const sources = [...here, ...rest];
+  if (sources.length === 0) return null;
+  return { layout: "folded", label: sources.length === 1 ? "1 source" : `${sources.length} sources`, sources };
+}
+
+/** The rail's box. The quiet pill keeps to one line, so it leaves "or ask for an edit" to the note above it. */
+export function askPlaceholder(onPage: boolean, quiet: boolean): string {
+  if (!onPage) return "Ask about this workspace…";
+  return quiet ? "Ask about this page…" : "Ask about this page or ask for an edit…";
+}
+
+/** Whether a turn names who answered: always, except the company's Claude in the quiet drawer (a CLI on this Mac is still named). */
+export function askWhoShown(who: string | undefined, quiet: boolean): boolean {
+  return !quiet || !!who;
+}
+
 /** `**bold**` in an answer, the one emphasis drawn; everything else stays text. */
 export function boldParts(text: string): { text: string; bold: boolean }[] {
   const out: { text: string; bold: boolean }[] = [];
