@@ -806,6 +806,30 @@ try {
   await rp1.waitForTimeout(150);
   const cardAfter = await cardLog.evaluate((el) => el.scrollTop);
   check("a reader who scrolled up stays where they were when the answer is done", Math.abs(cardAfter - cardParked) < 2 && !(await chipInView()), JSON.stringify({ cardParked, cardAfter }));
+  // Before the first word (#263 review B, third pass): an error or Stop while it still says "reading".
+  const cardReading = async (q) => {
+    await rbox.fill(q);
+    await rbox.press("Enter");
+    await rLast().locator(".web-ask-who", { hasText: "reading" }).waitFor({ timeout: 10000 });
+    await rp1.waitForTimeout(100);
+    await cardLog.evaluate((el) => (el.scrollTop = 0));
+    await rp1.waitForTimeout(100);
+  };
+  await rp1.evaluate(() => Object.assign(window.__askStream, { gate: "reading", errorAfter: 0 }));
+  await cardReading("Once more, then fail before a word");
+  await rp1.evaluate(() => window.__askStreamRelease());
+  await rLast().locator(".web-ask-error").waitFor({ timeout: 10000 });
+  await rp1.waitForTimeout(150);
+  const cardAfterError = await cardLog.evaluate((el) => el.scrollTop);
+  check("the card: a reader who scrolled up while it reads stays there when it fails before its first word", cardAfterError < 2, String(cardAfterError));
+  await rp1.evaluate(() => Object.assign(window.__askStream, { gate: "reading", errorAfter: null }));
+  await cardReading("Once more, then stop before a word");
+  await rLast().getByRole("button", { name: "Stop the answer" }).dispatchEvent("click"); // not .click(): that scrolls the button into view first
+  await rLast().locator(".web-ask-note", { hasText: "Stopped" }).waitFor({ timeout: 5000 });
+  await rp1.waitForTimeout(150);
+  const cardAfterStop = await cardLog.evaluate((el) => el.scrollTop);
+  check("…and when they press Stop before its first word", cardAfterStop < 2, String(cardAfterStop));
+  await rp1.evaluate(() => window.__askStreamRelease());
   await rm.close();
 
   // ── Phone ─────────────────────────────────────────────────────────────────

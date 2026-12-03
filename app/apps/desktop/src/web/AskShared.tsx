@@ -340,7 +340,7 @@ function scrollParent(el: HTMLElement): HTMLElement {
  * Keep the newest text of an answer being written in view, only while the
  * reader is at its end (`askStreamModel.ts readerFollows`); someone who
  * scrolled up to read is left where they are. The end is the writing caret
- * under `root`. A new question (`count`) and the panel opening go to `end`;
+ * under `root` (before the first word, `end`). A new question (`count`) and the panel opening go to `end`;
  * when the answer settles (`done`, an error, Stop) the list goes to `end` only
  * for a reader who was at the end (`scrollOnSettle`). Home passes no `end`: its
  * answer does not move the page when it settles. Never animated.
@@ -377,16 +377,20 @@ export function useFollowWriting(
     const go = s ? scrollOnSettle({ following: following.current, lastTop: lastTop.current, nowTop: s.scrollTop }) : true;
     if (go) end?.current?.scrollIntoView?.({ block: "end" });
   }, [end, turnId, last?.state]);
+  // Before the first word there is no caret yet: the list's end marker stands in for it, so a
+  // reader who scrolls up while it reads is known before an error or Stop settles the turn.
+  const asking = last?.state === "asking";
   useLayoutEffect(() => {
     const caret = root.current?.querySelector<HTMLElement>(".web-ask-caret");
-    if (!caret) return;
-    const s = scrollParent(caret);
+    const mark = caret ?? (asking ? end?.current : null);
+    if (!mark) return;
+    const s = scrollParent(mark);
     if (scroller.current !== s) {
       scroller.current = s;
       lastTop.current = null;
       const target: HTMLElement | Window = s === document.scrollingElement ? window : s;
       const onScroll = () => {
-        const c = root.current?.querySelector<HTMLElement>(".web-ask-caret");
+        const c = root.current?.querySelector<HTMLElement>(".web-ask-caret") ?? end?.current;
         if (c) following.current = readerFollows({ endBottom: c.getBoundingClientRect().bottom, viewBottom: view(s) });
         lastTop.current = s.scrollTop;
       };
@@ -394,11 +398,12 @@ export function useFollowWriting(
       target.addEventListener("scroll", onScroll, { passive: true });
       detach.current = () => target.removeEventListener("scroll", onScroll);
     }
+    if (!caret) return;
     following.current = stillFollowing({ following: following.current, lastTop: lastTop.current, nowTop: s.scrollTop });
     const by = followScrollBy({ endBottom: caret.getBoundingClientRect().bottom, viewBottom: view(s), following: following.current });
     if (by > 0) s.scrollTop += by;
     lastTop.current = s.scrollTop;
-  }, [root, text]);
+  }, [root, end, text, asking]);
 }
 
 /**

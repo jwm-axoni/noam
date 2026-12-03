@@ -13,6 +13,7 @@
 //                         until `window.__askStreamRelease()` (for a still screenshot)
 //   errorAfter            send an `error` event after this many deltas, instead of `done`
 //   extraSources          more pages in the `sources` event than the answer cites
+//   plain                 answer in one JSON body, as a server that does not stream does
 //   streamed, aborted     counters the run reads back
 //
 //   import { streamAskAnswers } from "./web-e2e-ask-stream.mjs";
@@ -26,6 +27,7 @@ export async function streamAskAnswers(page) {
       gate: null,
       errorAfter: null,
       extraSources: [],
+      plain: false,
       streamed: 0,
       aborted: 0,
       release: null,
@@ -50,7 +52,7 @@ export async function streamAskAnswers(page) {
       } catch {
         /* not JSON: pass it on */
       }
-      if (!res.ok || !done || typeof done.answer !== "string") {
+      if (!res.ok || !done || typeof done.answer !== "string" || ctl.plain) {
         return new Response(text, { status: res.status, headers: { "content-type": res.headers.get("content-type") ?? "application/json" } });
       }
       ctl.streamed++;

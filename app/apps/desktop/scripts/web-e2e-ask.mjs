@@ -401,6 +401,48 @@ try {
   await lastTurn().locator(".web-ask-chip").waitFor({ timeout: 20000 });
   await page.waitForTimeout(150);
   check("…nor when it is done: still where they were, the chips below (#263 review B)", Math.abs((await log.evaluate((el) => el.scrollTop)) - parked) < 2 && !(await chipInView()));
+  // Before the first word (#263 review B, third pass): an error or Stop while it still says "reading"
+  // leaves a reader who scrolled up where they were, and takes a reader at the end to the end.
+  const logTop = () => log.evaluate((el) => el.scrollTop);
+  const logAtEnd = () => log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 4);
+  const askReading = async (q) => {
+    await input.fill(q);
+    await input.press("Enter");
+    await lastTurn().locator(".web-ask-who", { hasText: "reading" }).waitFor({ timeout: 10000 });
+    await page.waitForTimeout(100);
+  };
+  await page.evaluate(() => Object.assign(window.__askStream, { gate: "reading", errorAfter: 0 }));
+  await askReading("One more, then fail before a word.");
+  await log.evaluate((el) => (el.scrollTop = 0));
+  await page.waitForTimeout(100);
+  await page.evaluate(() => window.__askStreamRelease());
+  await lastTurn().locator(".web-ask-error").waitFor({ timeout: 10000 });
+  await page.waitForTimeout(150);
+  const afterError = await logTop();
+  check("a reader who scrolled up while it reads stays there when it fails before its first word", afterError < 2, String(afterError));
+  await page.evaluate(() => Object.assign(window.__askStream, { gate: "reading", errorAfter: null }));
+  await askReading("One more, then stop before a word.");
+  await log.evaluate((el) => (el.scrollTop = 0));
+  await page.waitForTimeout(100);
+  await lastTurn().getByRole("button", { name: "Stop the answer" }).dispatchEvent("click"); // not .click(): that scrolls the button into view first
+  await lastTurn().locator(".web-ask-note", { hasText: "Stopped" }).waitFor({ timeout: 5000 });
+  await page.waitForTimeout(150);
+  const afterStop = await logTop();
+  check("…and when they press Stop before its first word", afterStop < 2, String(afterStop));
+  await page.evaluate(() => window.__askStreamRelease());
+  await page.evaluate(() => Object.assign(window.__askStream, { gate: "reading", errorAfter: 0 }));
+  await askReading("One more, fail, reader at the end.");
+  await page.evaluate(() => window.__askStreamRelease());
+  await lastTurn().locator(".web-ask-error").waitFor({ timeout: 10000 });
+  await page.waitForTimeout(150);
+  check("a reader at the end while it reads is at the end when it fails", await logAtEnd());
+  await page.evaluate(() => Object.assign(window.__askStream, { errorAfter: null, plain: true }));
+  await input.fill("One more, in one piece.");
+  await input.press("Enter");
+  await lastTurn().locator(".web-ask-chip").waitFor({ timeout: 20000 });
+  await page.waitForTimeout(150);
+  check("…and at the end when a plain JSON answer lands, its chips in view", (await logAtEnd()) && (await chipInView()));
+  await page.evaluate(() => Object.assign(window.__askStream, { plain: false }));
   mode = "edit";
   await page.evaluate(() => Object.assign(window.__askStream, { chunkMs: 40, chunkChars: 14 }));
 
