@@ -26,11 +26,16 @@
 //      others links), each link's "Sections used" popover beside it, which
 //      the keyboard opens and Escape closes, and a section that opens its
 //      page; no number badges, no revision ids, no chips; a pill box with a
-//      round send button; suggested changes still drawn and readable;
-//    - the floating card and its phone sheet share the look;
-//    - text at 4.5:1 and the send button at 3:1 against what is really drawn
-//      behind them (the frosted drawer's own layer composited over the page),
-//      light and dark, at the default glass and at Clear;
+//      round send button; suggested changes still drawn and readable; a source
+//      with eight sections low in the drawer keeps its popover above the box
+//      and its foot clickable, shortened (scrolling) in a short window;
+//    - the floating card, its phone sheet and the box under a selection share
+//      the look (the selection box's request as the bubble, its actions after
+//      the answer, the same pill);
+//    - text and an empty box's placeholder at 4.5:1, and the send button at
+//      3:1, against what is really drawn behind them (the frosted drawer's own
+//      layer composited over the page), light and dark, at the default glass
+//      and at Clear;
 //    - 1280 and 390 px, light and dark, whole-screen 2x screenshots, and the
 //      side by side with the picked board.
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
@@ -136,8 +141,9 @@ let exitCode = 0;
  * the page down, a frosted surface's own ::before layer included (the drawer
  * and the top bar carry their glass there). Behind the drawer there is only
  * the page's opaque paper (the note reflows beside it), so a blur of it is the
- * paper itself. Disabled controls and placeholders are left out, as WCAG
- * leaves them out. Also returns the send button's contrast (3:1 for an icon).
+ * paper itself. Disabled controls are left out, as WCAG leaves them out; an
+ * empty box's placeholder is measured, since it is all the box says. Also
+ * returns the send button's contrast (3:1 for an icon).
  */
 const contrastProblems = (page, selector) =>
   page.evaluate((sel) => {
@@ -185,6 +191,7 @@ const contrastProblems = (page, selector) =>
     let checked = 0;
     let min = Infinity;
     let sends = null;
+    const placeholders = [];
     for (const root of document.querySelectorAll(sel)) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       const seen = new Set();
@@ -206,6 +213,18 @@ const contrastProblems = (page, selector) =>
         min = Math.min(min, k);
         if (k < 4.5) out.push(`${k.toFixed(2)}:1 "${n.textContent.trim().slice(0, 40)}" (${el.className || el.tagName})`);
       }
+      // An empty box's placeholder is the only words it shows, so it is measured too (on the box's own fill).
+      for (const box of root.querySelectorAll("textarea[placeholder], input[placeholder]")) {
+        if (box.value || box.disabled || box.getClientRects().length === 0) continue;
+        const fg = parse(getComputedStyle(box, "::placeholder").color);
+        if (!fg) continue;
+        const bg = bgOf(box);
+        const k = ratio(over(fg, bg), bg);
+        checked++;
+        min = Math.min(min, k);
+        placeholders.push(k.toFixed(2));
+        if (k < 4.5) out.push(`${k.toFixed(2)}:1 placeholder "${box.placeholder.slice(0, 40)}"`);
+      }
     }
     // The round send button, when it is on: its arrow on its fill, and its fill on the pill.
     const sendButtons = sel.split(",").map((s) => `${s.trim()} .web-ask-send:not(:disabled)`).join(", ");
@@ -216,10 +235,12 @@ const contrastProblems = (page, selector) =>
       sends = `send ${arrow.toFixed(2)}:1 arrow, ${edge.toFixed(2)}:1 edge`;
       if (arrow < 3 || edge < 3) out.push(`send button ${sends}`);
     }
-    return { out, checked, min: Number.isFinite(min) ? min.toFixed(2) : null, sends };
+    return { out, checked, min: Number.isFinite(min) ? min.toFixed(2) : null, sends, placeholders };
   }, selector);
-/** A contrast result in words, for the log: the lowest text ratio, how many runs, and the send button's. */
-const says = (r) => r.out.join(" | ") || `lowest ${r.min}:1 over ${r.checked} runs${r.sends ? `; ${r.sends}` : ""}`;
+/** A contrast result in words, for the log: the lowest text ratio, how many runs, the placeholders' and the send button's. */
+const says = (r) =>
+  r.out.join(" | ") ||
+  `lowest ${r.min}:1 over ${r.checked} runs${r.placeholders.length ? `; placeholder ${r.placeholders.join(", ")}:1` : ""}${r.sends ? `; ${r.sends}` : ""}`;
 
 const setTheme = (page, mode) => page.evaluate((m) => document.documentElement.setAttribute("data-theme", m), mode);
 
@@ -297,6 +318,16 @@ try {
     { docId: ids.expense, title: "Expense reimbursement", relPath: paths.expense, revision: "c03e9b7f21", approved: false, headingPath: null, blockId: null, passages: [] },
   ];
   const REVISIONS = citations.map((c) => c.revision);
+  // Eight sections of one page (the five it has and three that are gone): a popover taller than the room left.
+  const eight = {
+    ...citations[1],
+    passages: [
+      ...["The short version", "Agreeing your days", "Equipment", "Working from another country", "While you're at home"].map((h) =>
+        sec("Working from home", [h], sectionText(published, h)),
+      ),
+      ...["Desk booking", "Internet allowance", "Travel to the office"].map((h) => ({ headingPath: `Working from home › ${h}`, blockId: null, excerpt: `${h} is described here in a few words.` })),
+    ],
+  };
   const asks = [];
   async function answerAskRoutes(page) {
     await page.route("**/api/orgs/*/ask/status", (route) => route.fulfill({ json: { configured: true, model: MODEL, allowed: true } }));
@@ -322,10 +353,36 @@ try {
           answer:
             "Yes, for up to **20 working days** a year. Tell the People team two weeks before you go, and see [[Working from home]] for the rest.",
           model: MODEL,
-          citations,
+          citations: /every section/.test(body.question) ? [eight] : citations,
         },
       });
     });
+  }
+  /** Select `text` in the open note with the mouse (as web-e2e-select-ask.mjs does). */
+  async function selectText(pg, text) {
+    const r = await pg.evaluate((needle) => {
+      const root = document.querySelector(".editor-host .cm-content");
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const i = n.data.indexOf(needle);
+        if (i === -1) continue;
+        n.parentElement.scrollIntoView({ block: "center" });
+        const range = document.createRange();
+        range.setStart(n, i);
+        range.setEnd(n, i + needle.length);
+        const rects = [...range.getClientRects()];
+        const a = rects[0];
+        const b = rects[rects.length - 1];
+        return { x1: a.left + 1, y1: a.top + a.height / 2, x2: b.right - 1, y2: b.top + b.height / 2 };
+      }
+      return null;
+    }, text);
+    if (!r) throw new Error(`text not on screen: ${text}`);
+    await pg.mouse.move(r.x1, r.y1);
+    await pg.mouse.down();
+    await pg.mouse.move((r.x1 + r.x2) / 2, r.y2, { steps: 4 });
+    await pg.mouse.move(r.x2, r.y2, { steps: 4 });
+    await pg.mouse.up();
   }
   const noteUrl = (id) => `${ORIGIN}/v/demo-vault/n/${id}`;
   async function openNote(page, id, needle) {
@@ -533,6 +590,47 @@ try {
   const lp = await layoutProblems(page, "changes");
   check("…and the layout check is clean", lp.length === 0, lp.join(" | "));
 
+  // A source with eight sections, low in the drawer: its popover stays above the box you type in and its foot.
+  await input.fill("Tell me about every section of working from home.");
+  await input.press("Enter");
+  await panel.locator(".web-ask-answer").nth(3).waitFor({ timeout: 15000 });
+  const lowTurn = panel.locator(".web-ask-turn").last();
+  await lowTurn.locator(".web-ask-sources-toggle").click();
+  const placed = async () => {
+    await lowTurn.locator(".web-ask-source", { hasText: "Working from home" }).hover();
+    await pop.waitFor({ timeout: 5000 });
+    await page.waitForTimeout(150);
+    return page.evaluate(() => {
+      const p = document.querySelector(".web-ask-secs.is-pop");
+      const r = p.getBoundingClientRect();
+      const list = p.querySelector(".web-ask-secs-list");
+      const box = document.querySelector('.web-drawer[data-tab="ask"] .web-ask-compose').getBoundingClientRect();
+      const lock = document.querySelector('.web-drawer[data-tab="ask"] .web-ask-foot svg').getBoundingClientRect();
+      const atLock = document.elementFromPoint(lock.left + lock.width / 2, lock.top + lock.height / 2);
+      return {
+        top: Math.round(r.top),
+        bottom: Math.round(r.bottom),
+        boxTop: Math.round(box.top),
+        lockFree: !!atLock?.closest(".web-ask-foot"),
+        sections: p.querySelectorAll(".web-ask-sec").length,
+        scrolls: list.scrollHeight > list.clientHeight + 1,
+        maxHeight: p.style.maxHeight || null,
+      };
+    });
+  };
+  let low = await placed();
+  check("eight sections low in the drawer: the popover ends above the box and leaves its foot clickable", low.sections === 8 && low.top >= 8 && low.bottom <= low.boxTop && low.lockFree, JSON.stringify(low));
+  await page.screenshot({ path: join(SHOTS, "verified-ask-many-sections-1280-light.png") });
+  await page.mouse.move(640, 700);
+  await pop.waitFor({ state: "detached", timeout: 5000 });
+  await page.setViewportSize({ width: 1280, height: 460 });
+  await page.waitForTimeout(300);
+  low = await placed();
+  check("…and in a short window it is shortened above the box, its sections scrolling", !!low.maxHeight && low.top >= 8 && low.bottom <= low.boxTop && low.scrolls && low.lockFree, JSON.stringify(low));
+  await page.mouse.move(640, 300);
+  await pop.waitFor({ state: "detached", timeout: 5000 });
+  await page.setViewportSize({ width: 1280, height: 800 });
+
   // Glass at Clear: the most see-through drawer still reads.
   await page.evaluate(() => localStorage.setItem("noam.glass", "100"));
   for (const mode of ["light", "dark"]) {
@@ -611,12 +709,81 @@ try {
   await card.locator(".web-ask-sources-toggle").click();
   check("the floating card: bubble, plain answer, folded sources, pill", (await card.locator(".web-ask-sources-list > li").count()) === 3 && (await card.locator(".web-ask-who, .web-ask-chip").count()) === 0 &&
     (await card.locator(".web-ask-compose").evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) >= 18)));
+  for (const mode of ["dark", "light"]) {
+    await setTheme(page, mode);
+    await page.waitForTimeout(150);
+    c = await contrastProblems(page, ".web-page-ask-card");
+    check(`the floating card, ${mode}: every text run and the empty box's placeholder are 4.5:1`, c.out.length === 0 && c.placeholders.length === 1, says(c));
+  }
   await card.locator(".web-ask-source", { hasText: "Working from home" }).hover();
   await pop.waitFor({ timeout: 5000 });
   check("…and its names keep the sections popover", (await pop.locator(".web-ask-secs-head").innerText()).includes("Sections used"));
   await page.mouse.move(400, 500);
   await page.screenshot({ path: join(SHOTS, "verified-card-1280-light.png") });
   await page.keyboard.press("Escape");
+
+  // ── The box under a selection: the same bubble and pill ──────────────────
+  await openNote(page, ids.remote, "IT ships a laptop");
+  if (await panel.isVisible()) await page.locator(".web-drawer-close").click();
+  await selectText(page, "Submit receipts within 30 days through the expense tool.");
+  const toolbar = page.locator(".cm-comment-toolbar");
+  await toolbar.waitFor({ timeout: 5000 });
+  await toolbar.getByRole("button", { name: "Ask" }).click();
+  const sel = page.locator(".sel-ask");
+  await sel.waitFor({ timeout: 5000 });
+  const selPill = await sel.locator(".sel-ask-compose").evaluate((el) => ({
+    h: Math.round(el.getBoundingClientRect().height),
+    radius: parseFloat(getComputedStyle(el).borderTopLeftRadius),
+    sparkle: getComputedStyle(el.querySelector(":scope > svg")).display,
+    send: getComputedStyle(el.querySelector(".web-ask-send")).borderRadius,
+  }));
+  check("the selection box: the same 40 px pill with a round send button", selPill.h === 40 && selPill.radius >= 18 && selPill.sparkle === "none" && selPill.send === "50%", JSON.stringify(selPill));
+  for (const mode of ["dark", "light"]) {
+    await setTheme(page, mode);
+    await page.waitForTimeout(150);
+    c = await contrastProblems(page, ".sel-ask");
+    check(`the selection box, ${mode}: its text and the empty box's placeholder are 4.5:1`, c.out.length === 0 && c.placeholders.length === 1, says(c));
+  }
+  await sel.getByRole("textbox", { name: "Ask about the selection" }).fill("Who approves this?");
+  await sel.getByRole("textbox", { name: "Ask about the selection" }).press("Enter");
+  await page.locator('.sel-ask[data-state="answer"]').waitFor({ timeout: 15000 });
+  const selShape = await sel.evaluate((box) => {
+    const b = box.getBoundingClientRect();
+    const q = box.querySelector(".sel-ask-question");
+    const qr = q?.getBoundingClientRect();
+    const answer = box.querySelector(".sel-ask-answer").getBoundingClientRect();
+    const actions = box.querySelector(".sel-ask-actions").getBoundingClientRect();
+    return {
+      question: q?.textContent ?? null,
+      bubbleRight: qr ? Math.round(b.right - qr.right) : null,
+      bubbleLeft: qr ? Math.round(qr.left - b.left) : null,
+      fill: q ? getComputedStyle(q).backgroundColor : null,
+      label: box.querySelectorAll(".sel-ask-label").length,
+      actionsAfterAnswer: actions.top >= answer.bottom - 1,
+      buttons: [...box.querySelectorAll(".sel-ask-actions button")].map((x) => x.textContent.trim()),
+    };
+  });
+  check(
+    "…the question is the drawer's bubble on the right, and Try again / Done follow the answer",
+    selShape.question === "Who approves this?" && selShape.bubbleRight <= 12 && selShape.bubbleLeft > 20 && selShape.fill !== "rgba(0, 0, 0, 0)" && selShape.label === 0 && selShape.actionsAfterAnswer && selShape.buttons.join("|") === "Try again|Done",
+    JSON.stringify(selShape),
+  );
+  await sel.locator(".web-ask-sources-toggle").click();
+  check("…its sources the folded line, opened to the names", (await sel.locator(".web-ask-sources-list > li").count()) === 3);
+  c = await contrastProblems(page, ".sel-ask");
+  check("…at 4.5:1", c.out.length === 0, says(c));
+  await sel.evaluate((el) => el.scrollIntoView({ block: "end" }));
+  await page.mouse.move(900, 250);
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: join(SHOTS, "verified-selection-1280-light.png") });
+  await setTheme(page, "dark");
+  await page.waitForTimeout(150);
+  c = await contrastProblems(page, ".sel-ask");
+  check("…and in dark", c.out.length === 0, says(c));
+  await page.screenshot({ path: join(SHOTS, "verified-selection-1280-dark.png") });
+  await setTheme(page, "light");
+  await page.keyboard.press("Escape");
+  await sel.waitFor({ state: "detached", timeout: 5000 });
 
   // A section opens its page there.
   if (!(await panel.isVisible())) await page.locator('[data-drawer-toggle="ask"]').click();

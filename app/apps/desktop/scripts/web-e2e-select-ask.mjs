@@ -387,7 +387,8 @@ try {
   check("the note is unchanged in the editor before Keep", (await docText(page)) === original);
   await page.waitForTimeout(800);
   check("…and on the server", (await serverRevision(page, remote)) === originalRev);
-  check("the bar: the request, Keep, Discard and Try again", (await box.locator(".sel-ask-label-text").innerText()) === "Rewrite clearer" && (await box.getByRole("button", { name: "Keep" }).count()) === 1 && (await box.getByRole("button", { name: "Discard" }).count()) === 1 && (await box.getByRole("button", { name: "Try again" }).count()) === 1);
+  // Serenity (the default) draws the request as the drawer's bubble, the actions after it (PR 3a).
+  check("the bar: the request, Keep, Discard and Try again", (await box.locator(".sel-ask-question").innerText()) === "Rewrite clearer" && (await box.getByRole("button", { name: "Keep" }).count()) === 1 && (await box.getByRole("button", { name: "Discard" }).count()) === 1 && (await box.getByRole("button", { name: "Try again" }).count()) === 1);
   // Serenity (the default) folds the Used row into one "N sources" line that opens to the names (PR 3a).
   check("…and its sources, the approved one a link", (await box.locator(".web-ask-sources-toggle").innerText()).trim() === "2 sources" && (await sourceNames(box)).join("|") === "Remote work · this page|Expense reimbursement" && (await box.locator(".web-ask-sources-list button").allInnerTexts()).join("|") === "Expense reimbursement");
   const boxNow = await box.boundingBox();
@@ -552,6 +553,7 @@ try {
   check("a typed question is sent as typed, with the selection", asks.at(-1).question === "Who approves this?" && asks.at(-1).selection === SEL);
   check("the answer shows in the box", (await b2.locator(".sel-ask-answer").innerText()).includes("Your manager approves the claim") && (await b2.locator(".web-ask-link").innerText()) === "Expense reimbursement");
   check("…with its sources and no Keep", (await b2.locator(".web-ask-sources-toggle").innerText()).trim() === "2 sources" && (await b2.getByRole("button", { name: "Keep" }).count()) === 0);
+  check("…which open to the pages by name, the open page first", (await sourceNames(b2)).join("|") === "Remote work · this page|Expense reimbursement" && (await b2.locator(".web-ask-sources-list button").allInnerTexts()).join("|") === "Expense reimbursement");
   check("…and the note is untouched", (await docText(page)) === baseline);
   await page.mouse.move(900, 700);
   await page.screenshot({ path: join(SHOTS, "05-plain-answer-1280.png") });
