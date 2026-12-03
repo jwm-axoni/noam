@@ -15,6 +15,7 @@ import { AskMascot } from "./AskMascot";
 import { useHelperPrefs } from "./HelperPrefs";
 import { helperBubbleText, helperGreeting, helperPlaceholder } from "./helperModel";
 import { AskTurnView, SelectionQuote, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
+import { inSourceSections } from "./AskSources";
 import { threadBusy, threadKey } from "./askThreads";
 import { resolveWikilink } from "./links";
 import type { LiveEditHandle } from "./LiveNote";
@@ -161,7 +162,7 @@ export function PageAsk({
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
-      if (cardRef.current?.contains(target) || pillRef.current?.contains(target)) return;
+      if (cardRef.current?.contains(target) || pillRef.current?.contains(target) || inSourceSections(target, cardRef.current)) return;
       onOpenChange(false);
     };
     // Capture: the card is on top, so its Esc wins over the drawer's.

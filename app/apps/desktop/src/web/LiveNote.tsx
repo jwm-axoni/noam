@@ -15,6 +15,7 @@ import {
   setActiveEditorOutlineHandle,
   type EditorOutlineHandle,
 } from "../lib/editor/outline";
+import { sectionJump } from "../lib/editor/sectionJump";
 import { commentRange, commentsExtension, DRAFT_COMMENT_ID, setCommentRanges, type CommentRange } from "../lib/editor/comments";
 import {
   askBox,
@@ -843,6 +844,7 @@ export function LiveNote({
             askExt,
             changeMarksField,
             changeMarksListener,
+            sectionJump(docId),
             EditorView.updateListener.of((u) => {
               if (!u.selectionSet && !u.docChanged && !u.focusChanged) return;
               const line = u.state.doc.lineAt(u.state.selection.main.head).number;
@@ -905,7 +907,7 @@ export function LiveNote({
         ...links,
         header,
         viewMode: { mode: "reading", compartment: presentation },
-        extraExtensions: [outlineListener, commentsExt, commentsListener, askExt, changeMarksField],
+        extraExtensions: [outlineListener, commentsExt, commentsListener, askExt, changeMarksField, sectionJump(docId)],
       }),
       parent: host,
     });

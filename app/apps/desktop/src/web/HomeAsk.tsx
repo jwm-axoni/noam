@@ -27,6 +27,8 @@ import {
   type SourceCard,
 } from "./homeAskModel";
 import { ICON } from "./WebChrome";
+import { sectionsFoot, sectionsHead } from "./askCitationsModel";
+import { openAtSection, useSourceSections } from "./AskSources";
 
 const NO_STATUSES: Record<string, LiveApproval> = {};
 
@@ -284,26 +286,44 @@ function Sources({ cards, onOpen }: { cards: readonly SourceCard[]; onOpen: (doc
       <h3>{sourcesHeading(cards.length)}</h3>
       <ol>
         {cards.map((c) => (
-          <li key={c.docId}>
-            <button type="button" className="web-home-ask-card" onClick={() => onOpen(c.docId)}>
-              <span className="web-home-ask-card-n" aria-hidden="true">
-                {c.n}
-              </span>
-              <span className="web-home-ask-card-body">
-                <span className="web-home-ask-card-title" title={c.title}>
-                  {c.title}
-                </span>
-                {c.place && <span className="web-home-ask-card-place">{c.place}</span>}
-              </span>
-              <span className={`web-home-ask-card-badge is-${c.badge.tone}`}>
-                {c.badge.tone === "approved" && SHIELD_FILLED}
-                {c.badge.label}
-              </span>
-            </button>
-          </li>
+          <SourceCardItem key={c.docId} card={c} onOpen={onOpen} />
         ))}
       </ol>
       <p className="web-home-ask-foot">{SOURCES_FOOT}</p>
     </aside>
+  );
+}
+
+/** One source card: as before, plus the sections the answer used beside it (hover, focus) or under it (a tap). */
+function SourceCardItem({ card: c, onOpen }: { card: SourceCard; onOpen: (docId: string) => void }) {
+  const s = useSourceSections({
+    sections: c.sections,
+    head: sectionsHead("card", { title: c.title, approved: false }),
+    foot: sectionsFoot("card", false),
+    side: "left",
+    label: `Sections of ${c.title} the answer used`,
+    onTop: () => onOpen(c.docId),
+    onSection: (target) => openAtSection(c.docId, target, onOpen),
+  });
+  return (
+    <li>
+      <button type="button" className={`web-home-ask-card${s.open ? " is-open" : ""}`} {...s.triggerProps}>
+        <span className="web-home-ask-card-n" aria-hidden="true">
+          {c.n}
+        </span>
+        <span className="web-home-ask-card-body">
+          <span className="web-home-ask-card-title" title={c.title}>
+            {c.title}
+          </span>
+          {c.place && <span className="web-home-ask-card-place">{c.place}</span>}
+        </span>
+        <span className={`web-home-ask-card-badge is-${c.badge.tone}`}>
+          {c.badge.tone === "approved" && SHIELD_FILLED}
+          {c.badge.label}
+        </span>
+      </button>
+      {s.inline}
+      {s.popover}
+    </li>
   );
 }

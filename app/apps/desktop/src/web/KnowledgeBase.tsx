@@ -7,6 +7,7 @@
 // server (`GET /api/notes/:docId/kb`, `POST …/kb/review`, the approvals POST)
 // decides who may see and do what. A reader is only ever sent the published text.
 
+import { sectionJump } from "../lib/editor/sectionJump";
 import { SHIELD_FILLED } from "./VerifiedShield";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -364,6 +365,7 @@ function outlineSourceFor(view: EditorView): OutlineSource {
 export function KbPublishedDoc({
   api,
   vaultId,
+  docId,
   path,
   title,
   content,
@@ -374,6 +376,8 @@ export function KbPublishedDoc({
 }: {
   api: ApiClient;
   vaultId: string;
+  /** The page, so an Ask citation's section can be jumped to on this side too (`sectionJump`). */
+  docId: string;
   /** The page's path, which its relative image links resolve against. */
   path: string;
   title: string;
@@ -423,6 +427,7 @@ export function KbPublishedDoc({
           else if (action.kind === "note") ctx.current.onOpenNote(action.docId);
         },
         viewMode: { mode: "reading", compartment: new Compartment() },
+        extraExtensions: [sectionJump(docId)],
       }),
       parent: host.current,
     });
@@ -432,7 +437,7 @@ export function KbPublishedDoc({
       ctx.current.onOutline(null);
       view.destroy();
     };
-  }, [content, assets, assetsVersion]);
+  }, [content, assets, assetsVersion, docId]);
   // The Properties side panel reads a page's properties off an editor. The drawn view holds
   // the body only, so the published properties go in a second view that is never drawn,
   // never bound and never editable: the panel shows them and offers no change.

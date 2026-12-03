@@ -17,6 +17,10 @@
       "types": "./src/chunks.d.ts",
       "default": "./src/chunks.js"
     },
+    "./excerpt": {
+      "types": "./src/excerpt.d.ts",
+      "default": "./src/excerpt.js"
+    },
     "./covers": {
       "types": "./src/covers.d.ts",
       "default": "./src/covers.js"

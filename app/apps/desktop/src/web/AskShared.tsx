@@ -32,6 +32,8 @@ import type { LiveEditHandle } from "./LiveNote";
 import { ICON } from "./WebChrome";
 import type { AskBackend } from "../lib/ask/backend";
 import { ASK_WITH_NAMES, localAskError, runLocalAsk, type LocalAskAgent } from "./localAskModel";
+import { citedSections, sectionsFoot, sectionsHead, sourceName } from "./askCitationsModel";
+import { openAtSection, useSourceSections } from "./AskSources";
 
 export type AskStatusLoad = { orgId: string; value: AskStatus | null; failed?: boolean };
 
@@ -287,18 +289,60 @@ export function CitedChips({
     <p className="web-ask-cited">
       <span className="muted">{label}</span>
       {citations.map((c) => (
-        <button
-          key={c.docId}
-          type="button"
-          className="web-ask-chip"
-          title={c.approved ? "Approved version" : undefined}
-          onClick={() => onOpenNote(c.docId)}
-        >
-          {c.approved && <span className="web-ask-chip-verified">{SHIELD_FILLED}</span>}
-          {c.title}
-        </button>
+        <CitedChip key={c.docId} citation={c} onOpenNote={onOpenNote} />
       ))}
     </p>
+  );
+}
+
+/** The top of a turn's first row of source chips: a chip's popover opens above every row, never over another chip. */
+const sourcesTop = (chip: HTMLElement) => chip.closest(".web-ask-reply, .sel-ask")?.querySelector(".web-ask-cited")?.getBoundingClientRect().top ?? chip.getBoundingClientRect().top;
+
+/** The rail or the floating card a chip sits in: its popover stays inside it across. */
+const sourcesBox = (chip: HTMLElement) => chip.closest(".web-drawer, .web-page-ask-card")?.getBoundingClientRect() ?? null;
+
+/** The top of the box you type in below a chip's answer (the rail's, the card's, the selection box's). */
+const composerTop = (chip: HTMLElement) =>
+  chip.closest(".web-drawer, .web-page-ask-card, .sel-ask")?.querySelector(".web-ask-compose, .sel-ask-compose")?.getBoundingClientRect().top ?? null;
+
+/**
+ * One source chip. A chip whose answer used sections shows them on hover,
+ * keyboard focus or (below 700 px) a tap, and its click goes to the best one
+ * (`askCitationsModel.ts`); one cited whole opens its page, as before.
+ */
+function CitedChip({ citation: c, onOpenNote }: { citation: AskCitation; onOpenNote: (docId: string) => void }) {
+  const sections = citedSections(c);
+  const s = useSourceSections({
+    sections,
+    head: sectionsHead("chip", c),
+    foot: sectionsFoot("chip", c.approved),
+    side: "above",
+    anchorTop: sourcesTop,
+    within: sourcesBox,
+    floor: composerTop,
+    label: `Sections of ${sourceName(c)} the answer used`,
+    onTop: () => onOpenNote(c.docId),
+    onSection: (target) => openAtSection(c.docId, target, onOpenNote),
+  });
+  return (
+    <>
+      <button
+        type="button"
+        className={`web-ask-chip${s.open ? " is-open" : ""}`}
+        title={c.approved && sections.length === 0 ? "Approved version" : undefined}
+        {...s.triggerProps}
+      >
+        {c.approved && <span className="web-ask-chip-verified">{SHIELD_FILLED}</span>}
+        <span className="web-ask-chip-name">{c.title}</span>
+        {s.open && s.mode === "inline" && (
+          <span className="web-ask-chip-more" aria-hidden="true">
+            ⌃
+          </span>
+        )}
+      </button>
+      {s.inline}
+      {s.popover}
+    </>
   );
 }
 
