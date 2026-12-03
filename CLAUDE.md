@@ -501,6 +501,11 @@ The page goes back to review only when the text really changes (see Verified loc
 for the moment between opening and the verification GET answering. Every decision is in the pure
 `verifiedLockUi` / `verifiedTooltip` / `bylineAuthor` / `editConfirmText` in `verificationModel.ts`. Browser proof:
 `scripts/web-e2e-verified-lock.mjs` (demo seed; 1280 and 390 px, light and dark).
+Under Serenity (PR 3a, picked option C, `docs/design/serenity-refresh/`) the byline is the board's size (13 px, a
+22 px avatar, the owner's name in ink), the soft blue shows only on hover or focus, the tooltip is a light card, the
+other states' chips take the palette's `--state-*` colours, and on a verified page that opens read-only the
+properties row under the title steps aside behind a hairline (the rail's Properties tool keeps them; Edit brings
+the row back). CSS only, in `web.css`. Browser proof: `scripts/web-e2e-verified-serenity.mjs` (demo seed).
 **Your settings** (`/v/:vault/settings/me`, picked option B: one full page, for everyone) is opened by the
 person's name (with a settings icon) at the foot of the sidebar and by the space menu's settings item ("Settings" for
 owners/admins, which goes to General; "Your settings" for everyone else, which comes here; a non-admin on a Vault settings URL is redirected here). Profile saves the name
@@ -638,6 +643,15 @@ sha256 still equals every suggestion's `revision` and the edits still plan (`pla
 with the floating card below. Every decision is in the pure `askModel.ts`. Browser proof:
 `scripts/web-e2e-ask.mjs` (review seed; the browser answers the two Ask routes itself because the run has
 no model key, with suggestions planned against the note's real live revision).
+Under Serenity it is the quiet drawer (PR 3a, picked option B, `docs/design/serenity-refresh/`; `quietAsk`): 280 px
+wide, headed "Ask", the question a soft bubble, the answer plain text with no "Claude" label (a CLI on this Mac is
+still named, `askWhoShown`), and the chips become one folded "N sources" line per answer (`answerSources`,
+`AskShared.tsx FoldedSources`) that opens to every page by name, the open page first as plain text, each other one
+a link with #254's "Sections used" popover beside it (`sectionsHead("name")`). The box is a one-line pill
+(`askPlaceholder`) with a round send button. The floating card, its phone sheet and the box under a selection (its
+request as the bubble, its actions after what came back) share it; every other colour theme keeps the chips. A
+source name's popover opens to its left and stays above the box you type in (`popoverPosition` honours `floor` on
+that side too).
 **Ask about this page** (picked option B1, a floating pill like Notion's, mockups + parity list in
 `docs/design/ask-b/`, `PageAsk.tsx`): on every note (never Home, settings or the inbox) the mascot ALONE floats
 at the bottom right, like Notion's floating head (the owner's call in PR 2): no circle, pill, background,

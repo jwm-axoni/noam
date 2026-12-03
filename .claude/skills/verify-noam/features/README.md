@@ -46,10 +46,10 @@ Each script below is a full journey for its area, kept in step with the picked d
 | Lists, View menu, row menu, filters, types, database pages | `web-e2e-list-header.mjs`, `web-e2e-row-menu.mjs`, `web-e2e-filters.mjs`, `web-e2e-types.mjs`, `web-e2e-database.mjs` | demo |
 | Inbox, reviews | `web-e2e-inbox.mjs` (demo), `web-e2e-review.mjs` (review) | |
 | Knowledge base, sections, its settings | `web-e2e-kb.mjs`, `web-e2e-kb-sections.mjs`, `web-e2e-kb-settings.mjs` | demo |
-| Verification, the verified lock, renames back to review | `web-e2e-verify.mjs` (review + sidebar), `web-e2e-verified-lock.mjs`, `web-e2e-rename-review.mjs` (demo) | |
+| Verification, the verified lock, renames back to review | `web-e2e-verify.mjs` (review + sidebar), `web-e2e-verified-lock.mjs`, `web-e2e-rename-review.mjs`, `web-e2e-verified-serenity.mjs` (Serenity's byline) (demo) | |
 | Page: title, menu, cover, width, properties, relationships, page info, comments, paste, slash menu, export | `web-e2e-page-title.mjs`, `web-e2e-page-menu.mjs`, `web-e2e-cover.mjs`, `web-e2e-width.mjs`, `web-e2e-relations.mjs`, `web-e2e-comments.mjs` (demo); `web-e2e-props.mjs`, `web-e2e-info.mjs`, `web-e2e-paste-blocks.mjs`, `web-e2e-slash.mjs`, `web-e2e-export.mjs` (review) | |
 | Share and star | `web-e2e-share.mjs` | demo |
-| Ask: rail, floating card, selection, helper, on the Mac | `web-e2e-ask.mjs` (review); `web-e2e-page-ask.mjs`, `web-e2e-select-ask.mjs`, `web-e2e-helper.mjs`, `web-e2e-mac-ask.mjs` (demo) | |
+| Ask: rail, floating card, selection, helper, on the Mac | `web-e2e-ask.mjs` (review); `web-e2e-page-ask.mjs`, `web-e2e-select-ask.mjs`, `web-e2e-helper.mjs`, `web-e2e-mac-ask.mjs`, `web-e2e-verified-serenity.mjs` (Serenity's quiet drawer and its folded sources) (demo) | |
 | Settings: yours (Glass too), admin pages, features, governance, connections, system, usage | `web-e2e-settings.mjs`, `web-e2e-settings-admin.mjs`, `web-e2e-features.mjs`, `web-e2e-governance.mjs` (review); `web-e2e-connections.mjs`, `web-e2e-admin-connections.mjs`, `web-e2e-analytics.mjs`, `web-e2e-system.mjs`, `web-e2e-glass.mjs` (demo) | |
 | Automations (factory review) | `web-e2e-factory.mjs` | review |
 | Mac app screens (Tauri stand-in) | `web-e2e-mac-shell.mjs`, `web-e2e-mac-folders.mjs` | demo |

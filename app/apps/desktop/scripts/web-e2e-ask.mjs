@@ -8,7 +8,8 @@
 //    ask: a scripted answer with two suggested changes planned against the
 //    note's real live revision). The note, its sync and the Apply are real.
 // 3. As the owner on "On-call rota": the rail opens Ask on this page; an
-//    answer draws bold and wikilinks, lists the other page it read and two
+//    answer draws bold and wikilinks, lists the pages it read (Serenity's
+//    folded "N sources" line) and two
 //    numbered changes; Apply writes both into the page as one undoable edit
 //    that reaches the server; an Apply after the page moved on is refused and
 //    writes nothing; Reject closes the changes; history goes with the next
@@ -163,7 +164,8 @@ try {
   await page.locator('[data-drawer-toggle="ask"]').click();
   const panel = page.locator('.web-drawer[data-tab="ask"]');
   await panel.waitFor({ timeout: 10000 });
-  check("the rail opens Ask on this page", (await panel.locator(".web-drawer-title").innerText()).includes("on this page"));
+  // Serenity's quiet drawer (PR 3a) heads it "Ask" alone; the box says it is about this page.
+  check("the rail opens Ask on this page", (await panel.locator(".web-drawer-title").innerText()).trim() === "Ask" && (await panel.getByRole("textbox", { name: "Ask about this page" }).count()) === 1);
   check("the footer names the model and the server", (await panel.locator(".web-ask-foot").innerText()).includes("claude-sonnet-5-5"));
 
   // ── An answer with suggested changes ──────────────────────────────────────
@@ -175,7 +177,14 @@ try {
   check("the question shows as the person's bubble", (await panel.locator(".web-ask-question").innerText()).includes("holidays"));
   check("bold in the answer is drawn bold", (await panel.locator(".web-ask-answer strong").innerText()) === "two-week");
   check("a wikilink in the answer is a link", (await panel.locator(".web-ask-link", { hasText: "Parental leave" }).count()) === 1);
-  check("another page it read is listed, the open one is not", (await panel.locator(".web-ask-chip").allInnerTexts()).join("|") === "Parental leave");
+  // Serenity (the default) folds the pages it read into one line that opens to their names (PR 3a).
+  await panel.locator(".web-ask-sources-toggle").click();
+  check(
+    "the pages it read fold into '2 sources', which opens to their names, the open page first and not a link",
+    (await panel.locator(".web-ask-sources-toggle").innerText()).trim() === "2 sources" &&
+      (await panel.locator(".web-ask-sources-list > li").allInnerTexts()).map((s) => s.trim()).join("|") === "On-call rota · this page|Parental leave" &&
+      (await panel.locator(".web-ask-sources-list button").allInnerTexts()).join("|") === "Parental leave",
+  );
   check("three numbered changes, not applied yet", (await panel.locator(".web-ask-change").count()) === 3 && (await panel.locator(".web-ask-pill").innerText()) === "Not applied yet");
   check("a replace shows the old text struck and the new inserted", (await panel.locator(".web-ask-change").nth(1).locator("del").innerText()).includes("two") && (await panel.locator(".web-ask-change").nth(1).locator("ins").innerText()).includes("three"));
   check("nothing in the page changed before Apply", (await editor.innerText()).includes("two-week cycle"));

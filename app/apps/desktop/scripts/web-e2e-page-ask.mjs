@@ -146,6 +146,14 @@ function watch(page, label) {
   return page;
 }
 
+/** The pages the last answer in `scope` read, by name: Serenity's quiet Ask folds them into one "N sources" line. */
+async function sourceNames(scope) {
+  const sources = scope.locator(".web-ask-sources").last();
+  const toggle = sources.locator(".web-ask-sources-toggle");
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  return (await sources.locator(".web-ask-sources-list > li").allInnerTexts()).map((s) => s.trim());
+}
+
 /** The scripted answers, keyed by what was asked. */
 function scriptedAnswer(body, ctx) {
   const q = body.question;
@@ -460,7 +468,8 @@ try {
   check("the action sent its prompt with the open page", asks[0]?.docId === remote && asks[0]?.vaultId === vault.id && asks[0]?.question.includes('related to "Remote work"') && !asks[0]?.since);
   check("the bubble shows the action's label", (await card.locator(".web-ask-question").innerText()) === "Find related pages");
   check("the related pages are links in the answer", (await card.locator(".web-ask-answer .web-ask-link").allInnerTexts()).join("|") === "Working hours|Expense reimbursement|Get a laptop");
-  check("…and chips for the other pages it read", (await card.locator(".web-ask-chip").allInnerTexts()).join("|") === "Working hours|Expense reimbursement|Get a laptop");
+  // Serenity (the default) folds the pages it read into one "N sources" line (PR 3a).
+  check("…and one folded line for the pages it read", (await sourceNames(card)).join("|") === "Remote work · this page|Working hours|Expense reimbursement|Get a laptop");
   await page.waitForFunction(() => document.querySelector(".web-page-ask-card svg.ask-mascot")?.getAttribute("data-state") === "idle", null, { timeout: 4000 });
   check("…and settles back to idle", true);
   await page.mouse.move(400, 400);
@@ -522,7 +531,7 @@ try {
     await card.locator(`[data-action="${id}"]`).click();
     await card.locator(".web-ask-answer").waitFor({ timeout: 10000 });
     check(`the ${id} action sends its prompt`, asks.at(-1).question.includes(needle) && asks.at(-1).docId === remote);
-    if (id === "check") check("the check's answer cites the approved page", (await card.locator(".web-ask-chip").allInnerTexts()).join("|") === "Expense reimbursement");
+    if (id === "check") check("the check's answer cites the approved page", (await sourceNames(card)).join("|") === "Remote work · this page|Expense reimbursement");
   }
   await card.getByRole("button", { name: "Start over" }).click();
   await box.fill("Who can work remotely?");

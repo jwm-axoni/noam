@@ -13,11 +13,11 @@
 // when the text moved on). Every decision is in the pure
 // `./selectionAskModel`.
 
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { sha256Text } from "../lib/workflows/packages/bytes";
 import { ASK_MAX_QUESTION_CHARS, planAskEdits, statusMessage } from "./askModel";
-import { AnswerText, CitedChips, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
+import { AnswerSourcesView, AnswerText, applyAskTurn, useQuietAsk, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
 import { inSourceSections } from "./AskSources";
 import { threadKey } from "./askThreads";
 import { resolveWikilink } from "./links";
@@ -280,16 +280,19 @@ export function SelectionAsk({
   };
 
   const label = request?.label ?? turn?.label ?? "";
-  const others = turn?.reply ? turn.reply.citations.filter((c) => c.docId !== docId) : [];
+  const cited = turn?.reply?.citations ?? [];
   const asking = !!turn && (turn.state === "asking" || outcome === null || outcome.kind === "asking");
   const showCompose = ready && !tooLong && !gone && (!turn || outcome?.kind === "answer" || outcome?.kind === "failed");
 
+  const quiet = useQuietAsk();
   const bar = (actions: SelectionBoxAction[]) => (
     <div className="sel-ask-bar">
-      <span className="sel-ask-label">
-        {ICON.sparkle}
-        <span className="sel-ask-label-text">{label}</span>
-      </span>
+      {!quiet && (
+        <span className="sel-ask-label">
+          {ICON.sparkle}
+          <span className="sel-ask-label-text">{label}</span>
+        </span>
+      )}
       <span className="sel-ask-actions">
         {actions.map((a) =>
           a === "keep" ? (
@@ -314,16 +317,29 @@ export function SelectionAsk({
       </span>
     </div>
   );
+  // Serenity's quiet Ask: the request is the drawer's bubble on top, and the actions follow what came back.
+  const asked = quiet && label ? <p className="web-ask-question sel-ask-question">{label}</p> : null;
+  const framed = (actions: SelectionBoxAction[], content: ReactNode) =>
+    quiet ? (
+      <>
+        {asked}
+        {content}
+        {bar(actions)}
+      </>
+    ) : (
+      <>
+        {bar(actions)}
+        {content}
+      </>
+    );
 
   let body;
   if (gone) {
-    body = (
-      <>
-        {bar(["close"])}
-        <p className="sel-ask-error" role="alert">
-          {gone}
-        </p>
-      </>
+    body = framed(
+      ["close"],
+      <p className="sel-ask-error" role="alert">
+        {gone}
+      </p>,
     );
   } else if (!turn) {
     body = (
@@ -357,7 +373,12 @@ export function SelectionAsk({
       </>
     );
   } else if (asking) {
-    body = (
+    body = quiet ? (
+      <>
+        {asked}
+        <p className="sel-ask-note muted">Thinking…</p>
+      </>
+    ) : (
       <div className="sel-ask-bar">
         <span className="sel-ask-label">
           {ICON.sparkle}
@@ -367,40 +388,31 @@ export function SelectionAsk({
       </div>
     );
   } else if (outcome?.kind === "failed") {
-    body = (
-      <>
-        {bar(["retry", "close"])}
-        <p className="sel-ask-error" role="alert">
-          {outcome.message}
-        </p>
-      </>
+    body = framed(
+      ["retry", "close"],
+      <p className="sel-ask-error" role="alert">
+        {outcome.message}
+      </p>,
     );
   } else if (outcome?.kind === "tracked" && !touched) {
-    body = (
-      <>
-        {bar(["keep", "discard", "retry"])}
-        <CitedChips label="Used" citations={others} onOpenNote={onOpenNote} />
-      </>
-    );
+    body = framed(["keep", "discard", "retry"], <AnswerSourcesView label="Used" citations={cited} docId={docId} onOpenNote={onOpenNote} />);
   } else if (outcome?.kind === "tracked" || outcome?.kind === "stale") {
-    body = (
-      <>
-        {bar(["discard", "retry"])}
-        <p className="sel-ask-error" role="alert">
-          {outcome.kind === "stale" ? outcome.message : STALE_MESSAGE}
-        </p>
-      </>
+    body = framed(
+      ["discard", "retry"],
+      <p className="sel-ask-error" role="alert">
+        {outcome.kind === "stale" ? outcome.message : STALE_MESSAGE}
+      </p>,
     );
   } else if (outcome?.kind === "answer" && turn.reply) {
-    body = (
+    body = framed(
+      ["retry", "close"],
       <>
-        {bar(["retry", "close"])}
         <div className="sel-ask-answer">
           <AnswerText text={turn.reply.answer} onOpen={openTarget} />
         </div>
         {outcome.note && <p className="sel-ask-note muted">{outcome.note}</p>}
-        <CitedChips label="Used" citations={others} onOpenNote={onOpenNote} />
-      </>
+        <AnswerSourcesView label="Used" citations={cited} docId={docId} onOpenNote={onOpenNote} />
+      </>,
     );
   } else {
     body = null;

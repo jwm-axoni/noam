@@ -8,8 +8,8 @@
 // this page" card (`./AskShared`), so "Open in panel" continues its thread.
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject } from "react";
-import { ASK_MAX_QUESTION_CHARS, statusMessage } from "./askModel";
-import { AskTurnView, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
+import { ASK_MAX_QUESTION_CHARS, askPlaceholder, statusMessage } from "./askModel";
+import { AskTurnView, applyAskTurn, useQuietAsk, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
 import { threadBusy, threadKey } from "./askThreads";
 import { askFootText } from "./localAskModel";
 import { resolveWikilink } from "./links";
@@ -43,6 +43,7 @@ export function AskPanel({
 }) {
   const st = status && status.orgId === orgId ? status : null;
   const blocked = st?.value ? statusMessage(st.value) : null;
+  const quiet = useQuietAsk();
 
   const key = threadKey(vaultId, docId);
   const turns = asks.threads[key] ?? [];
@@ -106,7 +107,7 @@ export function AskPanel({
         <textarea
           className="web-ask-input"
           aria-label={docId ? "Ask about this page" : "Ask about this workspace"}
-          placeholder={docId ? "Ask about this page or ask for an edit…" : "Ask about this workspace…"}
+          placeholder={askPlaceholder(!!docId, quiet)}
           value={question}
           maxLength={ASK_MAX_QUESTION_CHARS}
           rows={2}
