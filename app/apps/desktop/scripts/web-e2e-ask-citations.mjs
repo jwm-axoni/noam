@@ -39,6 +39,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { chunkMarkdown } from "../../../packages/contracts/src/chunks.js";
 import { passageExcerpt } from "../../../packages/contracts/src/excerpt.js";
 import { checkLayoutOnScreenshots } from "./web-e2e-layout.mjs";
 
@@ -145,11 +146,9 @@ function watch(page, label) {
   return page;
 }
 
-/** The section of `text` under `heading` (its first paragraph), as the server's chunker would send it. */
+/** The first passage of `text` under `heading`, as the server's chunker sends it. */
 function sectionText(text, heading) {
-  const at = text.indexOf(`\n## ${heading}\n`);
-  const body = text.slice(at + heading.length + 5).replace(/^\n+/, "");
-  return body.split(/\n\n/)[0];
+  return chunkMarkdown(text).chunks.find((c) => c.headingPath.at(-1) === heading).text;
 }
 
 try {

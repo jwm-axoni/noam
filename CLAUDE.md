@@ -751,10 +751,10 @@ press treats only the popover of ITS OWN source as inside (`inSourceSections(tar
 `KbPublishedDoc`) finds the section in THAT view's text with the pure `lib/editor/sectionTarget.ts locateSection`: block
 id first, then the heading trail over `@noam/contracts/blocks` with headings named by the chunker's own `headingText`
 (re-exported by `@noam/contracts/excerpt`), of several such headings the one whose passage the excerpt quotes, else
-nothing and the page stays at its top. It lights the passage only while the whole excerpt (its ellipsis aside) is in
-the section's plain text (`plainLine` of each block, over the whole section) as whole tokens: an uncut excerpt must end
-at a word's end, a cut one start at a word's start (`quoteAt`); inside one long block only the lines it covers are lit.
-It scrolls to the heading, or to the passage when it is more than `SCROLL_TO_PASSAGE_LINES` (12) lines below it, keeps
+nothing and the page stays at its top. It lights a passage only when the server's own functions, run on the page as
+it is now (`chunkMarkdown`, then `passageExcerpt` of each chunk), cut exactly the cited excerpt from a chunk of that
+section, and then lights that chunk's own text; so thematic breaks, block joins and the `plainLine` cap are the same
+on both sides, and a changed digit or word inside the quote lights nothing (#256). It scrolls to the heading, or to the passage when it is more than `SCROLL_TO_PASSAGE_LINES` (12) lines below it, keeps
 it there for `SETTLE_MS` until the reader moves the page, and draws the light as a line decoration that fades; never the
 selection, the text or Yjs. Jumping within the OPEN page is not built (the server sends it whole, so it never has
 sections). Every decision is in the pure `askCitationsModel.ts` and `sectionTarget.ts`. No MCP tool: agents already get

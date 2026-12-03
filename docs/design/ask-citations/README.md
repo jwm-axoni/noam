@@ -20,10 +20,11 @@ Where each decision lives:
   over the shared block parser `@noam/contracts/blocks`. A heading is named by the server chunker's own
   `headingText` (re-exported beside the excerpt in `@noam/contracts/excerpt`), so `## Equipment ##` reads
   `Equipment` on both sides. Of several headings with the same trail, the one whose passage the excerpt quotes
-  wins. The passage is lit only while the whole excerpt (its ellipsis aside) is still the section's text as
-  whole tokens: an excerpt that was not cut must end at a word's end (`$60` never lights `$600`), and one the
-  server cut must start at a word's start. The whole section is searched, so a passage deep in a long list
-  lights too, and the page scrolls to it when it is more than 12 lines below its heading.
+  wins. A passage is lit only when the server's own chunker and `passageExcerpt`, run on the page as it is now,
+  cut exactly the cited excerpt from one of that section's chunks; that chunk's own text is lit. Both ends are
+  bounded that way (`$60…` never lights `$600`, `600 a year.` never lights `1600 a year.`), a thematic break
+  between two paragraphs is dropped on both sides, and a passage deep in a very long list lights too. The page
+  scrolls to the passage when it is more than 12 lines below its heading.
 - The scroll and the light: `lib/editor/sectionJump.ts`, decorations and a scroll only. It is on the live editor,
   the reading view and a knowledge base page's Published side.
 - The drawing: `src/web/AskSources.tsx`, used by `AskShared.tsx` (rail and card chips) and `HomeAsk.tsx` (cards).

@@ -1,7 +1,8 @@
 // A passage as one short line of plain text: what the web Ask shows under a
-// cited section (#204), and what the web matches against the page it opens to
-// light the passage. ONE contract for both sides (the server cuts the excerpt,
-// the web compares the page's text with it), so a change here changes both.
+// cited section (#204), and what the web cuts again from the page it opens to
+// light the passage. ONE contract for both sides (the server cuts the excerpt
+// of a chunk, the web cuts each chunk of the page as it is now and compares the
+// two), so a change here changes both.
 //
 // Markdown markers are dropped, not rendered: links and images keep their
 // text, emphasis, code ticks, list and quote markers, callout types, `^id`
@@ -205,11 +206,4 @@ export function passageExcerpt(markdown, max = EXCERPT_MAX_CHARS) {
   const room = line.slice(0, max - 1);
   const at = room.lastIndexOf(" ");
   return `${(at > max / 2 ? room.slice(0, at) : room).replace(/[\s,;:.–—-]+$/, "")}…`;
-}
-
-/** An excerpt as compared with a page's text: its ellipsis gone. Null for none. */
-export function excerptBody(excerpt) {
-  if (typeof excerpt !== "string") return null;
-  const body = excerpt.replace(/…$/, "").trim();
-  return body ? body : null;
 }
