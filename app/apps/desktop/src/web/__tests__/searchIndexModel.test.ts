@@ -388,6 +388,22 @@ describe("progress", () => {
     expect(vaultRows(passages([vault({ liveChunked: 10 })]), {})[0]).toMatchObject({ name: "This workspace", chip: { text: "Not indexed", tone: "off" } });
   });
 
+  it("a finished backfill reads as indexed only when every page made it (#253)", () => {
+    const done = (extra = {}) => ({ status: "done" as const, total: 210, processed: 210, chunked: 207, failed: 0, lastError: null, startedAt: null, finishedAt: NOW.toISOString(), updatedAt: NOW.toISOString(), ...extra });
+    const withFailures = vaultRows(passages([vault({ liveChunked: 207, backfill: done({ failed: 3, lastError: "chunk_failed:EIO" }) })]), {})[0];
+    expect(withFailures.chip).toEqual({ text: "Failed", tone: "bad" });
+    expect(withFailures.error).toBe("3 pages couldn't be split into passages. Re-index to try them again.");
+    const oneFailure = vaultRows(passages([vault({ backfill: done({ failed: 1, lastError: "chunk_failed" }) })]), {})[0];
+    expect(oneFailure.chip.text).toBe("Failed");
+    expect(oneFailure.error).toBe("1 page couldn't be split into passages. Re-index to try them again.");
+    const incomplete = vaultRows(passages([vault({ liveChunked: 200, backfill: done() })]), {})[0];
+    expect(incomplete.chip).toEqual({ text: "Not indexed", tone: "off" });
+    expect(incomplete.error).toBeNull();
+    const complete = vaultRows(passages([vault({ backfill: done({ chunked: 210 }) })]), {})[0];
+    expect(complete.chip).toEqual({ text: "Indexed", tone: "ok" });
+    expect(complete.error).toBeNull();
+  });
+
   it("says what Re-index did", () => {
     expect(reindexResult(0)).toMatch(/Already indexing/);
     expect(reindexResult(1)).toBe("Re-indexing 1 collection.");
