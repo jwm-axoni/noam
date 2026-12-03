@@ -343,8 +343,12 @@ its phone sheet and the box under a selection.
   violet once there is a question. The board draws it violet while the box is empty.
 - **The foot line stays** ("claude-sonnet-5-5 · runs through <workspace>'s server"): it says where a question goes.
   The board has none.
-- **The selection box's Used row folds too.** The brief says the "Used" chips row goes in Serenity, and that is the
-  selection box's label, so its sources are the same folded line.
+- **The selection box takes the quiet look too.** The brief says the "Used" chips row goes in Serenity, and that is
+  the selection box's label, so its sources are the same folded line. Its request is the drawer's bubble on the
+  right and its box the same pill (review round 1). One part had to move: the request used to share a row with
+  Keep / Discard / Try again / Done at the top of the box, and a bubble on the right leaves that row no room, so in
+  Serenity the actions follow what came back (the sources, an answer or an error), in the DOM as on screen. The
+  sparkle beside the box you type in is dropped there, as the drawer's pill has none.
 - **`[[wikilinks]]` in the answer stay links**: they are the answer's own words (the plan's default). Only numbers
   and revision ids are gone.
 - **The drawer is 280 px**, for the Ask tab only. The board's is about 272 px beside a 49 px rail; ours keeps the
@@ -375,26 +379,32 @@ its phone sheet and the box under a selection.
 | B: "› 2 sources" under each answer, folded | Built: "1 source" or "N sources", folded when the answer lands. Each answer folds on its own. |
 | B: a hairline between turns | Built. |
 | B: opened, the page names as violet links | Built: names are the file name stems, as everywhere. Changed: the open page is first, in plain text (see Decisions). |
-| (#254, after the board) each source's sections | Built: hovering or focusing a name shows "Sections used" with the page beside it, to the left of the name, so the list stays in view; ArrowDown or Enter opens it with focus inside, Escape closes it and returns focus; a section opens the page there. On touch and below 700 px a tap shows the sections under the name. |
+| (#254, after the board) each source's sections | Built: hovering or focusing a name shows "Sections used" with the page beside it, to the left of the name, so the list stays in view; ArrowDown or Enter opens it with focus inside, Escape closes it and returns focus; a section opens the page there. It never reaches the box you type in: low in the drawer it is pulled up, and in a short window it is shortened and its sections scroll (review round 1). On touch and below 700 px a tap shows the sections under the name. |
 | B: no number badges, no revision ids | Built: none in the drawer, the card or the sheet (checked). |
-| B: the pill box "Ask about this page..." with a round violet send button | Built: 40 px tall, 20 px radius, one line where the engine sizes a box to its text (Chromium); a WebKit without `field-sizing` keeps the box's two rows, rounded. The button is off as an outline (see Decisions). |
+| B: the pill box "Ask about this page..." with a round violet send button | Built: 40 px tall, 20 px radius, one line where the engine sizes a box to its text (Chromium); a WebKit without `field-sizing` keeps the box's two rows, rounded. The placeholder is a grey between the secondary and tertiary text colours, so it reads at 4.5:1 or more on the pill (the browser's own grey was 3.4:1 on the dark pill). The button is off as an outline (see Decisions). |
 | B: no foot line | Changed: the foot line stays (see Decisions). |
 | (Not on the board) suggested changes | Kept: the numbered diff, the reasons and Apply / Reject, readable in the narrow drawer; the "Not applied yet" pill wraps under the heading there. |
 | (Not on the board) the floating card and its phone sheet | Built with the same bubble, plain answer, folded sources and pill. |
+| (Not on the board) the box under a selection | Built with the same bubble, folded sources and 40 px pill. Changed: its actions follow what came back instead of sharing the request's row, and the pill has no sparkle (see Decisions). Keep, Discard, Try again and the tracked changes work as before. |
 | (Not on the board) the phone drawer | The drawer covers the screen below 700 px, as before, with the same pieces and 40 px source rows. |
 
 ### Contrast
 
-Every text run is checked at 4.5:1 against what is really drawn behind it: each ancestor's background composited
-down, the frosted drawer's own glass layer included (behind the drawer is only the page's opaque paper, since the
-note reflows beside it). The lowest ratios the browser run measured (`web-e2e-verified-serenity.mjs`):
+Every text run, and an empty box's placeholder, is checked at 4.5:1 against what is really drawn behind it: each
+ancestor's background composited down, the frosted drawer's own glass layer included (behind the drawer is only the
+page's opaque paper, since the note reflows beside it). The lowest ratios the browser run measured
+(`web-e2e-verified-serenity.mjs`):
 
 | Where | Light | Dark |
 |---|---|---|
+| The pill's placeholder (rail, floating card, phone sheet, selection box) | 6.76:1 | 5.70:1 |
+| …the browser's own grey it replaces (review round 1) | 4.61:1 | 3.41:1, failed |
 | The drawer, an answer with its sources open, at the default glass | 5.34:1 | 4.98:1 (with the byline) |
 | The drawer at Clear (glass at 56% light, 70% dark) | 5.38:1 | 4.96:1 |
 | The drawer at 390, with a source's sections open under it | 5.53:1 | 4.69:1 |
+| The floating card at 1280 | 5.53:1 | 4.69:1 |
 | The floating card's phone sheet | 5.53:1 | |
+| The box under a selection, answered | 5.53:1 | 4.69:1 |
 | The "Sections used" popover | 5.53:1 | 4.69:1 |
 | The title, byline and tooltip | 4.63:1 | 4.69:1 (tooltip) |
 | In review / Overdue / Needs a check chips | 7.46 / 6.15 / 5.62:1 | 7.32 / 6.77 / 7.19:1 |
@@ -406,7 +416,7 @@ The dark tooltip sits on `--bg-surface`, not `--bg-elevated`, because the tertia
 
 ### Proof (built, demo workspace, headless Chromium at 2x)
 
-`app/apps/desktop/scripts/web-e2e-verified-serenity.mjs` (90 checks, the layout check clean before every
+`app/apps/desktop/scripts/web-e2e-verified-serenity.mjs` (101 checks, the layout check clean before every
 screenshot). The existing Ask, citations, page Ask, selection Ask, verified lock and Home Ask runs pass too.
 `web-e2e-ask-citations.mjs` now runs in Graphite, since it proves #254's chips, which every theme but Serenity
 draws.
@@ -423,7 +433,7 @@ The verified page with the drawer open, the first answer folded and the second o
 | 390, the drawer | ![](./proof/verified-ask-390-light.png) | ![](./proof/verified-ask-390-dark.png) |
 | 390, the page | ![](./proof/verified-page-390-light.png) | ![](./proof/verified-page-390-dark.png) |
 
-The tooltip, the floating card with a source's sections, the phone sheet and suggested changes in the drawer:
+The tooltip, the floating card with a source's sections, the phone sheet, and suggested changes in the drawer:
 
 ![The byline's tooltip, 1280 light](./proof/verified-byline-tooltip-1280-light.png)
 
@@ -432,6 +442,16 @@ The tooltip, the floating card with a source's sections, the phone sheet and sug
 ![The phone sheet, 390 light](./proof/verified-sheet-390-light.png)
 
 ![Suggested changes in the narrow drawer, 1280 light](./proof/verified-ask-changes-1280-light.png)
+
+A source with eight sections low in the drawer: its popover ends above the box you type in (review round 1):
+
+![Eight sections low in the drawer, 1280 light](./proof/verified-ask-many-sections-1280-light.png)
+
+The box under a selection, answered:
+
+| Light | Dark |
+|---|---|
+| ![](./proof/verified-selection-1280-light.png) | ![](./proof/verified-selection-1280-dark.png) |
 
 The other states' chips:
 

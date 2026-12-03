@@ -648,8 +648,10 @@ wide, headed "Ask", the question a soft bubble, the answer plain text with no "C
 still named, `askWhoShown`), and the chips become one folded "N sources" line per answer (`answerSources`,
 `AskShared.tsx FoldedSources`) that opens to every page by name, the open page first as plain text, each other one
 a link with #254's "Sections used" popover beside it (`sectionsHead("name")`). The box is a one-line pill
-(`askPlaceholder`) with a round send button. The floating card, its phone sheet and the selection box's Used row
-share it; every other colour theme keeps the chips.
+(`askPlaceholder`) with a round send button. The floating card, its phone sheet and the box under a selection (its
+request as the bubble, its actions after what came back) share it; every other colour theme keeps the chips. A
+source name's popover opens to its left and stays above the box you type in (`popoverPosition` honours `floor` on
+that side too).
 **Ask about this page** (picked option B1, a floating pill like Notion's, mockups + parity list in
 `docs/design/ask-b/`, `PageAsk.tsx`): on every note (never Home, settings or the inbox) the mascot ALONE floats
 at the bottom right, like Notion's floating head (the owner's call in PR 2): no circle, pill, background,
