@@ -25,9 +25,15 @@ Where each decision lives:
   as one `plainLine`, joined by spaces. The quote is lit where the server could have cut that excerpt from it:
   starting at a word, and either quoted whole up to a word's end or cut there by the same `cutExcerpt`. So
   `$60…` never lights `$600` and `600 a year.` never lights `1600 a year.`, while a quote whose passage grew
-  since (a paragraph added on the Draft side) or that the Ask's budget shortened still lights. The light covers
-  the lines the quote is on, overlap from the passage before included, and the page scrolls there when it is
-  more than 12 lines below its heading. Only the cited section, or the sections with its heading trail, is read.
+  since (a paragraph added on the Draft side) or that the Ask's budget cut at a space still lights. The light
+  covers the lines the quote is on, overlap from the passage before included, and the page scrolls there when it
+  is more than 12 lines below its heading. Only the cited section, or the sections with its heading trail, is read.
+  Known gaps, each failing safe (the page opens at the heading, nothing lit): a budget cut that fell inside a
+  word or right before punctuation ("Notify Finance" from "Notify Finance, then file the receipt."), since
+  accepting that end would let `$600` light `$600,000`; an excerpt with nothing to search (`…` from a
+  placeholder paragraph); and a quote whose plain text differs from the units' (a `%%` comment across two
+  paragraphs, an overlap that starts inside a link). Already so on `main`: under repeated headings, the first
+  section that holds the quoted words wins.
 - The scroll and the light: `lib/editor/sectionJump.ts`, decorations and a scroll only. It is on the live editor,
   the reading view and a knowledge base page's Published side.
 - The drawing: `src/web/AskSources.tsx`, used by `AskShared.tsx` (rail and card chips) and `HomeAsk.tsx` (cards).

@@ -403,3 +403,30 @@ describe("locateSection, property: every passage the server can cite", () => {
     expect(mutated).toBeGreaterThan(20);
   });
 });
+
+describe("locateSection, review of #259, round 2", () => {
+  const placeholder = "# Notes\n\n## Draft\n\n…\n";
+  const replaced = "# Notes\n\n## Draft\n\nThe real text that replaced the placeholder.\n";
+  const heading = replaced.indexOf("## Draft");
+
+  it("a placeholder paragraph's citation is the bare ellipsis the server cuts", () => {
+    expect(served(placeholder, "Notes")[0].target.excerpt).toBe("…");
+  });
+
+  for (const excerpt of ["…", "", "   ", "?!.,"]) {
+    it(`answers at once, at the heading and unlit, for the excerpt ${JSON.stringify(excerpt)}`, () => {
+      const t0 = performance.now();
+      const spot = locateSection(replaced, { headingPath: "Notes › Draft", blockId: null, excerpt });
+      const opening = locateSection(replaced, { headingPath: "Notes", blockId: null, excerpt });
+      expect(performance.now() - t0).toBeLessThan(50);
+      expect(spot).toEqual({ scrollTo: heading, lit: null });
+      expect(opening).toBeNull();
+    });
+  }
+
+  it("fails safe on a budget cut that fell right before punctuation: `$600` never lights `$600,000`", () => {
+    const page = (body: string) => `# Expenses\n\n## Claims\n\n${body}\n`;
+    expect(locateSection(page("Notify Finance, then file the receipt."), { headingPath: "Expenses › Claims", blockId: null, excerpt: "Notify Finance" })?.lit).toBeNull();
+    expect(locateSection(page("Claims up to $600,000 need a director."), { headingPath: "Expenses › Claims", blockId: null, excerpt: "Claims up to $600" })?.lit).toBeNull();
+  });
+});

@@ -53,23 +53,18 @@ interface Part {
  * reads a passage of it: each unit its chunks are packed from (`sectionUnits`:
  * blocks, or the pieces of an oversized one; thematic breaks left out) as one
  * plain line, joined by spaces, the way `passageExcerpt` reads a chunk's text.
- * A unit is one part, or each of its lines is when they read the same line by
- * line, so a quote lights only the lines it covers.
+ * Each unit is read once; only the units a quote touches are read again, line
+ * by line, to narrow the light (`narrow`).
  */
 function sectionParts(text: string, blocks: readonly Block[], h: number): Part[] {
   return sectionUnits(text, blocks, h).flatMap((u) => {
     const plain = plainLine(u.text);
-    if (!plain) return [];
-    const lines: Part[] = [];
-    let at = u.start;
-    for (const line of text.slice(u.start, u.end).split("\n")) {
-      const p = plainLine(line);
-      if (p) lines.push({ from: at, to: at + line.length, plain: p });
-      at += line.length + 1;
-    }
-    return lines.map((l) => l.plain).join(" ") === plain ? lines : [{ from: u.start, to: u.end, plain }];
+    return plain ? [{ from: u.start, to: u.end, plain }] : [];
   });
 }
+
+/** The excerpt as searched: its ellipsis gone. */
+const searchedText = (excerpt: string) => excerpt.replace(/…$/, "");
 
 /**
  * Where in a section's plain line the server could have cut `excerpt` from,
@@ -79,37 +74,74 @@ function sectionParts(text: string, blocks: readonly Block[], h: number): Part[]
  * ending at the line's end or before a space (`600 a year.` never lights
  * `1600 a year.`, `$60` never `$600`), or be what the same cut makes of the
  * line from there (`…$60…` never lights `$600`). A passage the server sent
- * whole lights on an unchanged page; so does one its budget shortened, and one
- * a later edit grew. Linear: each place the quote occurs costs at most
- * `EXCERPT_MAX_CHARS`.
+ * whole lights on an unchanged page; so does one a later edit grew, and one
+ * the Ask's budget cut at a space. A budget cut that fell inside a word or
+ * right before punctuation lights nothing (`$600` must never light
+ * `$600,000`). An excerpt with nothing to search (`…`, blanks) matches
+ * nowhere. Linear: every step moves past the place before, and each place the
+ * quote occurs costs at most `EXCERPT_MAX_CHARS`.
  */
 function quoteAt(line: string, excerpt: string): number {
-  const body = excerpt.replace(/…$/, "");
-  for (let at = line.indexOf(body); at >= 0; at = line.indexOf(body, at + 1)) {
-    if (at > 0 && line[at - 1] !== " ") continue;
+  const body = searchedText(excerpt);
+  if (!body.trim()) return -1;
+  for (let at = line.indexOf(body); at >= 0; ) {
     const end = at + excerpt.length;
-    if (line.startsWith(excerpt, at) && (end === line.length || line[end] === " ")) return at;
-    if (cutExcerpt(line.slice(at, at + EXCERPT_MAX_CHARS + 1)) === excerpt) return at;
+    const startsWord = at === 0 || line[at - 1] === " ";
+    if (startsWord && line.startsWith(excerpt, at) && (end === line.length || line[end] === " ")) return at;
+    if (startsWord && cutExcerpt(line.slice(at, at + EXCERPT_MAX_CHARS + 1)) === excerpt) return at;
+    const next = line.indexOf(body, at + 1);
+    if (next <= at) break;
+    at = next;
   }
   return -1;
 }
 
-/** The parts the quote covers, from the line it starts on to the line it ends on, or null. */
-function litIn(parts: readonly Part[], excerpt: string): SectionSpot["lit"] {
+/**
+ * The lines of `part` that plain characters [a, b) of it are on, when its
+ * lines read line by line the same as the whole part; else the whole part.
+ */
+function narrow(text: string, part: Part, a: number, b: number): { from: number; to: number } {
+  const lines: Part[] = [];
+  let at = part.from;
+  for (const line of text.slice(part.from, part.to).split("\n")) {
+    const plain = plainLine(line);
+    if (plain) lines.push({ from: at, to: at + line.length, plain });
+    at += line.length + 1;
+  }
+  const t = lines.map((l) => l.plain).join(" ") === part.plain ? touched(lines, a, b) : null;
+  return t ? { from: lines[t.first].from, to: lines[t.last].to } : { from: part.from, to: part.to };
+}
+
+/** The first and last of `parts` (joined by spaces) that plain characters [a, b) touch, each with where it starts. */
+function touched(parts: readonly Part[], a: number, b: number): { first: number; firstAt: number; last: number; lastAt: number } | null {
+  let first = -1;
+  let firstAt = 0;
+  let last = -1;
+  let lastAt = 0;
+  let pos = 0;
+  for (let i = 0; i < parts.length; i++) {
+    if (pos < b && pos + parts[i].plain.length > a) {
+      if (first < 0) [first, firstAt] = [i, pos];
+      [last, lastAt] = [i, pos];
+    }
+    pos += parts[i].plain.length + 1;
+  }
+  return first < 0 ? null : { first, firstAt, last, lastAt };
+}
+
+/** The lines the quote covers, from the line it starts on to the line it ends on, or null. */
+function litIn(text: string, parts: readonly Part[], excerpt: string): SectionSpot["lit"] {
   const at = quoteAt(parts.map((p) => p.plain).join(" "), excerpt);
   if (at < 0) return null;
-  const end = at + excerpt.replace(/…$/, "").length;
-  let from = -1;
-  let to = -1;
-  let pos = 0;
-  for (const p of parts) {
-    if (pos < end && pos + p.plain.length > at) {
-      if (from < 0) from = p.from;
-      to = p.to;
-    }
-    pos += p.plain.length + 1;
-  }
-  return from < 0 ? null : { from, to };
+  const end = at + searchedText(excerpt).length;
+  const hit = touched(parts, at, end);
+  if (!hit) return null;
+  const first = parts[hit.first];
+  const last = parts[hit.last];
+  return {
+    from: narrow(text, first, at - hit.firstAt, first.plain.length).from,
+    to: narrow(text, last, 0, end - hit.lastAt).to,
+  };
 }
 
 /**
@@ -151,7 +183,7 @@ export function locateSection(text: string, target: SectionTarget): SectionSpot 
     if (!excerpt) return null;
     let h = i;
     while (h >= 0 && blocks[h].kind !== "heading") h--;
-    return litIn(sectionParts(text, blocks, h), excerpt);
+    return litIn(text, sectionParts(text, blocks, h), excerpt);
   };
   const atHeading = (h: number, lit: SectionSpot["lit"]): SectionSpot => ({ scrollTo: scrollFor(text, blocks[h].startOffset, lit), lit });
 

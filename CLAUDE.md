@@ -754,7 +754,8 @@ id first, then the heading trail over `@noam/contracts/blocks` with headings nam
 nothing and the page stays at its top. It reads only the candidate section(s) the way the server reads a passage
 (`@noam/contracts/chunks sectionUnits`, each unit one `plainLine`, joined by spaces) and lights the lines where the
 server could have cut the cited excerpt: starting at a word, either quoted whole up to a word's end or cut there by
-the same `cutExcerpt` (#256), so a changed digit or word inside the quote lights nothing. It scrolls to the heading, or to the passage when it is more than `SCROLL_TO_PASSAGE_LINES` (12) lines below it, keeps
+the same `cutExcerpt` (#256), so a changed digit or word inside the quote lights nothing; a budget cut inside a
+word or before punctuation, and an excerpt with nothing to search (`…`), light nothing. It scrolls to the heading, or to the passage when it is more than `SCROLL_TO_PASSAGE_LINES` (12) lines below it, keeps
 it there for `SETTLE_MS` until the reader moves the page, and draws the light as a line decoration that fades; never the
 selection, the text or Yjs. Jumping within the OPEN page is not built (the server sends it whole, so it never has
 sections). Every decision is in the pure `askCitationsModel.ts` and `sectionTarget.ts`. No MCP tool: agents already get
