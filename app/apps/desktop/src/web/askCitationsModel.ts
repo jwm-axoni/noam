@@ -161,12 +161,12 @@ interface Rect {
 /**
  * Where the popover goes, in window pixels. Chips open it ABOVE the chip,
  * over the answer and never over the other chips (below only when there is
- * no room above); Home's cards open it to their LEFT, over the answer
- * (above, then below, when the window is too narrow for that). Always inside
- * the window by 8 px, across inside `bounds` (the rail or the card the chip is
- * in) when it fits there, and above `floor` (the box you type in) when it opens
- * below. With room on neither side it takes the roomier one with a
- * `maxHeight`, so it never covers its own chip.
+ * no room above); Home's cards and the quiet drawer's source names open it to
+ * their LEFT (above, then below, when the window is too narrow for that).
+ * Always inside the window by 8 px, across inside `bounds` (the rail or the
+ * card the chip is in) when it fits there, and with its foot above `floor`
+ * (the box you type in). With no room it is shortened with a `maxHeight` (its
+ * sections scroll), and it never covers its own chip.
  */
 export function popoverPosition(
   anchor: Rect,
@@ -182,9 +182,12 @@ export function popoverPosition(
   const lo = Math.max(m, inside.left + m);
   const hi = Math.min(view.width, inside.right) - pop.width - m;
   const clampX = (x: number) => Math.round(Math.max(lo, Math.min(x, hi)));
-  const clampY = (y: number) => Math.round(Math.max(m, Math.min(y, view.height - pop.height - m)));
   if (side === "left" && anchor.left - gap - pop.width >= m) {
-    return { left: Math.round(anchor.left - gap - pop.width), top: clampY(anchor.top) };
+    // Beside the source, its foot above `floor` too: pulled up to fit, else shortened from the top.
+    const leftOf = Math.round(anchor.left - gap - pop.width);
+    const lowest = Math.min(floor - gap, view.height - m);
+    if (pop.height > lowest - m) return { left: leftOf, top: m, maxHeight: Math.max(0, Math.floor(lowest - m)) };
+    return { left: leftOf, top: Math.round(Math.max(m, Math.min(anchor.top, lowest - pop.height))) };
   }
   const left = clampX(anchor.left);
   // Above the chips, else below them but above the box you type in (`floor`); with room for neither,

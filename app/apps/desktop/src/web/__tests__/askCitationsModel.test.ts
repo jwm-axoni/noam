@@ -128,6 +128,18 @@ describe("popoverPosition", () => {
   it("opens left of a Home card, else above it", () => {
     expect(popoverPosition({ left: 900, right: 1240, top: 300, bottom: 360 }, "left", pop, view)).toEqual({ left: 582, top: 300 });
     expect(popoverPosition({ left: 200, right: 540, top: 300, bottom: 360 }, "left", pop, view)).toEqual({ left: 200, top: 114 });
+    // Low on the page with no box below it: pulled up inside the window, as before.
+    expect(popoverPosition({ left: 900, right: 1240, top: 700, bottom: 760 }, "left", pop, view)).toEqual({ left: 582, top: 612 });
+  });
+  it("beside a name low in the drawer, stays above the box you type in", () => {
+    const name = { left: 988, right: 1120, top: 600, bottom: 618 };
+    // Room above the box (at 720): pulled up so its foot clears it.
+    expect(popoverPosition(name, "left", pop, view, undefined, 720)).toEqual({ left: 670, top: 534 });
+    // Room right where it is: left at the name, as before.
+    expect(popoverPosition({ ...name, top: 300, bottom: 318 }, "left", pop, view, undefined, 720)).toEqual({ left: 670, top: 300 });
+    // Taller than the room above the box: from the top of the window, shortened (its sections scroll).
+    const eight = { width: 312, height: 760 };
+    expect(popoverPosition(name, "left", eight, view, undefined, 720)).toEqual({ left: 670, top: 8, maxHeight: 706 });
   });
 });
 
