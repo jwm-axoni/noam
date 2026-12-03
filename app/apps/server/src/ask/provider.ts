@@ -189,6 +189,15 @@ export function createAnthropicAskProvider(opts: AnthropicAskOptions): AskProvid
         // structured output is not parsed here (no `parse` on the format), so
         // the final message is exactly what `create` would have returned.
         const s = client.messages.stream(params(req), { signal: upstream.signal });
+        // A text block may open with text of its own (`content_block_start`),
+        // which the final message keeps but the SDK's `text` event never
+        // fires for: without it a reply in two blocks loses the second's
+        // first characters and ends in `stream_mismatch` (#262).
+        s.on("streamEvent", (event) => {
+          if (event.type === "content_block_start" && event.content_block.type === "text" && event.content_block.text) {
+            onText(event.content_block.text);
+          }
+        });
         s.on("text", (delta) => onText(delta));
         response = await s.finalMessage();
       } catch (err) {

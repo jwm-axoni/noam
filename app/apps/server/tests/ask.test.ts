@@ -2117,6 +2117,36 @@ describe("web Ask", () => {
       expect((await auditRows(f.org)).at(-1)).toMatchObject({ outcome: "ok", input_tokens: 3, output_tokens: 9 });
     });
 
+    it("a reply in two text blocks streams every character, the second block's opening text too (#262)", async () => {
+      const f = await fixture();
+      // The second block arrives with text already in its content_block_start,
+      // which the final message keeps but the SDK's `text` event never fires for.
+      const twoBlocks = (async () => {
+        const frame = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
+        const sse = [
+          frame("message_start", {
+            message: { id: "msg_2", type: "message", role: "assistant", model: MODEL, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 3, output_tokens: 0 } },
+          }),
+          frame("content_block_start", { index: 0, content_block: { type: "text", text: "" } }),
+          frame("content_block_delta", { index: 0, delta: { type: "text_delta", text: '{"answer":"one ' } }),
+          frame("content_block_stop", { index: 0 }),
+          frame("content_block_start", { index: 1, content_block: { type: "text", text: "two " } }),
+          frame("content_block_delta", { index: 1, delta: { type: "text_delta", text: 'three","cited":[],"suggestions":[]}' } }),
+          frame("content_block_stop", { index: 1 }),
+          frame("message_delta", { delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 9 } }),
+          frame("message_stop", {}),
+        ].join("");
+        return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
+      }) as typeof fetch;
+      const provider = createAnthropicAskProvider({ apiKey: KEY, model: MODEL, fetch: twoBlocks, maxRetries: 0 });
+      const text = await (await streamReq(makeApp({ provider }), f.member, f.org, { question: "launch budget", vaultId: f.vault })).text();
+      const frames = text.split("\n\n").filter(Boolean);
+      const deltas = frames.filter((x) => x.startsWith("event: delta")).map((x) => JSON.parse(x.split("data: ")[1]).text);
+      expect(deltas.join(""), text).toBe("one two three");
+      expect(frames.at(-1)!.startsWith("event: done"), frames.at(-1)).toBe(true);
+      expect(JSON.parse(frames.at(-1)!.split("data: ")[1]).answer).toBe("one two three");
+    });
+
     it("a refusal or a cut-off at the end of the stream is an error event", async () => {
       const f = await fixture();
       const raw = JSON.stringify({ answer: "partial", cited: [], suggestions: [] });
