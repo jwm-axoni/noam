@@ -138,6 +138,24 @@ const one = async (sql, params) => (await db.query(sql, params)).rows[0];
 const sideRow = (page, name) => page.locator(".web-sections .web-side-nav-row").filter({ has: page.locator(".web-sec-label", { hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
 const col = (page) => page.locator(".web-list-col");
 const item = (page, name) => col(page).locator(".web-list-item", { has: page.locator(".web-list-name", { hasText: new RegExp(`^${name}$`) }) });
+/**
+ * Switch "Show on each row" items on in the open list's View menu: the quiet column (Serenity, the
+ * default theme) starts with only Preview text on, so a check that reads chips or states turns them on.
+ */
+async function showOnRows(page, names) {
+  await col(page).getByRole("button", { name: "View", exact: true }).click();
+  const menu = col(page).getByRole("menu", { name: "View" });
+  await menu.waitFor({ timeout: 5000 });
+  for (const n of names) {
+    const sw = menu.getByRole("menuitemcheckbox", { name: n, exact: true });
+    if ((await sw.getAttribute("aria-checked")) !== "true") {
+      await sw.click();
+      await page.waitForTimeout(350);
+    }
+  }
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached", timeout: 5000 });
+}
 const home = (page) => page.locator(".web-kbhome");
 const picker = (page) => page.getByRole("dialog", { name: /^Icon for / });
 const text = async (loc) => (await loc.innerText()).replace(/\s+/g, " ").trim();
@@ -298,6 +316,7 @@ try {
   await sideRow(page, "Policies").click();
   await col(page).locator("h2", { hasText: "Policies" }).waitFor({ timeout: 15000 });
   await item(page, "Working from home").waitFor({ timeout: 15000 });
+  await showOnRows(page, ["Tags", "Status"]);
   const lines = await col(page).locator(".web-list-tags").evaluateAll((els) => els.map((el) => ({ h: el.getBoundingClientRect().height, wraps: new Set([...el.children].map((c) => Math.round(c.getBoundingClientRect().top))).size })));
   check("every row's chips sit on one line", lines.length > 3 && lines.every((l) => l.h <= 24 && l.wraps <= 1), JSON.stringify(lines.slice(0, 6)));
   const wfh = item(page, "Working from home");
@@ -483,7 +502,14 @@ try {
   await phone.waitForTimeout(600);
   check("See all puts the list in front", await col(phone).locator("[data-group='s:it & security'] .web-list-group-head").isVisible());
   check("…the list's whole name in its header", await col(phone).locator("h2").evaluate((el) => el.textContent === "Knowledge base" && el.scrollWidth <= el.clientWidth));
-  check("…with every row on one line of time and nothing past the edge", (await col(phone).locator(".web-list-foot").evaluateAll((els) => els.length > 3 && els.every((el) => el.getBoundingClientRect().height <= 24))) && (await noOverflow(phone)));
+  // The time sits on the name's line in the quiet column (Serenity) and on the last line elsewhere: either way, one line.
+  check(
+    "…with every row on one line of time and nothing past the edge",
+    (await col(phone)
+      .locator(".web-list-item")
+      .evaluateAll((els) => els.length > 3 && els.every((el) => [el.querySelector(".web-list-when"), el.querySelector(".web-list-foot")].every((x, i) => (i === 1 && !x) || (!!x && x.getBoundingClientRect().height <= 24))))) &&
+      (await noOverflow(phone)),
+  );
   await phone.screenshot({ path: join(SHOTS, "kb-list-390.png") });
   await item(phone, "Passwords and sign-in").tap();
   await phone.waitForFunction(() => document.querySelector(".web-note-title")?.textContent === "Passwords and sign-in", null, { timeout: 20000 });

@@ -16,6 +16,7 @@
 //    result; a row opens the page with the Inbox still beside it. At 390 px the
 //    Inbox takes the screen, an opened page covers it and Back returns.
 //    (To sort, approvals and the type menu are `web-e2e-inbox.mjs`, demo seed.)
+//    In Graphite: the Serenity theme draws the quiet column instead (web-e2e-list-serenity.mjs).
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-review).
 // Fails on any uncaught page error or console error.
 //
@@ -111,6 +112,15 @@ try {
   await waitForHealth();
   mkdirSync(SHOTS, { recursive: true });
   browser = await chromium.launch();
+  // This run proves option A's rows (the reasons in sentences, the strips, the chips as toggle buttons),
+  // which every colour theme draws except Serenity: its quiet column (PR 3b) is proven, with Snooze and
+  // Still accurate, by web-e2e-list-serenity.mjs. So every window here starts in Graphite.
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (options) => {
+    const ctx = await newContext(options);
+    await ctx.addInitScript(() => localStorage.setItem("noam-theme-preset", "graphite"));
+    return ctx;
+  };
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   const page = await context.newPage();
   checkLayoutOnScreenshots(page, problems, "page ");

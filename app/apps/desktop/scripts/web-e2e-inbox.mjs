@@ -27,6 +27,7 @@
 //    - choosing a list puts that list back; dark mode; the slim bar; 1280 px;
 //      390 px (the Inbox takes the screen, a page covers it).
 //    Then as another member: none of the owner's pages are in their To sort.
+//    In Graphite: the Serenity theme draws the quiet column instead (web-e2e-list-serenity.mjs).
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-inbox).
 //
@@ -195,6 +196,16 @@ try {
 
   mkdirSync(SHOTS, { recursive: true });
   browser = await chromium.launch();
+  // This run proves option A's look (soft chips, the strips and their words, buttons always shown),
+  // which every colour theme draws except Serenity: its quiet column (PR 3b) is proven, with the same
+  // actions (File it, Change, Leave, Approve and publish, Snooze, Still accurate), by
+  // web-e2e-list-serenity.mjs. So every window here starts in Graphite.
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (options) => {
+    const ctx = await newContext(options);
+    await ctx.addInitScript(() => localStorage.setItem("noam-theme-preset", "graphite"));
+    return ctx;
+  };
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: "light" });
   const page = await signIn(context, OWNER);
   checkLayoutOnScreenshots(page, problems, "owner ");
