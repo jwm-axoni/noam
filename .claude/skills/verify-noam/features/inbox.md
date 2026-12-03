@@ -31,3 +31,4 @@ Preconditions:
 - A filed page stays hidden for 15 s and the counts are re-read 3.5 s later (the server's index trails a write); wait for the row to go, not a fixed sleep.
 - The mockup's sample data differs from the demo seed (names, counts, the open page). Compare layout, chips and row anatomy, not the words.
 - The Inbox number in the sidebar counts To approve only (the owner's call); To sort never adds to it.
+- Serenity, the default theme, draws the quiet column (docs/design/serenity-refresh/, PR 3b): text tabs, one reason line per row, actions only on the selected, hovered or focused row (hover a row before clicking its "File it"), and below 700 px a bottom sheet when the sidebar's Inbox is opened over a page. Option A's look above (chips, "Waiting on you", the strips) is every other theme's: `web-e2e-inbox.mjs` runs in Graphite, and `web-e2e-list-serenity.mjs` proves the quiet column with the same actions.

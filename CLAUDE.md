@@ -350,7 +350,20 @@ opened page (a knowledge base page's own buttons are in its top bar). Browser pr
 `scripts/web-e2e-inbox.mjs` (demo seed, whose showcase adds three new pages with no type, two of them made by
 agents, and sends two policies for approval) and `scripts/web-e2e-review.mjs` with server
 `scripts/web-e2e-review-seed.ts` (pages only due a check; the script starts the server with
-`FRESHNESS_SWEEP_MINUTES=0` so the seeded states hold).
+`FRESHNESS_SWEEP_MINUTES=0` so the seeded states hold); both run in Graphite, since Serenity draws the quiet column.
+**The quiet column** (Serenity only, the refresh's PR 3b: option 2 "Quiet column" on the desktop, option 3 "Peek
+sheet" below 700 px, parity list in `docs/design/serenity-refresh/README.md`; every other theme draws the above): the
+Inbox and the page lists sit on the paper with hairlines, the row in hand a soft fill with a 2 px ink edge. An Inbox
+row is its name, time and ONE reason line (`inboxModel.ts quietReason`: "Looks like a **Meeting** · You", "**Priya
+Nair** sent this for approval: “…”", "**In review** · …" when it waits on someone else, "**Overdue** · last checked
+200 days ago"), what the old row said in its tooltip (`quietRowTitle`); no strip words, pills, agent chips or "Waiting
+on you". The actions are words (the main one `--verified-ink`), shown on the selected, hovered or focused row and
+while it confirms (CSS `:hover, :focus-within`), always on touch; Tab from a row's name goes into them. The chips are
+a tablist (`inboxTabStep`: arrows, Home, End). Below 700 px, the sidebar's Inbox over an open page opens the column as
+a bottom sheet (`inboxOpensAsSheet`; `WebApp` `inboxSheet`, the page `inert` under a scrim) that a pick, Escape, its
+handle or a tap on the page closes; `/review` still fills the screen. Every phone control there is 40 px or more.
+Browser proof: `scripts/web-e2e-list-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it also proves Graphite and
+Paper & Ink match a build of `main`).
 **Home** (`/v/:vault`; its look is the Serenity refresh's PR 2: option A "Morning Briefing" on the desktop,
 option B "Reading Room" below 700 px, mockups + parity list in `docs/design/serenity-refresh/README.md`; the
 content model came from option B "Portal" and homepage option A "Featured + News", `docs/design/home-featured/`;
@@ -901,7 +914,11 @@ container query on `.web-list-col`). "+" asks `newPageFolder`: a type's page goe
 All notes and My notes use where New note would put it (`newPageHome`: the space's folder, My notes, the root in
 the company space) and never guess from the rows, so an empty My notes cannot drop a page at the shared root; a remembered space that is
 still loading (`spacePending`) or a rows folder outside the space (`rowsFolderIn`) makes "+" wait or fall back to the space's folder. The
-menu takes focus on open, arrows walk it, Esc returns focus to its opener. Every decision is in the pure
+menu takes focus on open, arrows walk it, Esc returns focus to its opener. In Serenity (the quiet column, PR 3b) a
+row is its icon, name, shield and time on one line and one preview line, and a list starts with Tags, Status and
+Owner off (`QUIET_LIST_VIEW`; a saved view keeps its switches); View shows them on the line under it (`rowMeta`). A
+name of 9 characters or more gives the sort its icon alone in a narrow column (`longTitle(title, quiet)`; 12 in the
+other themes). Every decision is in the pure
 `listViewModel.ts`. Browser proof:
 `scripts/web-e2e-list-header.mjs` (demo seed, whose showcase gives ~20 notes tags and an icon).
 **The row menu** (the picked list header mockup's right-click state, mockup + parity list in

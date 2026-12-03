@@ -463,6 +463,166 @@ The other states' chips:
 What differs from the board, besides the rows above: the demo's own page (a cover, other headings, other people)
 and the sidebar's demo sections.
 
+## Quiet list (PR 3b)
+
+The owner picked **option 2 "Quiet column"** for the desktop, keeping the row icons, and **option 3 "Peek sheet"**
+below 700 px (both boards under "Picked for later PRs" below). Serenity only: every other colour theme draws the
+Inbox and the page lists exactly as on `main`, which the browser run proves element by element (computed styles
+and boxes) for Graphite and Paper & Ink against a build of `main`.
+
+Where it lives: the decisions are pure and tested, in `inboxModel.ts` (`quietReason`, `quietRowTitle`, `daysAgo`,
+`inboxTabStep`, `inboxOpensAsSheet`) and `listViewModel.ts` (`quietList`, `QUIET_LIST_VIEW`, `rowMeta`, and
+`longTitle`'s quiet threshold). `Inbox.tsx` draws the quiet row, the tabs and the sheet; `NoteListColumn.tsx` the
+quiet page row; `WebApp.tsx` opens the sheet. The look is CSS scoped to `[data-theme-preset="serenity"]` at the end
+of `web.css`.
+
+### Decisions on gaps (the builder's calls, recorded here)
+
+- **What they said goes on the reason line.** The board shows "Priya Shah sent this for approval" in the row and the
+  message only in the banner above the page, which is not built. So the message follows the sentence on the same
+  line ("…sent this for approval: “Raised the meal limit…”"), cut with an ellipsis, rather than vanish.
+- **A page waiting on someone else says so.** "Waiting on you" and its dot are gone, as drawn: a row whose request
+  waits on you names who sent it, and one waiting on someone else reads "**In review** · Priya Nair sent this for
+  approval", with Open as its only action.
+- **What the old row said is in its tooltip**: a page to sort's first words, and a page due a check's reasons, team
+  and rule ("HR · Approval steps").
+- **Tags, status and owner start off** in Serenity's page lists, so a row is name, preview and time as drawn. View
+  turns each on, and a list whose view was ever changed (on this device) keeps what it saved. The knowledge base
+  list already started this way. One line to change back: `QUIET_LIST_VIEW` in `listViewModel.ts`.
+- **The tabs are real tabs**: a tablist, one Tab stop, the arrow keys, Home and End move between them and show that
+  tab (the chips were toggle buttons, and still are in every other theme).
+- **Actions show on the row in hand**: selected, hovered or holding focus (Tab from the row's name goes into them),
+  and while a row confirms or works. On touch (`hover: none` or a coarse pointer) every row shows them. A row grows
+  by its action line when it shows them, as drawn, so the rows below move while the pointer moves down the list.
+- **The phone sheet opens from the sidebar's Inbox while a page is open** (the board does not say how). There is no
+  bar left at the bottom to pull it up again: Inbox in the sidebar opens it. Picking a row, Escape, its handle or a
+  tap on the page closes it. On `/review` with no page open the Inbox fills the screen, as before.
+- **The time words are the app's own** ("12m ago", "yesterday", "Nov 2"), not the board's "12m".
+- **A narrower title fits**: Serenity's Inter is wider, and in the 340 px column "All notes" was cut to "All no…" on
+  `main`. A list name of 9 characters or more now gives the sort its icon alone in a narrow column (12 in the other
+  themes), and below 700 px the sort is always its icon and a long name's count gives way, since the header's six
+  buttons are 40 px there. The sort's name stays in its label and tooltip.
+- **The actions' menus open to the right** (Change, Choose type, Snooze): the actions now start at the row's left
+  edge, and a menu aligned to its button's right end ran under the sidebar.
+- **Two colours were adjusted for contrast**: the quiet words (time, a group heading, an old name) are a grey
+  between the tertiary and secondary text colours, as the Ask pill's placeholder is (the tertiary grey was 4.0:1 in
+  dark on the selected row). The list's Status pills, when switched on, take the palette's state colours (PR 3a's);
+  the shared "Stale" ochre was 4.2:1.
+
+### Parity list
+
+Option 2, the Inbox (a page selected, a row hovered):
+
+| Element of the board | State |
+|---|---|
+| The list on the page's paper, no cards, no avatars | Built: the strips' dashed boxes and tints are gone, as are the agent chip and the state pills on the rows. |
+| "Inbox 5" header | Built. The × stays while a page is open beside it. |
+| Sliders icon in the Inbox header | Not built: the Inbox has no View menu, so the icon would open nothing. |
+| Tabs "All 5 · To sort 2 · To approve 3", the chosen one underlined | Built: words in the secondary colour, the chosen one ink at weight 600 with a 2 px ink underline, counts in the tertiary grey. The header has no hairline; the tabs do. |
+| Row: name, time on the right | Built (the app's own time words, see Decisions). |
+| "**Priya Shah** sent this for approval" | Built, the name in ink at weight 500. Changed: what they said follows on the line. |
+| "Looks like a **Meeting** · You" | Built. |
+| "No type yet · Docs helper via MCP" | Built, the agent in plain words. |
+| "**Overdue** · last checked 200 days ago" | Built, from the last approval or "Still accurate". A page never checked says its first reason instead ("**Not approved** · it's in a managed space and hasn't been approved yet"). |
+| Hairlines between rows | Built. |
+| Selected row: soft fill, dark left edge | Built: ink at 6% and a 2 px ink edge (light ink in dark). |
+| Its actions, "Open" and "Approve and publish" in blue | Built as words, the main one sapphire (`--verified-ink`), the other ink. |
+| Hovered row: a soft fill and "Change · File it" | Built. |
+| The other rows on hover: "Choose type"; "Snooze · Still accurate" | Built. Snooze keeps its small caret, since it opens the 7, 14 and 30 day menu. |
+| Above the opened page: "Priya Shah sent this for approval · View changes · Approve and publish" | **Not built, owner's decision**: no banner on the opened page. |
+| The page's byline ("By Elena Vance · In review · Last verified…") | Not this PR (PR 3a's byline). |
+| (Not on the board) "Publish this version?" | Built as words: the question in ink, Cancel, then Publish in sapphire. It asks first as before. |
+
+Option 2, All notes:
+
+| Element of the board | State |
+|---|---|
+| "All notes 48" header with a sliders icon | Changed: the header keeps sort, search, View, "+" and ×, unchanged. The whole name shows (see Decisions). |
+| Row: name and time on one line, one preview line | Built. The preview is one line cut with an ellipsis, lined up under the name. |
+| No row icons | Changed, owner's pick: the row icons stay. |
+| Selected row: soft fill, dark left edge; hairlines | Built, as in the Inbox. |
+| (Not on the board) the blue shield on a verified page | Kept, right after the name. |
+| (Not on the board) tags, status, owner, page properties | Off at first; View shows them (on the line under the preview, the owner on the right). Status in Serenity's state colours. |
+| A type's list, a filter's, My notes, the knowledge base list | Built the same way (the knowledge base list keeps its sections). |
+
+Option 3, the phone:
+
+| Element of the board | State |
+|---|---|
+| The open page above, dimmed, its top bar in place | Built: a scrim over the page, which is out of reach (`inert`) while the sheet is open. |
+| A bottom sheet with rounded top corners and a grab handle | Built: 16 px corners, up to 78% of the screen. The handle is a 120 × 40 button named "Close Inbox". |
+| Tabs in the sheet, no "Inbox" header | Built (40 px tall). |
+| Rows: name, reason line, time | Built. |
+| One row with a rounded inset fill and its actions | Changed: on touch every row shows its actions (the brief), and the open page's row is the desktop's fill and edge. |
+| Picking a row closes the sheet | Built: it opens that page. Escape, the handle and a tap on the page close it too. |
+| (Not on the board) `/review` with no page open | The Inbox fills the screen, as before, every row's actions shown. |
+| Touch targets | Every control in the Inbox, the sheet and a page list is 40 × 40 px or more: the actions, the tabs, the list header's buttons, group headings and Load more. |
+
+### Contrast
+
+Text at 4.5:1 and icons at 3:1, measured against what is drawn behind each (every ancestor's background composited,
+the hovered and selected fills included), light and dark, at the default glass and at Clear (the column is opaque
+paper, so Clear changes only what is around it). The lowest ratios the browser run measured
+(`web-e2e-list-serenity.mjs`):
+
+| Where (lowest text / lowest icon) | Light | Dark |
+|---|---|---|
+| The Inbox beside a page, a selected and a hovered row (the confirm step too) | 4.72 / 8.44:1 | 4.69 / 9.04:1 |
+| …at Clear glass | 4.72 / 8.44:1 | 4.69 / 9.04:1 |
+| All notes, a selected and a hovered row | 5.53 / 4.20:1 | 4.69 / 4.88:1 |
+| …at Clear glass | 5.53 / 4.35:1 | 4.69 / 4.90:1 |
+| Policies with tags, status and owner switched on | 4.65 / 4.34:1 | 4.69 / 4.87:1 |
+| The knowledge base list and its section headings | 5.53 / 4.21:1 | 4.69 / 4.85:1 |
+| 390: the Inbox on `/review` | 5.32 / 8.44:1 | 4.69 / 9.04:1 |
+| 390: the sheet | 4.72 / 17.19:1 | 4.69 / 15.05:1 |
+| 390: All notes | 5.92 / 4.20:1 | 5.50 / 4.88:1 |
+
+Lowest over the whole run: **text 4.65:1 light, 4.69:1 dark; icons 4.20:1 light, 4.85:1 dark.** The lowest icons are
+the rows' own type colours (the outline icons), which this PR does not change.
+
+### Proof (built, demo workspace, headless Chromium at 2x)
+
+`app/apps/desktop/scripts/web-e2e-list-serenity.mjs` (131 checks, the layout check clean before every
+screenshot). With `WEB_E2E_MAIN_WEB` pointing at a web build of `main`, it serves that build from a second server on
+the same database and compares Graphite (1280 and 390) and Paper & Ink (1280) element by element.
+`web-e2e-inbox.mjs` and `web-e2e-review.mjs` now run in Graphite, since they prove option A's look (soft chips, the
+strips and their words, buttons always shown), which every theme but Serenity draws; the new run repeats their actions
+in Serenity. `web-e2e-list-header.mjs` and `web-e2e-sidebar-v2.mjs` set the row switches
+they read instead of assuming they start on.
+
+Side by side with the picked boards, whole screen:
+
+![Option 2 beside the built Inbox and All notes, 1280 light](./proof/sxs-list-pr3b-1280-light.png)
+
+![Option 3 beside the built sheet and the /review list, 390 light](./proof/sxs-inbox-pr3b-390-light.png)
+
+| | Light | Dark |
+|---|---|---|
+| Inbox, 1280 | ![](./proof/list-inbox-1280-light.png) | ![](./proof/list-inbox-1280-dark.png) |
+| All notes, 1280 | ![](./proof/list-allnotes-1280-light.png) | ![](./proof/list-allnotes-1280-dark.png) |
+| View switched on, 1280 | ![](./proof/list-view-on-1280-light.png) | ![](./proof/list-view-on-1280-dark.png) |
+| Inbox, 390 | ![](./proof/list-inbox-390-light.png) | ![](./proof/list-inbox-390-dark.png) |
+| The sheet, 390 | ![](./proof/list-sheet-390-light.png) | ![](./proof/list-sheet-390-dark.png) |
+| All notes, 390 | ![](./proof/list-allnotes-390-light.png) | ![](./proof/list-allnotes-390-dark.png) |
+
+The confirm step, and Change's menu opening into the column:
+
+| Publish this version? | Change |
+|---|---|
+| ![](./proof/list-inbox-confirm-1280-light.png) | ![](./proof/list-inbox-change-menu-1280-light.png) |
+
+A type's list and the knowledge base list (at 390 its whole name beside six 40 px buttons):
+
+| A type | The knowledge base | The knowledge base, 390 |
+|---|---|---|
+| ![](./proof/list-type-1280-light.png) | ![](./proof/list-kb-1280-light.png) | ![](./proof/list-kb-390-light.png) |
+
+Graphite and Paper & Ink, unchanged:
+
+| Graphite, All notes | Graphite, Inbox at 390 | Paper & Ink, All notes |
+|---|---|---|
+| ![](./proof/list-graphite-allnotes-1280-light.png) | ![](./proof/list-graphite-inbox-390-light.png) | ![](./proof/list-paper-ink-allnotes-1280-light.png) |
+
 ## Picked for later PRs
 
 The owner's other picks, kept here so the later PRs have their approval on file:
