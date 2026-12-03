@@ -226,7 +226,7 @@ export function AskTurnView({
   canApply = true,
 }: {
   turn: AskTurn;
-  /** The open page: chips list only the OTHER pages the answer read. */
+  /** The open page: chips list only the OTHER pages the answer read; the quiet drawer's sources name it first. */
   docId: string | null;
   onOpenLink: (target: string) => void;
   onOpenNote: (docId: string) => void;
@@ -366,7 +366,7 @@ function FoldedSources({
             <li key={s.citation.docId}>
               {s.here ? (
                 <span className="web-ask-source is-here">
-                  <span className="web-ask-source-name">{sourceName(s.citation)}</span>
+                  {sourceName(s.citation)}
                   <span className="web-ask-source-here"> · this page</span>
                 </span>
               ) : (
