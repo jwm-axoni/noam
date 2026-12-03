@@ -1690,6 +1690,13 @@ describe("web Ask", () => {
         'text/event-stream;q="1"',
         'text/event-stream;x="unterminated',
         "text/event-stream;notaparam",
+        // Every weight must be valid, not only the first.
+        "text/event-stream;q=1;Q=0x1",
+        'text/event-stream;q=1;q="1"',
+        "text/event-stream;q=1;q=0",
+        // HTTP whitespace is space and tab only: a no-break space is not trimmed away.
+        "text/event-stream;q=1\u00a0",
+        "\u00a0text/event-stream",
       ]) {
         const r = await streamAsk(f.member, f.org, body, app, accept);
         expect(r.contentType, accept).toMatch(/^application\/json/);
@@ -1700,6 +1707,7 @@ describe("web Ask", () => {
         'text/event-stream;x="a, b";q=0.5',
         'text/event-stream;x="say \\"hi\\", q=0"',
         "text/event-stream;q=1.000",
+        "application/json, \ttext/event-stream ; q=0.5\t",
       ]) {
         const r = await streamAsk(f.member, f.org, body, app, accept);
         expect(r.contentType, accept).toBe("text/event-stream; charset=utf-8");

@@ -108,27 +108,32 @@ export function createAskRoutes(deps: AskRouteDeps): Hono {
  * Only an explicit `text/event-stream` with q > 0: fetch's default `Accept: *\/*`
  * stays JSON, and so does `text/event-stream;q=0` (the caller refused it).
  * Parsed as RFC 9110 writes it: commas and semicolons inside a quoted string
- * never split, and a range with a malformed parameter or q (`q=0x1`, `q=1.5`)
- * does not count.
+ * never split, and a range with a malformed parameter or q (`q=0x1`, `q=1.5`,
+ * a second `q`) does not count.
  */
 function wantsStream(accept: string | undefined): boolean {
   if (!accept) return false;
   const ranges = splitUnquoted(accept, ",");
   if (!ranges) return false;
   return ranges.some((range) => {
-    const [type, ...params] = splitUnquoted(range, ";")!.map((part) => part.trim());
+    const [type, ...params] = splitUnquoted(range, ";")!.map((part) => part.replace(OWS, ""));
     if (type.toLowerCase() !== "text/event-stream") return false;
     let q: string | undefined;
     for (const param of params) {
       if (param === "") continue;
       const m = MEDIA_PARAM.exec(param);
       if (!m) return false;
-      if (q === undefined && m[1].toLowerCase() === "q") q = m[2];
+      if (m[1].toLowerCase() !== "q") continue;
+      // One weight, and a valid one: a second `q` is as malformed as a bad first.
+      if (q !== undefined || !QVALUE.test(m[2])) return false;
+      q = m[2];
     }
-    if (q === undefined) return true;
-    return QVALUE.test(q) && Number(q) > 0;
+    return q === undefined || Number(q) > 0;
   });
 }
+
+/** HTTP's optional whitespace is space and tab only (`trim()` would also eat a no-break space). */
+const OWS = /^[ \t]+|[ \t]+$/g;
 
 const MEDIA_PARAM = /^([!#$%&'*+.^_`|~0-9A-Za-z-]+)=([!#$%&'*+.^_`|~0-9A-Za-z-]+|"(?:[^"\\]|\\.)*")$/;
 const QVALUE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/;
