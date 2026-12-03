@@ -247,6 +247,27 @@ try {
   await page.locator(".web-search-table tbody tr").first().waitFor({ timeout: 20000 });
   await page.waitForFunction(() => /0 \/ [1-9][\d,]* passages/.test(document.querySelector(".web-search-count")?.textContent ?? ""), null, { timeout: 20000 });
   check("…the table says Indexed", /Indexed/.test(await page.locator(".web-search-table tbody tr").first().innerText()));
+
+  // A finished backfill that left pages behind never reads as Indexed (#253).
+  await db.query(`UPDATE chunk_backfill SET failed = 3, last_error = 'chunk_failed:EIO'`);
+  await page.goto(tabUrl, { waitUntil: "load" });
+  const vaultRow = page.locator(".web-search-table tbody tr").first();
+  await vaultRow.waitFor({ timeout: 20000 });
+  for (const [w, h] of [
+    [1280, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.evaluate(() => document.querySelector(".web-search-vaults")?.scrollIntoView({ block: "start" }));
+    await page.waitForTimeout(150);
+    check(`partial ${w}: no horizontal scroll`, await noOverflow(page));
+    await page.screenshot({ path: join(SHOTS, `built-partial-${w}-light.png`) });
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const partial = await vaultRow.innerText();
+  check("a finished backfill with failed pages says Failed, never Indexed", /Failed/.test(partial) && !/Indexed/.test(partial), partial);
+  check("…and how many pages failed", /3 pages couldn't be split into passages/.test(partial), partial);
+  await db.query(`UPDATE chunk_backfill SET failed = 0, last_error = NULL`);
   await shots(page, "1-first-run", tabUrl);
 
   // The built-in model, explained (not saved: it would download weights).

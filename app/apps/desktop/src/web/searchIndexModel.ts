@@ -339,8 +339,9 @@ function vaultChip(v: PassageIndexVault): { text: string; tone: Tone } {
     return { text: `Indexing ${p}%`, tone: "warn" };
   }
   if (b?.status === "pending") return { text: "Queued", tone: "warn" };
-  if (b?.status === "failed") return { text: "Failed", tone: "bad" };
-  if (!b && v.liveChunked < v.notes) return { text: "Not indexed", tone: "off" };
+  // A finished job can still have left pages behind: it reads as indexed only when none failed and every page made it.
+  if (b?.status === "failed" || (b?.status === "done" && b.failed > 0)) return { text: "Failed", tone: "bad" };
+  if (v.liveChunked < v.notes) return { text: "Not indexed", tone: "off" };
   return { text: "Indexed", tone: "ok" };
 }
 
@@ -358,7 +359,10 @@ export function vaultRows(p: PassageIndexStatus, names: Readonly<Record<string, 
     name: names[v.vaultId] ?? (p.vaults.length === 1 ? "This workspace" : `Collection ${i + 1}`),
     counts: `${n(v.chunks)} passage${v.chunks === 1 ? "" : "s"} · ${n(v.notes)} page${v.notes === 1 ? "" : "s"}`,
     chip: vaultChip(v),
-    error: backfillErrorText(v.backfill?.lastError ?? null),
+    error:
+      v.backfill?.status === "done" && v.backfill.failed > 0
+        ? `${n(v.backfill.failed)} page${v.backfill.failed === 1 ? "" : "s"} couldn't be split into passages. Re-index to try them again.`
+        : backfillErrorText(v.backfill?.lastError ?? null),
   }));
 }
 
