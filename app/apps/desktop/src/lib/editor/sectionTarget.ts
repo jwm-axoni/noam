@@ -7,15 +7,15 @@
 //
 // Found by the block id first, then by the heading trail (of several headings
 // with that trail, the one whose passage the excerpt quotes), else nothing
-// (the page then simply opens at its top). What is lit is one of the page's
-// passages as the server would cut them NOW: its own chunker over the page's
-// text, and its own excerpt of each chunk. A passage is lit only when that
-// excerpt is exactly the cited one, so the client never compares text the
-// server would not have quoted (see `litIn`).
+// (the page then simply opens at its top). The section is read the way the
+// server reads a passage of it, from the same shared functions (the chunker's
+// units, `plainLine`, the excerpt's cut), and the quote is lit only where the
+// server could have cut that excerpt from it, bounded at both ends (see
+// `quoteAt`). Only the candidate sections are read.
 
 import { parseBlocks, type Block } from "@noam/contracts/blocks";
-import { chunkMarkdown, type Chunk } from "@noam/contracts/chunks";
-import { headingText, passageExcerpt } from "@noam/contracts/excerpt";
+import { sectionUnits } from "@noam/contracts/chunks";
+import { cutExcerpt, EXCERPT_MAX_CHARS, headingText, plainLine } from "@noam/contracts/excerpt";
 
 /** What a cited section says about itself (a citation's `passages` entry). */
 export interface SectionTarget {
@@ -41,36 +41,75 @@ export function headingTrail(headingPath: string): string[] {
     .filter((s) => s !== "");
 }
 
-/**
- * The page's passages the excerpt was cut from, in page order: the chunks
- * whose `passageExcerpt` is the cited excerpt, character for character.
- *
- * The server cuts a citation's excerpt with `passageExcerpt(text)`, `text`
- * being the chunk's text as sent (`ask/service.ts citationsOf`). Equality is
- * therefore exact for every passage sent whole, and for one the budget
- * shortened as long as the cut left its first `EXCERPT_MAX_CHARS` plain
- * characters alone. Both ends are bounded by construction: the excerpt starts
- * where the chunk starts, and it ends where the server ended it (the whole
- * passage, or a cut the same function makes again), so `$60…` never lights
- * `$600` and `600 a year.` never lights `1600 a year.`. The texts compared are
- * the server's own, so thematic breaks, block joins and `plainLine`'s cap are
- * the same on both sides. Linear: each chunk's excerpt is read once.
- */
-function passagesQuoting(text: string, excerpt: string | null): Chunk[] {
-  return excerpt ? chunkMarkdown(text).chunks.filter((c) => passageExcerpt(c.text) === excerpt) : [];
+/** A stretch of the page and its words as one plain line. */
+interface Part {
+  from: number;
+  to: number;
+  plain: string;
 }
 
-/** The first of `hits` (in page order) that starts in [from, to), lit whole. */
-function litIn(hits: readonly Chunk[], from: number, to: number): SectionSpot["lit"] {
-  let lo = 0;
-  let hi = hits.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (hits[mid].startOffset < from) lo = mid + 1;
-    else hi = mid;
+/**
+ * The section heading `h` starts (-1: the page's opening text) as the server
+ * reads a passage of it: each unit its chunks are packed from (`sectionUnits`:
+ * blocks, or the pieces of an oversized one; thematic breaks left out) as one
+ * plain line, joined by spaces, the way `passageExcerpt` reads a chunk's text.
+ * A unit is one part, or each of its lines is when they read the same line by
+ * line, so a quote lights only the lines it covers.
+ */
+function sectionParts(text: string, blocks: readonly Block[], h: number): Part[] {
+  return sectionUnits(text, blocks, h).flatMap((u) => {
+    const plain = plainLine(u.text);
+    if (!plain) return [];
+    const lines: Part[] = [];
+    let at = u.start;
+    for (const line of text.slice(u.start, u.end).split("\n")) {
+      const p = plainLine(line);
+      if (p) lines.push({ from: at, to: at + line.length, plain: p });
+      at += line.length + 1;
+    }
+    return lines.map((l) => l.plain).join(" ") === plain ? lines : [{ from: u.start, to: u.end, plain }];
+  });
+}
+
+/**
+ * Where in a section's plain line the server could have cut `excerpt` from,
+ * or -1. An excerpt is `cutExcerpt` of a passage's plain line, and a passage
+ * starts where a unit or its overlap starts: the line's start or right after a
+ * space. So the excerpt must start there, and either be the whole passage,
+ * ending at the line's end or before a space (`600 a year.` never lights
+ * `1600 a year.`, `$60` never `$600`), or be what the same cut makes of the
+ * line from there (`…$60…` never lights `$600`). A passage the server sent
+ * whole lights on an unchanged page; so does one its budget shortened, and one
+ * a later edit grew. Linear: each place the quote occurs costs at most
+ * `EXCERPT_MAX_CHARS`.
+ */
+function quoteAt(line: string, excerpt: string): number {
+  const body = excerpt.replace(/…$/, "");
+  for (let at = line.indexOf(body); at >= 0; at = line.indexOf(body, at + 1)) {
+    if (at > 0 && line[at - 1] !== " ") continue;
+    const end = at + excerpt.length;
+    if (line.startsWith(excerpt, at) && (end === line.length || line[end] === " ")) return at;
+    if (cutExcerpt(line.slice(at, at + EXCERPT_MAX_CHARS + 1)) === excerpt) return at;
   }
-  const c = hits[lo];
-  return c && c.startOffset < to ? { from: c.startOffset, to: c.endOffset } : null;
+  return -1;
+}
+
+/** The parts the quote covers, from the line it starts on to the line it ends on, or null. */
+function litIn(parts: readonly Part[], excerpt: string): SectionSpot["lit"] {
+  const at = quoteAt(parts.map((p) => p.plain).join(" "), excerpt);
+  if (at < 0) return null;
+  const end = at + excerpt.replace(/…$/, "").length;
+  let from = -1;
+  let to = -1;
+  let pos = 0;
+  for (const p of parts) {
+    if (pos < end && pos + p.plain.length > at) {
+      if (from < 0) from = p.from;
+      to = p.to;
+    }
+    pos += p.plain.length + 1;
+  }
+  return from < 0 ? null : { from, to };
 }
 
 /**
@@ -107,14 +146,12 @@ function headingsFor(blocks: readonly Block[], trail: readonly string[]): number
 export function locateSection(text: string, target: SectionTarget): SectionSpot | null {
   const { blocks } = parseBlocks(text);
   const excerpt = target.excerpt || null;
-  const hits = passagesQuoting(text, excerpt);
-  /** The passage lit in the section block `i` is in: from its heading (the page's start) to the next heading. */
+  /** The quote lit in the section block `i` is in (from its heading, or the page's start, to the next heading). */
   const lightSection = (i: number): SectionSpot["lit"] => {
+    if (!excerpt) return null;
     let h = i;
     while (h >= 0 && blocks[h].kind !== "heading") h--;
-    let next = i + 1;
-    while (next < blocks.length && blocks[next].kind !== "heading") next++;
-    return litIn(hits, h >= 0 ? blocks[h].startOffset : 0, next < blocks.length ? blocks[next].startOffset : text.length);
+    return litIn(sectionParts(text, blocks, h), excerpt);
   };
   const atHeading = (h: number, lit: SectionSpot["lit"]): SectionSpot => ({ scrollTo: scrollFor(text, blocks[h].startOffset, lit), lit });
 
@@ -139,7 +176,11 @@ export function locateSection(text: string, target: SectionTarget): SectionSpot 
     }
     return { scrollTo: blocks[found[0]].startOffset, lit: null };
   }
-  // The page's opening text (no heading above it but the title): found only by its words.
-  const lit = litIn(hits, 0, text.length);
-  return lit ? { scrollTo: lit.from, lit } : null;
+  // The page's opening text (no heading above it but the title): found only by its words, in any section.
+  for (let h = -1; excerpt && h < blocks.length; h++) {
+    if (h >= 0 && blocks[h].kind !== "heading") continue;
+    const lit = lightSection(h);
+    if (lit) return { scrollTo: lit.from, lit };
+  }
+  return null;
 }

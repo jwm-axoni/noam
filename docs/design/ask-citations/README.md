@@ -20,11 +20,14 @@ Where each decision lives:
   over the shared block parser `@noam/contracts/blocks`. A heading is named by the server chunker's own
   `headingText` (re-exported beside the excerpt in `@noam/contracts/excerpt`), so `## Equipment ##` reads
   `Equipment` on both sides. Of several headings with the same trail, the one whose passage the excerpt quotes
-  wins. A passage is lit only when the server's own chunker and `passageExcerpt`, run on the page as it is now,
-  cut exactly the cited excerpt from one of that section's chunks; that chunk's own text is lit. Both ends are
-  bounded that way (`$60…` never lights `$600`, `600 a year.` never lights `1600 a year.`), a thematic break
-  between two paragraphs is dropped on both sides, and a passage deep in a very long list lights too. The page
-  scrolls to the passage when it is more than 12 lines below its heading.
+  wins. The section is read the way the server reads a passage of it, with the same shared functions: the
+  chunker's units (`sectionUnits`, so thematic breaks are dropped and a very long list is read in pieces), each
+  as one `plainLine`, joined by spaces. The quote is lit where the server could have cut that excerpt from it:
+  starting at a word, and either quoted whole up to a word's end or cut there by the same `cutExcerpt`. So
+  `$60…` never lights `$600` and `600 a year.` never lights `1600 a year.`, while a quote whose passage grew
+  since (a paragraph added on the Draft side) or that the Ask's budget shortened still lights. The light covers
+  the lines the quote is on, overlap from the passage before included, and the page scrolls there when it is
+  more than 12 lines below its heading. Only the cited section, or the sections with its heading trail, is read.
 - The scroll and the light: `lib/editor/sectionJump.ts`, decorations and a scroll only. It is on the live editor,
   the reading view and a knowledge base page's Published side.
 - The drawing: `src/web/AskSources.tsx`, used by `AskShared.tsx` (rail and card chips) and `HomeAsk.tsx` (cards).

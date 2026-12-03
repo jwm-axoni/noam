@@ -163,12 +163,19 @@ describe("locateSection, review round 2: whole tokens and whole sections", () =>
     expect(locateSection(page("600 a year for a desk."), quoted)?.lit).not.toBeNull();
   });
 
-  it("lights the passage holding item 175 of a 180-item list, far past any prefix, and scrolls to it", () => {
+  it("lights the passage holding item 175 of a 180-item list where its quote starts, overlap included, and scrolls there", () => {
     const items = Array.from({ length: 180 }, (_, i) => `- Item ${i + 1} is the rule for case number ${i + 1} of the long list.`);
     const text = page(items.join("\n"));
     const line = "- Item 175 is the rule for case number 175 of the long list.";
     const { chunk, target: quoted } = served(text, "Expenses").find((s) => s.chunk.startOffset <= text.indexOf(line) && text.indexOf(line) < s.chunk.endOffset)!;
-    expect(locateSection(text, quoted)).toEqual({ scrollTo: chunk.startOffset, lit: { from: chunk.startOffset, to: chunk.endOffset } });
+    // The chunk's text opens with the tail of the passage before it: that is where its quote starts.
+    const opening = chunk.text.split("\n")[0];
+    const quoteLine = text.lastIndexOf("\n", text.lastIndexOf(opening, chunk.startOffset)) + 1;
+    expect(quoteLine).toBeLessThan(chunk.startOffset);
+    const spot = locateSection(text, quoted);
+    expect(spot?.lit?.from).toBe(quoteLine);
+    expect(spot?.scrollTo).toBe(quoteLine);
+    expect(litQuotes(text, spot?.lit, quoted.excerpt)).toBe(true);
   });
 });
 
@@ -189,6 +196,25 @@ function served(text: string, title: string) {
     chunk: c,
     target: { headingPath: c.heading, blockId: c.blockId, excerpt: passageExcerpt(c.text) },
   }));
+}
+
+const WORDS = /[\p{L}\p{N}]+/gu;
+const wordsOf = (s: string) => s.match(WORDS) ?? [];
+
+/**
+ * Does the lit range hold the quoted text, and start and end on its lines? Its words in order, the
+ * first lit line holding the quote's first word and the last lit line its last.
+ */
+function litQuotes(text: string, lit: { from: number; to: number } | null | undefined, excerpt: string | null): boolean {
+  const want = wordsOf((excerpt ?? "").replace(/…$/, ""));
+  const first = want[0];
+  const last = want[want.length - 1];
+  if (!lit || first === undefined || last === undefined) return false;
+  const shown = text.slice(lit.from, lit.to);
+  let i = 0;
+  for (const w of wordsOf(shown)) if (i < want.length && w === want[i]) i++;
+  const lines = shown.split("\n");
+  return i === want.length && lines[0].includes(first) && lines[lines.length - 1].includes(last);
 }
 
 describe("locateSection, issue #256: the server's own passages", () => {
@@ -230,7 +256,53 @@ describe("locateSection, issue #256: the server's own passages", () => {
     const all = served(text, "Rules");
     const last = all[all.length - 1];
     expect(last.chunk.startOffset).toBeGreaterThan(200_000);
-    expect(locateSection(text, last.target)).toEqual({ scrollTo: last.chunk.startOffset, lit: { from: last.chunk.startOffset, to: last.chunk.endOffset } });
+    const spot = locateSection(text, last.target);
+    expect(spot?.lit?.from).toBeGreaterThan(200_000);
+    expect(spot?.scrollTo).toBe(spot?.lit?.from);
+    expect(litQuotes(text, spot?.lit, last.target.excerpt)).toBe(true);
+  });
+});
+
+describe("locateSection, review of #259", () => {
+  it("lights an approved quote on the Draft side after a paragraph was added to its section", () => {
+    const approved = "# Expenses\n\n## Claims\n\nSubmit receipts within 30 days.\n";
+    const [{ target }] = served(approved, "Expenses");
+    const draft = approved.replace("30 days.\n", "30 days.\n\nKeep the paper originals for a year.\n");
+    const from = draft.indexOf("Submit");
+    expect(locateSection(draft, target)?.lit).toEqual({ from, to: draft.indexOf("\n", from) });
+  });
+
+  it("lights a first passage the Ask's page budget cut to exactly 160 plain characters at a word", () => {
+    // 31 four-letter words, then a five-letter one: the 160th character ends a word, a space follows.
+    const words = `${"abcd ".repeat(31)}abcde and then more words, so the passage runs well past the excerpt's room`;
+    const text = `# Notes\n\n## Long\n\n${words}.\n`;
+    const [{ chunk, target }] = served(text, "Notes");
+    const sent = chunk.text.slice(0, 160);
+    expect(chunk.text[160]).toBe(" ");
+    const cited = { ...target, excerpt: passageExcerpt(sent) };
+    expect(cited.excerpt).toBe(sent);
+    expect(target.excerpt).not.toBe(sent);
+    const from = text.indexOf("abcd");
+    expect(locateSection(text, cited)?.lit).toEqual({ from, to: text.indexOf("\n", from) });
+  });
+
+  describe("costs nothing for the rest of the page", () => {
+    const repeated = (n: number, cited: string) =>
+      `# Page\n\n${"## Notes\n\nThe same short note.\n\n".repeat(n)}## Target\n\n${cited}\n`;
+    for (const n of [5_000, 10_000]) {
+      it(`a page with ${n.toLocaleString("en")} identical sections answers within 200 ms`, () => {
+        const text = repeated(n, "The passage the answer cited.");
+        const target = { headingPath: "Page › Target", blockId: null, excerpt: "The passage the answer cited." };
+        const t0 = performance.now();
+        const spot = locateSection(text, target);
+        expect(performance.now() - t0).toBeLessThan(200);
+        expect(spot?.lit).not.toBeNull();
+        // Every one of the identical sections is a candidate, and none quotes the excerpt.
+        const t1 = performance.now();
+        expect(locateSection(text, { headingPath: "Page › Notes", blockId: null, excerpt: "A note that is not there." })?.lit).toBeNull();
+        expect(performance.now() - t1).toBeLessThan(200);
+      });
+    }
   });
 });
 
@@ -304,12 +376,12 @@ const insertAt = (text: string, at: number, insert: string) => text.slice(0, at)
 const WORD = /[\p{L}\p{N}]+/gu;
 
 describe("locateSection, property: every passage the server can cite", () => {
-  it("lights the chunk's own text, and nothing once a word inside its excerpt changes", () => {
+  it("lights the text its excerpt quotes, and nothing once a word inside the quote changes", () => {
     let mutated = 0;
     for (const { title, text } of DOCS) {
       const all = served(text, title);
       for (const { chunk, target } of all) {
-        expect(locateSection(text, target)?.lit, `${title}: ${target.excerpt}`).toEqual({ from: chunk.startOffset, to: chunk.endOffset });
+        expect(litQuotes(text, locateSection(text, target)?.lit, target.excerpt), `${title}: ${target.excerpt}`).toBe(true);
         // Grow the excerpt's first and its last word where the passage holds them (`600` → `1600`, `$60` → `$600`).
         const words = [...(target.excerpt ?? "").replace(/…$/, "").matchAll(WORD)].map((m) => m[0]);
         for (const [word, before] of [
