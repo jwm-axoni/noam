@@ -8,6 +8,7 @@ import {
   orgAllowsModel,
   parseAskInput,
   runAsk,
+  type AskInput,
   type AskLimits,
 } from "../../ask/service.js";
 import { getSession } from "../session.js";
@@ -28,6 +29,18 @@ import { getSession } from "../session.js";
  * `egress_blocked` + `reason`, `no_access`, `stale_hidden`, 404, 502
  * `ask_provider_error` / `ask_refused`. No route returns the provider key or
  * anything the provider said about a failure.
+ *
+ * Streamed: the same POST with `Accept: text/event-stream`. Everything up to
+ * the model call runs as above, and a refusal there is the same status + JSON.
+ * Once the model is called the answer is Server-Sent Events, in this order:
+ *   event: sources  { citations }   every source the answer may cite (citation shape)
+ *   event: delta    { text }        the answer's text as it is written, 0..n times
+ *   event: done     <the JSON body above, exactly>   the source of truth
+ * or, instead of `done`, `event: error { error, ...extra }` with the JSON
+ * route's code (`ask_provider_error`, `ask_refused`, `internal_error`), after
+ * which the deltas are void. Then the stream closes. A client that goes away
+ * aborts the model call. Callers that do not ask for the stream get the JSON
+ * body, unchanged.
  */
 
 export interface AskRouteDeps {
@@ -73,21 +86,145 @@ export function createAskRoutes(deps: AskRouteDeps): Hono {
     const provider = await providerFor(gate.orgId);
     if (!provider) return c.json({ error: "ask_not_configured" }, 503);
     const limits = { ...defaultAskLimits(), ...deps.limits };
+    const refusal = (err: AskError) =>
+      c.json({ error: err.code, ...err.extra }, err.status as 400 | 403 | 404 | 429 | 502);
     try {
       const input = parseAskInput(await c.req.json().catch(() => undefined), limits);
-      const result = await runAsk(
-        { provider, docWriter: deps.docWriter, limits },
-        { userId: gate.userId, orgId: gate.orgId },
-        input,
-      );
+      const askDeps = { provider, docWriter: deps.docWriter, limits };
+      const caller = { userId: gate.userId, orgId: gate.orgId };
+      if (wantsStream(c.req.header("accept"))) return await streamAsk(askDeps, caller, input, c.req.raw.signal, refusal);
+      const result = await runAsk(askDeps, caller, input);
       return c.json(result);
     } catch (err) {
-      if (err instanceof AskError) {
-        return c.json({ error: err.code, ...err.extra }, err.status as 400 | 403 | 404 | 429 | 502);
-      }
+      if (err instanceof AskError) return refusal(err);
       throw err;
     }
   });
 
   return routes;
+}
+
+/**
+ * Only an explicit `text/event-stream` with q > 0: fetch's default `Accept: *\/*`
+ * stays JSON, and so does `text/event-stream;q=0` (the caller refused it).
+ */
+function wantsStream(accept: string | undefined): boolean {
+  if (!accept) return false;
+  return accept.split(",").some((range) => {
+    const [type, ...params] = range.split(";").map((part) => part.trim());
+    if (type.toLowerCase() !== "text/event-stream") return false;
+    const q = params.find((p) => /^q\s*=/i.test(p));
+    if (q === undefined) return true;
+    const value = Number(q.slice(q.indexOf("=") + 1).trim());
+    return Number.isFinite(value) && value > 0;
+  });
+}
+
+/**
+ * A streamed ask. Waits for `runAsk` to reach the model (`onSources`) or to
+ * settle first: settling first means a refusal before the model, answered
+ * exactly as the JSON route answers it (the caller's `refusal`). From
+ * `onSources` on, the answer is an SSE body that always ends in one `done`
+ * or one `error` event and then closes, never half-open. The response is
+ * written as it is produced: `text/event-stream` is outside Hono's compress
+ * filter, `no-transform` keeps proxies from re-encoding it and
+ * `X-Accel-Buffering: no` asks nginx-style proxies not to buffer it.
+ */
+async function streamAsk(
+  askDeps: Parameters<typeof runAsk>[0],
+  caller: Parameters<typeof runAsk>[1],
+  input: AskInput,
+  requestSignal: AbortSignal | undefined,
+  refusal: (err: AskError) => Response,
+): Promise<Response> {
+  const abort = new AbortController();
+  requestSignal?.addEventListener("abort", () => abort.abort(), { once: true });
+  // A client gone before this point fires no abort event: catch it here.
+  if (requestSignal?.aborted) abort.abort();
+
+  const encoder = new TextEncoder();
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+  let closed = false;
+  const queued: string[] = [];
+  const send = (event: string, data: unknown) => {
+    if (closed) return;
+    const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    if (!controller) {
+      queued.push(frame);
+      return;
+    }
+    try {
+      controller.enqueue(encoder.encode(frame));
+    } catch {
+      closed = true;
+    }
+  };
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    try {
+      controller?.close();
+    } catch {
+      /* already closed by the reader */
+    }
+  };
+
+  let started!: () => void;
+  const sourcesReady = new Promise<void>((resolve) => (started = resolve));
+  const run = runAsk(askDeps, caller, input, {
+    signal: abort.signal,
+    onSources: (citations) => {
+      send("sources", { citations });
+      started();
+    },
+    onAnswerDelta: (text) => send("delta", { text }),
+  });
+  const first = await Promise.race([
+    sourcesReady.then(() => ({ kind: "streaming" as const })),
+    run.then(
+      (result) => ({ kind: "result" as const, result }),
+      (err: unknown) => ({ kind: "failed" as const, err }),
+    ),
+  ]);
+  if (first.kind === "failed") {
+    if (first.err instanceof AskError) return refusal(first.err);
+    throw first.err;
+  }
+  // Not reached (runAsk calls onSources before the model), but never a lost answer.
+  if (first.kind === "result") return Response.json(first.result);
+
+  const body = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      controller = ctrl;
+      for (const frame of queued.splice(0)) ctrl.enqueue(encoder.encode(frame));
+    },
+    cancel() {
+      closed = true;
+      abort.abort();
+    },
+  });
+  run.then(
+    (result) => {
+      send("done", result);
+      close();
+    },
+    (err: unknown) => {
+      if (err instanceof AskError) {
+        send("error", { error: err.code, ...err.extra });
+      } else {
+        // As Hono's own handler logs a JSON ask's unexpected error.
+        console.error("[ask] streamed ask failed", err);
+        send("error", { error: "internal_error" });
+      }
+      close();
+    },
+  );
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      "x-accel-buffering": "no",
+    },
+  });
 }

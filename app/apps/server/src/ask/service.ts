@@ -29,7 +29,8 @@ import { frontmatterEntriesStrict } from "../knowledge/markdown.js";
 import { lineDiff } from "../reads/diff.js";
 import { changeBaseline } from "../reads/store.js";
 import { acquireAskSlot, recordAsk, type AskOutcome } from "./audit.js";
-import { AskProviderError, type AskModelMessage, type AskProvider } from "./provider.js";
+import { createAnswerDecoder } from "./answer-stream.js";
+import { AskProviderError, type AskModelMessage, type AskModelReply, type AskProvider } from "./provider.js";
 
 /**
  * The web Ask: "three ways in give the same approved answers".
@@ -174,6 +175,27 @@ export interface AskResult {
    * approved snapshot, whose live text may not reach the model.
    */
   changes?: { baseline: "last_read" | "previous_version" | "none" | "withheld"; since: string | null; edits: number | null };
+}
+
+/**
+ * A streamed ask (the route's `Accept: text/event-stream`). Every gate, read
+ * and refusal runs exactly as for a JSON ask; the hooks only see what the
+ * JSON answer would carry anyway, earlier:
+ *   - `onSources` once, right before the model call (so after every refusal
+ *     that does not need the model): every source the answer may cite, in the
+ *     citation shape, each with all its sent passages;
+ *   - `onAnswerDelta` with the answer's text as the model writes it, never the
+ *     model's JSON, its citations or its suggestions; the pieces join to the
+ *     final `answer` (a remainder the decoder did not see is sent last);
+ *   - `signal` aborts the model call (the client went away): the ask is
+ *     audited `error` / `client_aborted` and rejects with that code.
+ * Citations, suggestions and the run-taint decision come only in the result,
+ * from the complete output, as before.
+ */
+export interface AskStreamHooks {
+  signal: AbortSignal;
+  onSources: (sources: AskCitation[]) => void;
+  onAnswerDelta: (text: string) => void;
 }
 
 /** A refusal or failure the route turns into `status` + `{ error: code, ...extra }`. */
@@ -789,6 +811,29 @@ async function managedTaintAllowsSuggestions(
 
 type Take = (text: string, cap: number) => { text: string; truncated: boolean };
 
+/**
+ * `p`, or a rejection with code `aborted` as soon as `signal` aborts: a
+ * provider without `stream` may not stop when asked, and the ask must not wait
+ * for it (holding the asker's slot). Its late result or error is dropped.
+ */
+function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new AskProviderError("aborted"));
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(v);
+      },
+      (err: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 /** The style element for `prefs`; never throws for a refused page (the default tone stands in). */
 async function resolveStyle(prefs: HelperPrefs, ctx: McpContext, reads: AskReads, take: Take): Promise<StyleContext> {
   const preset = (tone: keyof typeof TONE_INSTRUCTIONS, audit: StyleContext["audit"] = tone): StyleContext => ({
@@ -850,6 +895,7 @@ export async function runAsk(
   deps: AskDeps,
   caller: { userId: string; orgId: string },
   input: AskInput,
+  hooks?: AskStreamHooks,
 ): Promise<AskResult> {
   const { provider, limits } = deps;
   const reads: AskReads = { ...defaultReads, ...deps.reads };
@@ -1137,10 +1183,34 @@ export async function runAsk(
       { role: "user", content: renderMessage(nonce, sources, draft, changes, input.selection, input.question, style) },
     ];
 
-    let reply: Awaited<ReturnType<AskProvider["complete"]>>;
+    const modelReq = { system: SYSTEM_PROMPT, messages, maxTokens: limits.maxTokens };
+    let reply: AskModelReply;
+    let streamed = "";
     try {
-      reply = await provider.complete({ system: SYSTEM_PROMPT, messages, maxTokens: limits.maxTokens });
+      if (!hooks) {
+        reply = await provider.complete(modelReq);
+      } else {
+        // A client already gone (it left while the ask was being read) never starts the model.
+        if (hooks.signal.aborted) throw new AskProviderError("aborted");
+        hooks.onSources(
+          citationsOf(
+            sources,
+            sources.flatMap((s) => (s.passages.length > 0 ? s.passages.map((p) => p.key) : [s.key])),
+          ),
+        );
+        const decode = createAnswerDecoder((text) => {
+          streamed += text;
+          hooks.onAnswerDelta(text);
+        });
+        reply = provider.stream
+          ? await provider.stream(modelReq, { signal: hooks.signal, onText: decode })
+          : await untilAborted(provider.complete(modelReq, { signal: hooks.signal }), hooks.signal);
+      }
     } catch (err) {
+      if (hooks?.signal.aborted) {
+        await finish("error", "client_aborted");
+        throw new AskError(499, "client_aborted");
+      }
       const code = err instanceof AskProviderError ? err.code : "provider_error";
       // The status only: an upstream message can quote the request.
       console.error(`[ask] provider ${code}${err instanceof AskProviderError && err.status ? ` (${err.status})` : ""}`);
@@ -1151,6 +1221,18 @@ export async function runAsk(
     if (!parsed) {
       await finish("error", "bad_model_output");
       throw new AskError(502, "ask_provider_error");
+    }
+    // The pieces streamed join to the final answer: what the decoder did not
+    // see (a provider without `stream`) is sent now, in one piece. Pieces that
+    // are not the start of the answer the output parses to (a duplicate
+    // `answer` key: the decoder streamed the first, JSON.parse kept the last)
+    // can never be followed by a `done` that says something else.
+    if (hooks && parsed.answer !== streamed) {
+      if (!parsed.answer.startsWith(streamed)) {
+        await finish("error", "stream_mismatch");
+        throw new AskError(502, "ask_provider_error");
+      }
+      hooks.onAnswerDelta(parsed.answer.slice(streamed.length));
     }
 
     // 5. Citations: only sources the model was given.
