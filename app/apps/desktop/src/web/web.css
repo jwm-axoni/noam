@@ -16747,9 +16747,10 @@ form.web-kbhome-card.is-add {
   padding: 18px 20px;
 }
 @media (max-width: 700px) {
-  /* Five short names fit across 390 px with no tab cut off at the edge. */
+  /* Five short names fit across 390 px with no tab cut off at the edge, in
+     Serenity's Inter as well as the other palettes' narrower Radio Canada Big. */
   .web-system-tabs {
-    gap: 10px;
+    gap: 6px;
   }
   .web-system-tabs button {
     padding: 0 2px 10px;
