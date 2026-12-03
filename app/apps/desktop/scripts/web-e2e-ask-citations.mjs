@@ -17,7 +17,8 @@
 //      - "Get a laptop", cited whole (no sections, no popover).
 //    A question about "every section" cites eight sections of one page (a
 //    popover taller than a short window).
-// 3. Drives the rail panel, the floating card and Home at 1280 px (hover,
+// 3. In Graphite (Serenity's quiet drawer has no chips: web-e2e-verified-serenity.mjs
+//    drives its folded sources), drives the rail panel, the floating card and Home at 1280 px (hover,
 //    keyboard, click through), then the card, the rail and Home at 390 px by
 //    touch, and checks at each destination that the section's heading sits at
 //    the top of the page column and the passage is lit, then fades.
@@ -301,6 +302,15 @@ try {
 
   mkdirSync(SHOTS, { recursive: true });
   browser = await chromium.launch();
+  // This run proves #254's chips, which every colour theme draws except Serenity: its quiet drawer folds
+  // them into one "N sources" line (PR 3a), proven by web-e2e-verified-serenity.mjs. So every window here
+  // starts in Graphite.
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (options) => {
+    const ctx = await newContext(options);
+    await ctx.addInitScript(() => localStorage.setItem("noam-theme-preset", "graphite"));
+    return ctx;
+  };
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2, colorScheme: "light" });
   const page = await signIn(context, "desktop");
   const asks = [];
