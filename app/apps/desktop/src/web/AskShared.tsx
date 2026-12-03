@@ -15,7 +15,6 @@ import { splitWikilinks } from "../lib/ask/prompt";
 import { sha256Text } from "../lib/workflows/packages/bytes";
 import {
   applyRefusal,
-  askErrorMessage,
   boldParts,
   historyFor,
   planAskEdits,
@@ -34,6 +33,7 @@ import type { AskBackend } from "../lib/ask/backend";
 import { ASK_WITH_NAMES, localAskError, runLocalAsk, type LocalAskAgent } from "./localAskModel";
 import { citedSections, sectionsFoot, sectionsHead, sourceName } from "./askCitationsModel";
 import { openAtSection, useSourceSections } from "./AskSources";
+import { askLine, draftText, streamDone, streamFailed, streamStarted, streamWrote, type AskStreamProgress } from "./askStreamModel";
 
 export type AskStatusLoad = { orgId: string; value: AskStatus | null; failed?: boolean };
 
@@ -84,6 +84,8 @@ export interface AskThreadsApi {
   /** Ask in thread `key`, with its earlier answered turns as history. The new turn's id, or null when one is in flight there. */
   send: (key: string, input: AskSendInput) => number | null;
   patch: (key: string, id: number, patch: Partial<AskTurn>) => void;
+  /** Stop a turn that is still being written: the request ends, and the turn keeps what was written (askStreamModel.ts). */
+  stop: (key: string, id: number) => void;
   clear: (key: string) => void;
 }
 
@@ -104,7 +106,16 @@ export function useAskThreads(api: ApiClient, local: LocalAskRunner | null = nul
   latest.current = threads;
   const nextId = useRef(1);
   const patch = useCallback((key: string, id: number, p: Partial<AskTurn>) => dispatch({ type: "patch", key, id, patch: p }), []);
-  const clear = useCallback((key: string) => dispatch({ type: "clear", key }), []);
+  // The server asks still in flight, so Stop and Start over can end them.
+  const running = useRef(new Map<number, { key: string; stop: AbortController }>());
+  const stop = useCallback((key: string, id: number) => {
+    const r = running.current.get(id);
+    if (r && r.key === key) r.stop.abort();
+  }, []);
+  const clear = useCallback((key: string) => {
+    for (const r of running.current.values()) if (r.key === key) r.stop.abort();
+    dispatch({ type: "clear", key });
+  }, []);
   const send = useCallback(
     (key: string, input: AskSendInput) => {
       const q = input.question.trim();
@@ -151,28 +162,46 @@ export function useAskThreads(api: ApiClient, local: LocalAskRunner | null = nul
           );
         return id;
       }
+      const halt = new AbortController();
+      running.current.set(id, { key, stop: halt });
+      let progress: AskStreamProgress = streamStarted([], input.docId);
       api
-        .ask(input.orgId, {
-          question: q,
-          vaultId: input.vaultId,
-          ...(input.docId ? { docId: input.docId } : {}),
-          ...(selection ? { selection } : {}),
-          ...(history.length ? { history } : {}),
-          ...(input.since && input.docId ? { since: input.since } : {}),
-        })
+        .askStreamed(
+          input.orgId,
+          {
+            question: q,
+            vaultId: input.vaultId,
+            ...(input.docId ? { docId: input.docId } : {}),
+            ...(selection ? { selection } : {}),
+            ...(history.length ? { history } : {}),
+            ...(input.since && input.docId ? { since: input.since } : {}),
+          },
+          {
+            signal: halt.signal,
+            onSources: (citations) => {
+              progress = streamStarted(citations, input.docId);
+              patch(key, id, { stream: progress });
+            },
+            onDelta: (text) => {
+              progress = streamWrote(progress, text);
+              patch(key, id, { stream: progress });
+            },
+          },
+        )
         .then(
-          (reply) => patch(key, id, { state: "answered", reply }),
+          (reply) => patch(key, id, streamDone(reply)),
           (err: unknown) => {
             const body = err instanceof ApiError ? (err.body as { error?: string; reason?: string } | undefined) : undefined;
             const status = err instanceof ApiError ? err.status : 0;
-            patch(key, id, { state: "failed", error: askErrorMessage(status, body?.error, body?.reason) });
+            patch(key, id, streamFailed({ stopped: halt.signal.aborted, status, code: body?.error, reason: body?.reason }));
           },
-        );
+        )
+        .finally(() => running.current.delete(id));
       return id;
     },
     [api, patch],
   );
-  return { threads, send, patch, clear };
+  return { threads, send, patch, stop, clear };
 }
 
 /**
@@ -217,6 +246,7 @@ export function AskTurnView({
   onOpenNote,
   onApply,
   onReject,
+  onStop,
   canApply = true,
 }: {
   turn: AskTurn;
@@ -226,22 +256,29 @@ export function AskTurnView({
   onOpenNote: (docId: string) => void;
   onApply: () => void;
   onReject: () => void;
+  /** Stop the answer while it is written (absent: no Stop is drawn). */
+  onStop?: () => void;
   /** False on a note this person can't edit: suggestions are shown, never offered to apply. */
   canApply?: boolean;
 }) {
   const t = turn;
   const others = t.reply ? t.reply.citations.filter((c) => c.docId !== docId) : [];
   const withheld = t.reply ? withheldMessage(t.reply.suggestionsWithheld) : null;
+  const line = askLine(t);
   return (
     <div className="web-ask-turn">
       {t.quote && <SelectionQuote text={t.quote} />}
       <p className="web-ask-question">{t.label ?? t.question}</p>
       <div className="web-ask-reply">
-        <p className="web-ask-who">
-          {ICON.sparkle}
-          {t.who ?? "Claude"}
-        </p>
-        {t.state === "asking" && <p className="muted">Thinking…</p>}
+        <AskWhoLine who={t.who ?? "Claude"} line={line} onStop={onStop} />
+        {t.state === "asking" && !t.stream && <p className="muted">Thinking…</p>}
+        {t.state === "asking" && t.stream?.text && <AnswerText text={draftText(t.stream.text)} onOpen={onOpenLink} writing />}
+        {t.state === "stopped" && (
+          <>
+            {t.stream?.text && <AnswerText text={draftText(t.stream.text)} onOpen={onOpenLink} />}
+            <p className="muted web-ask-note">Stopped</p>
+          </>
+        )}
         {t.state === "failed" && (
           <p className="web-ask-error" role="alert">
             {t.error}
@@ -257,6 +294,42 @@ export function AskTurnView({
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The turn's "Claude" line. While the answer is read and written it says so
+ * ("· reading 4 pages", "· writing", the pages' names in its tooltip) and ends
+ * in Stop; once settled it is just the name, as today.
+ */
+export function AskWhoLine({
+  who,
+  line,
+  onStop,
+  className = "web-ask-who",
+}: {
+  who: string;
+  line: ReturnType<typeof askLine>;
+  onStop?: () => void;
+  className?: string;
+}) {
+  return (
+    <p className={`${className}${line ? " is-streaming" : ""}`} title={line?.title ?? undefined}>
+      {ICON.sparkle}
+      <span>{who}</span>
+      {line?.status && (
+        <span className="web-ask-status" data-ask-status={line.status.startsWith("reading") ? "reading" : "writing"}>
+          · {line.status}
+          {line.status.startsWith("reading") && <span className="web-ask-dots" aria-hidden="true" />}
+        </span>
+      )}
+      {line?.stop && onStop && (
+        <button type="button" className="web-ask-stop" onClick={onStop} aria-label="Stop the answer">
+          <span className="web-ask-stop-square" aria-hidden="true" />
+          Stop
+        </button>
+      )}
+    </p>
   );
 }
 
@@ -347,9 +420,9 @@ function CitedChip({ citation: c, onOpenNote }: { citation: AskCitation; onOpenN
 }
 
 /** The answer as text: `[[wikilinks]]` open the note, `**bold**` is bold, nothing else is markup. */
-export function AnswerText({ text, onOpen }: { text: string; onOpen: (target: string) => void }) {
+export function AnswerText({ text, onOpen, writing = false }: { text: string; onOpen: (target: string) => void; writing?: boolean }) {
   return (
-    <div className="web-ask-answer">
+    <div className={`web-ask-answer${writing ? " is-writing" : ""}`}>
       {splitWikilinks(text).map((p, i) =>
         p.type === "text" ? (
           boldParts(p.text).map((b, j) => (b.bold ? <strong key={`${i}-${j}`}>{b.text}</strong> : <span key={`${i}-${j}`}>{b.text}</span>))
@@ -359,6 +432,7 @@ export function AnswerText({ text, onOpen }: { text: string; onOpen: (target: st
           </button>
         ),
       )}
+      {writing && <span className="web-ask-caret" aria-hidden="true" />}
     </div>
   );
 }

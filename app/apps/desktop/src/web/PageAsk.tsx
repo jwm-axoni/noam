@@ -308,6 +308,7 @@ export function PageAsk({
                   onOpenNote={onOpenNote}
                   onApply={() => void applyAskTurn(editHandle, t).then((p) => asks.patch(key, t.id, p))}
                   onReject={() => asks.patch(key, t.id, { changes: "rejected", error: undefined })}
+                  onStop={() => asks.stop(key, t.id)}
                   canApply={editable}
                 />
               ))}

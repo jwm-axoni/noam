@@ -188,6 +188,7 @@ export function trackedRanges(docLength: number, ops: readonly TextOp[]): Tracke
 }
 
 export const STALE_MESSAGE = "This page changed after Claude read it. Try again to get changes for the current text.";
+export const STOPPED_MESSAGE = "Stopped before Claude finished. Nothing was changed.";
 export const READ_ONLY_MESSAGE = "You can read this page but not edit it, so no changes are offered.";
 
 /** How an answered selection ask is shown in the box. */
@@ -224,6 +225,7 @@ export function selectionOutcome(input: {
   const t = input.turn;
   if (!t || t.state === "asking") return { kind: "asking" };
   if (t.state === "failed") return { kind: "failed", message: t.error ?? "Something went wrong. Try again." };
+  if (t.state === "stopped") return { kind: "failed", message: STOPPED_MESSAGE };
   if (t.changes === "applied" || t.changes === "rejected") return { kind: "settled", changes: t.changes };
   const suggestions: readonly AskSuggestion[] = t.reply?.suggestions ?? [];
   if (suggestions.length === 0) return { kind: "answer", note: null };

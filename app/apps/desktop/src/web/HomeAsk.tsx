@@ -10,7 +10,9 @@
 import { SHIELD_FILLED } from "./VerifiedShield";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiError, type ApiClient } from "../lib/api";
-import { ASK_MAX_QUESTION_CHARS, askErrorMessage, historyFor, type AskStatus, type AskTurn } from "./askModel";
+import { ASK_MAX_QUESTION_CHARS, historyFor, type AskStatus, type AskTurn } from "./askModel";
+import { askLine, draftText, streamDone, streamFailed, streamStarted, streamWrote, type AskStreamProgress } from "./askStreamModel";
+import { AskWhoLine } from "./AskShared";
 import { useHelperPrefs } from "./HelperPrefs";
 import { helperDisplayName } from "./helperModel";
 import {
@@ -74,6 +76,9 @@ export function HomeAsk({
   // A conversation's generation: closing one makes any answer still in flight land nowhere.
   const generation = useRef(0);
   const nextId = useRef(1);
+  // The answer still being written: closing the conversation, a new one, Stop or leaving Home ends it.
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => () => running.current?.abort(), []);
   const [question, setQuestion] = useState("");
   const [followUp, setFollowUp] = useState("");
   const open = turns.length > 0;
@@ -94,16 +99,40 @@ export function HomeAsk({
       if (generation.current !== gen) return;
       setTurns((all) => all.map((t) => (t.id === id ? { ...t, ...patch } : t)));
     };
-    api.ask(orgId, { question: q, vaultId, ...(history.length ? { history } : {}) }).then(
-      (reply) => land({ state: "answered", reply }),
-      (err: unknown) => {
-        const body = err instanceof ApiError ? (err.body as { error?: string; reason?: string } | undefined) : undefined;
-        land({ state: "failed", error: askErrorMessage(err instanceof ApiError ? err.status : 0, body?.error, body?.reason) });
-      },
-    );
+    running.current?.abort();
+    const halt = new AbortController();
+    running.current = halt;
+    let progress: AskStreamProgress = streamStarted([], null);
+    api
+      .askStreamed(
+        orgId,
+        { question: q, vaultId, ...(history.length ? { history } : {}) },
+        {
+          signal: halt.signal,
+          onSources: (citations) => {
+            progress = streamStarted(citations, null);
+            land({ stream: progress });
+          },
+          onDelta: (text) => {
+            progress = streamWrote(progress, text);
+            land({ stream: progress });
+          },
+        },
+      )
+      .then(
+        (reply) => land(streamDone(reply)),
+        (err: unknown) => {
+          const body = err instanceof ApiError ? (err.body as { error?: string; reason?: string } | undefined) : undefined;
+          land(streamFailed({ stopped: halt.signal.aborted, status: err instanceof ApiError ? err.status : 0, code: body?.error, reason: body?.reason }));
+        },
+      )
+      .finally(() => {
+        if (running.current === halt) running.current = null;
+      });
   };
 
   const close = () => {
+    running.current?.abort();
     generation.current++;
     asked.current = { answerId: null, ids: new Set() };
     setLive({ answerId: null, statuses: {} });
@@ -156,7 +185,8 @@ export function HomeAsk({
   const busy = turns.some((t) => t.state === "asking");
   const blocked = availability.kind === "blocked" ? availability.notice : null;
   const { saved: helper } = useHelperPrefs();
-  const byline = answerByline(helperDisplayName(helper.name), cards);
+  const helperName = helperDisplayName(helper.name);
+  const byline = answerByline(helperName, cards);
 
   return (
     <div className={`web-home-ask${open ? " is-open" : ""}`}>
@@ -219,7 +249,17 @@ export function HomeAsk({
           {turns.map((t, i) => (
             <div key={t.id} className="web-home-ask-turn">
               {i > 0 && <p className="web-home-ask-q">{t.question}</p>}
-              {t.state === "asking" && <p className="web-home-ask-quiet">Thinking…</p>}
+              {t.state === "asking" && (
+                <AskWhoLine who={helperName} line={askLine(t)} onStop={() => running.current?.abort()} className="web-home-ask-by" />
+              )}
+              {t.state === "asking" && !t.stream && <p className="web-home-ask-quiet">Thinking…</p>}
+              {t.state === "asking" && t.stream?.text && <AnswerText text={draftText(t.stream.text)} notes={notes} onOpen={onOpenNote} writing />}
+              {t.state === "stopped" && (
+                <>
+                  {t.stream?.text && <AnswerText text={draftText(t.stream.text)} notes={notes} onOpen={onOpenNote} />}
+                  <p className="web-home-ask-quiet">Stopped</p>
+                </>
+              )}
               {t.state === "failed" && (
                 <p className="web-home-ask-error" role="alert">
                   {t.error}
@@ -260,10 +300,13 @@ function AnswerText({
   text,
   notes,
   onOpen,
+  writing = false,
 }: {
   text: string;
   notes: readonly HomeAskNote[];
   onOpen: (docId: string) => void;
+  /** Still being written: a soft caret after the last word. */
+  writing?: boolean;
 }) {
   const paragraphs = text.split(/\n{2,}/).filter((p) => p.trim() !== "");
   return (
@@ -280,6 +323,7 @@ function AnswerText({
               </button>
             );
           })}
+          {writing && pi === paragraphs.length - 1 && <span className="web-ask-caret" aria-hidden="true" />}
         </p>
       ))}
     </div>

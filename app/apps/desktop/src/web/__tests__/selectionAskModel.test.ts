@@ -15,6 +15,7 @@ import {
   selectionChips,
   selectionExcerpt,
   selectionOutcome,
+  STOPPED_MESSAGE,
   selectionPending,
   selectionTooLong,
   selectionTypedRequest,
@@ -162,6 +163,13 @@ describe("what an answer becomes in the box", () => {
     expect(selectionOutcome({ ...base, turn: undefined, ops: null }).kind).toBe("asking");
     expect(selectionOutcome({ ...base, turn: { id: 1, question: "q", state: "asking" }, ops: null }).kind).toBe("asking");
     expect(selectionOutcome({ ...base, turn: { id: 1, question: "q", state: "failed", error: "No." }, ops: null })).toEqual({ kind: "failed", message: "No." });
+  });
+
+  it("stopped (Stop pressed in the rail or the card while it was written): nothing to keep, said plainly", () => {
+    expect(selectionOutcome({ ...base, turn: { id: 1, question: "q", state: "stopped", stream: { pages: [], readsOpen: true, text: "Half" } }, ops: null })).toEqual({
+      kind: "failed",
+      message: STOPPED_MESSAGE,
+    });
   });
 
   it("no edits: the answer, as text in the box", () => {

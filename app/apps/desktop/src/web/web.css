@@ -6284,6 +6284,76 @@ a.web-home-tile:focus-visible,
   overflow-wrap: anywhere;
   color: var(--text-primary);
 }
+/* A streamed answer (option B, docs/design/streaming-answers/): the Claude line
+   says what is happening and ends in Stop; the text writes in with a soft caret. */
+.web-ask-who.is-streaming,
+.web-home-ask-by.is-streaming {
+  display: flex;
+}
+.web-ask-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.web-ask-dots {
+  display: inline-block;
+  width: 18px;
+  height: 4px;
+  background: radial-gradient(circle, currentColor 1.6px, transparent 2px) 0 50% / 6px 4px repeat-x;
+  opacity: 0.7;
+}
+.web-ask-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.web-ask-stop:hover {
+  color: var(--text-primary);
+}
+.web-ask-stop:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.web-ask-stop-square {
+  width: 8px;
+  height: 8px;
+  border-radius: 1.5px;
+  background: currentColor;
+}
+.web-ask-caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 1.05em;
+  margin-left: 1px;
+  vertical-align: -0.15em;
+  background: var(--text-primary);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .web-ask-caret {
+    animation: web-ask-caret 1.1s ease-in-out infinite;
+  }
+  .web-ask-dots {
+    animation: web-ask-dots 1.2s ease-in-out infinite;
+  }
+}
+@keyframes web-ask-caret {
+  50% {
+    opacity: 0.25;
+  }
+}
+@keyframes web-ask-dots {
+  50% {
+    opacity: 0.3;
+  }
+}
 .web-ask-link {
   padding: 0;
   border: 0;

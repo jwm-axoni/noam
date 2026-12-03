@@ -10,6 +10,7 @@
 // revision: a page that moved on since the ask is refused, never patched.
 
 import type { AskEdit, AskSuggestion, AskCitation, AskReply, AskStatus, AskHistoryTurn } from "../lib/askTypes";
+import type { AskStreamProgress } from "./askStreamModel";
 
 export type { AskEdit, AskSuggestion, AskCitation, AskReply, AskStatus, AskHistoryTurn };
 
@@ -24,8 +25,11 @@ export interface AskTurn {
   quote?: string;
   /** Who answers, when it is not the company's Claude (Ask on this Mac: "Claude Code", "Codex"). */
   who?: string;
-  state: "asking" | "answered" | "failed";
+  /** `stopped`: the person pressed Stop while it was written (askStreamModel.ts). */
+  state: "asking" | "answered" | "failed" | "stopped";
   reply?: AskReply;
+  /** While a streamed answer is read and written (and what a Stop kept): askStreamModel.ts. */
+  stream?: AskStreamProgress;
   error?: string;
   /** What happened to this turn's suggested changes. */
   changes?: "applied" | "rejected" | "stale" | "failed";
