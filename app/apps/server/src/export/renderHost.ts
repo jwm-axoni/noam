@@ -65,8 +65,8 @@ export class RenderHost {
   constructor(timeoutMs = renderTimeoutMs()) {
     // Under tsx/vitest this module is the .ts source; in production it is dist/*.js.
     const ts = import.meta.url.endsWith(".ts");
-    this.worker = new Worker(new URL(ts ? "./render-worker.ts" : "./render-worker.js", import.meta.url), {
-      execArgv: ts ? ["--import", "tsx"] : [],
+    this.worker = new Worker(new URL(ts ? "./render-worker-dev.mjs" : "./render-worker.js", import.meta.url), {
+      execArgv: [],
       resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB },
     });
     this.worker.unref();
