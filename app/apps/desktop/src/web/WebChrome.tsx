@@ -11,7 +11,8 @@ import {
 import { createPortal } from "react-dom";
 import { FileText, PanelLeftClose, Table2 } from "lucide-react";
 import { Avatar } from "../components/Avatar";
-import { nextRovingIndex } from "./drawer";
+import { containSettingsBackground } from "../components/settings/focusContainment";
+import { nextRovingIndex, trapTabTarget } from "./drawer";
 import { breadcrumbFor, matchNotes, SEARCH_MIN_CHARS, searchShortcutLabel, snippetParts, textHits, vaultMonogram } from "./shell";
 import type { VaultSearchItem } from "../lib/api";
 import { noteLabel } from "../lib/notePath";
@@ -214,7 +215,8 @@ export function MenuButton({
   fixed?: boolean;
   /**
    * A phone's sheet from the bottom, over a backdrop (the row menu's) that takes every tap outside
-   * the menu: the tap closes the menu and reaches nothing under it.
+   * the menu: the tap closes the menu and reaches nothing under it. It is modal for the keyboard
+   * too: everything behind it is inert, and Tab walks its items round instead of leaving it.
    */
   sheet?: boolean;
   /** Extra class on the wrapper (where a row sizes its menus). */
@@ -245,8 +247,20 @@ export function MenuButton({
   const menuRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
+  /** Frees what an open sheet made inert (review round 3: Tab and Shift+Tab reached the rows behind it). */
+  const releaseRef = useRef<(() => void) | null>(null);
   const onClosedRef = useRef(onClosed);
   onClosedRef.current = onClosed;
+
+  useEffect(() => {
+    if (!open || !sheet || !backdropRef.current) return;
+    const release = containSettingsBackground(backdropRef.current);
+    releaseRef.current = release;
+    return () => {
+      release();
+      if (releaseRef.current === release) releaseRef.current = null;
+    };
+  }, [open, sheet]);
 
   useEffect(() => {
     if (!open) {
@@ -283,6 +297,9 @@ export function MenuButton({
   }, [open, fixed, align, menuClassName]);
 
   const close = (refocus: boolean) => {
+    // The button is behind a sheet, inert until this frees it: focus could not go back to it otherwise.
+    releaseRef.current?.();
+    releaseRef.current = null;
     setOpen(false);
     if (refocus) buttonRef.current?.focus();
   };
@@ -303,11 +320,19 @@ export function MenuButton({
       close(true);
       return;
     }
+    const entries = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')];
     if (e.key === "Tab") {
-      setOpen(false);
+      if (!sheet) {
+        setOpen(false);
+        return;
+      }
+      // A sheet keeps Tab: it walks the items round, and goes no further (not to the Inbox sheet's own trap).
+      e.preventDefault();
+      e.stopPropagation();
+      const at = entries.indexOf(document.activeElement as HTMLButtonElement);
+      entries[trapTabTarget(at, entries.length, e.shiftKey) ?? at + (e.shiftKey ? -1 : 1)]?.focus();
       return;
     }
-    const entries = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')];
     const key = e.key === "ArrowDown" ? "ArrowRight" : e.key === "ArrowUp" ? "ArrowLeft" : e.key;
     const next = nextRovingIndex(entries.indexOf(document.activeElement as HTMLButtonElement), entries.length, key);
     if (next === null) return;

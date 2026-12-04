@@ -19033,9 +19033,11 @@ form.web-kbhome-card.is-add {
 :root[data-theme-preset="serenity"] .web-inbox-tabs::-webkit-scrollbar {
   display: none;
 }
+/* The underline is the tab's bottom 2 px, sitting on the tabs' hairline as the board draws it. Laid 1 px
+   over the hairline, the scrolling row clipped half of it away (review round 3: 1 px painted). */
 :root[data-theme-preset="serenity"] .web-inbox-col .web-review-chip.web-inbox-tab {
   height: 34px;
-  margin-bottom: -1px;
+  margin-bottom: 0;
   padding: 0;
   border: 0;
   border-radius: 0;
