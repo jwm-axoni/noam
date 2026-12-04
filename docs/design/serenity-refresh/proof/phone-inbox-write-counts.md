@@ -124,3 +124,47 @@ One run of `app/apps/desktop/scripts/web-e2e-inbox-phone-serenity.mjs` (its `wri
 | double tap on the sidebar's Inbox over a page at 60 ms |  |  | 0 |  |  | 0 |  |  | 0 |
 | double tap on the sidebar's Inbox over a page at 150 ms |  |  | 0 |  |  | 0 |  |  | 0 |
 | double tap on the sidebar's Inbox over a page at 350 ms |  |  | 0 |  |  | 0 |  |  | 0 |
+
+## Slow writes and re-reads (review round 2)
+
+The same run's `class-cases.json`: 390 × 844 with touch, light. Each write is held at the browser; the presses are timed on the page's clock from the moment the written row turned done (or, for a re-read, the rows changed). Each cell is the number of writes the presses sent, never counting the held write itself. See `../README.md`, "Slow writes, re-reads and another tab".
+
+| Case | Presses | list | sheet |
+|---|---|---|---|
+| File it: where its write was, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
+| File it: the row below's write word, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
+| File it: the row above's write word, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
+| File it: nothing open, the row below's File it at 50 ms | 1 | 1 (writes that row) | 1 (writes that row) |
+| File it: nothing open, the row below's File it at 450 ms | 1 | 1 (writes that row) | 1 (writes that row) |
+| the review's steps, File it: the spot below at 50 ms | 1 | 1 (the word there all along (File it)) | 1 (the word there all along (File it)) |
+| the review's steps, File it: the spot below at 87 ms | 1 | 1 (the word there all along (File it)) | 1 (the word there all along (File it)) |
+| Leave without a type: where its write was, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
+| Leave without a type: the row below's write word, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
+| Leave without a type: the row above's write word, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
+| Leave without a type: nothing open, the row below's File it at 50 ms | 1 | 1 (writes that row) | 1 (writes that row) |
+| Leave without a type: nothing open, the row below's File it at 450 ms | 1 | 1 (writes that row) | 1 (writes that row) |
+| Snooze: where its write was, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
+| Snooze: the row below's write word, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
+| Snooze: the row above's write word, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
+| Snooze: nothing open, the row below's Still accurate at 50 ms | 1 | 1 (writes that row) | 1 (writes that row) |
+| Snooze: nothing open, the row below's Still accurate at 450 ms | 1 | 1 (writes that row) | 1 (writes that row) |
+| Still accurate: where its write was, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
+| Still accurate: the row below's write word, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
+| Still accurate: the row above's write word, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
+| Still accurate: nothing open, the row below's Still accurate at 50 ms | 1 | 1 (writes that row) | 1 (writes that row) |
+| Still accurate: nothing open, the row below's Still accurate at 450 ms | 1 | 1 (writes that row) | 1 (writes that row) |
+| the review's steps, Still accurate: the spot below at 50 ms | 1 | 1 (the word there all along (Still accurate)) | 1 (the word there all along (Still accurate)) |
+| the review's steps, Still accurate: the spot below at 87 ms | 1 | 1 (the word there all along (Still accurate)) | 1 (the word there all along (Still accurate)) |
+| Publish: where its write was, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
+| Publish: the row below's write word, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
+| Publish: the row above's write word, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
+| Publish: nothing open, the row below's Still accurate at 50 ms | 1 | 1 (writes that row) | 1 (writes that row) |
+| Publish: nothing open, the row below's Still accurate at 450 ms | 1 | 1 (writes that row) | 1 (writes that row) |
+| a re-read takes out a page above the finger, Still accurate pressed at 60 ms | 1 | 0, seen at 64 ms | 0, seen at 62 ms |
+| a re-read takes out a page above the finger, Still accurate pressed at 150 ms | 1 | 0, seen at 156 ms | 0, seen at 153 ms |
+| a re-read takes out a page above the finger, Still accurate pressed at 350 ms | 1 | 0, seen at 356 ms | 0, seen at 352 ms |
+| a re-read takes out a page above the finger, Still accurate pressed at 450 ms | 1 | 1, seen at 453 ms | 1, seen at 455 ms |
+| a re-read adds a page above the finger, Still accurate pressed at 60 ms | 1 | 0, seen at 63 ms | 0, seen at 62 ms |
+| a re-read adds a page above the finger, Still accurate pressed at 150 ms | 1 | 0, seen at 152 ms | 0, seen at 152 ms |
+| a re-read adds a page above the finger, Still accurate pressed at 350 ms | 1 | 0, seen at 353 ms | 0, seen at 353 ms |
+| a re-read adds a page above the finger, Still accurate pressed at 450 ms | 1 | 1, seen at 453 ms | 1, seen at 453 ms |

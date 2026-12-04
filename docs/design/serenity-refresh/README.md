@@ -743,11 +743,12 @@ and under. Every other colour theme at every width, and Serenity at 701 px and u
 browser run proves it element for element (below).
 
 Where it lives. The decisions are pure and tested in `inboxPhoneModel.ts`: `phoneInbox`, `inboxOpensAsSheet`,
-`phoneActions`, `confirmLabel`, `pickedWrite`, the row in hand (`inHand`, `rowWrites`), the written rows
-(`placeSettled`, `doneReason`, `doneWord`). `Inbox.tsx` draws the phone row (`phoneRow`) and the sheet (`sheet` prop,
-`usePhoneInbox`). `WebApp.tsx` opens the sheet from the sidebar's Inbox, reads both lists again when it opens, and
-covers a tapped spot (`shieldLastTap`). The look is one block at the end of `web.css`, scoped to `.web-inbox-col.is-phone`,
-a class React sets only in Serenity at 700 px and under. The sheet itself (handle, focus trap, toasts above it, Ctrl/⌘ K,
+`phoneActions`, `confirmLabel`, `pickedWrite`, the row in hand (`inHand`, `rowWrites`), the 400 ms rule (`pressActs`,
+`pressGate`), the written rows (`settlesHere`, `placeSettled`, `doneReason`, `doneWord`). `Inbox.tsx` draws the phone
+row (`phoneRow`) and the sheet (`sheet` prop, `usePhoneInbox`), and observes its rows for the 400 ms rule. `WebApp.tsx`
+opens the sheet from the sidebar's Inbox, reads both lists again when it opens, and holds a press on the page for
+400 ms after the sheet goes (`pageGate`). The look is one block at the end of `web.css`, scoped to
+`.web-inbox-col.is-phone`, a class React sets only in Serenity at 700 px and under. The sheet itself (handle, focus trap, toasts above it, Ctrl/⌘ K,
 route changes, the phone tab spacing) is the earlier attempt's (`feat/serenity-quiet-list-phone`); its phone row menus
 and row layout are not reused.
 
@@ -762,21 +763,29 @@ finger aimed at something else. Here that is taken away by structure, plus one r
    or a chip is, and above every chip, so no tap aimed at a row below can reach it.
 2. **While a row is open, the other rows' write buttons do nothing.** Opening it moved every row under it; a quick tap
    aimed at one of them lands on the open row's chips or on a grey button (`aria-disabled`, the quiet grey).
-3. **A press that begins under 400 ms after the layout moved writes nothing.** The layout moves when a row's choices
-   open or close (the trigger again, Escape, the row filed elsewhere, Search over the list) or the Inbox comes or goes
-   (the sheet opens or closes, a row picked opens its page, another tab). A pointer press that BEGINS (its
-   `pointerdown`, not its release) less than 400 ms after that writes nothing in the Inbox, and once the sheet or the
-   list went, does nothing at all on the page that came up under it. It was aimed at a layout that is gone: nobody
-   reads a new one and aims again in under 400 ms. From 400 ms on a press acts on its first activation; a key is never
-   held. One clock, `performance.now`, injected into `inboxPhoneModel.ts pressGate` (`pressActs` is the rule).
+3. **A press that begins under 400 ms after the layout moved writes nothing.** A pointer press that BEGINS (its
+   `pointerdown`, not its release) less than 400 ms after the rows moved writes nothing in the Inbox, and once the
+   sheet or the list went, does nothing at all on the page that came up under it. It was aimed at a layout that is
+   gone: nobody reads a new one and aims again in under 400 ms. From 400 ms on a press acts on its first activation; a
+   key is never held. One clock, `performance.now`, injected into `inboxPhoneModel.ts pressGate` (`pressActs` is the
+   rule). **What moved is observed, not listed** (review round 2): a `ResizeObserver` on every row and on what sits
+   above the list (the handle, the header, the tabs), and a `MutationObserver` on the list's rows, stamp the clock
+   whenever a row's height changes or a row comes or goes, whatever the cause: a row's choices opened or closed, a
+   re-read that takes out or adds a page, another tab, a font arriving. The Inbox's own scroll of opened choices into
+   view stamps it too; a person's scrolling does not. The page under the sheet has its own stamp for the sheet coming
+   and going (`WebApp.tsx pageGate`).
 4. **A written row stays where it was.** It is not taken out of the list: it is drawn done ("Filed under **Meeting**",
-   "Snoozed for **14 days**", a check and "Filed" where its action was), at the height it had, its buttons inert, until
-   the list is drawn anew (another tab, page or width, the sheet opened again). So the second tap of a double tap on
-   File it lands on that row. On `main` the next row moves up and the second tap files it.
-5. **A written row's done marker stays in the list it was written from**, while that list is on screen. A write that
+   "Snoozed for **14 days**", a check and "Filed" where its action was), at the height it had when the write landed
+   (kept as its `min-height`) and with the choices it had open, its buttons inert, until the list is drawn anew
+   (another tab, page or width, the sheet opened again). So the answer to a write moves nothing, and the second tap of
+   a double tap on File it lands on that row. On `main` the next row moves up and the second tap files it.
+5. **A row whose write is out takes no tap.** Its words are `inert` until the answer lands (the row is dimmed and
+   `aria-busy`), so it cannot be opened or written again; review round 2 opened Change on a row whose File it was
+   slow, and when the answer closed it the rows below slid up under the finger.
+6. **A written row's done marker stays in the list it was written from**, while that list is on screen. A write that
    finishes after another tab, page or width was drawn draws nothing anywhere (`settlesHere`), so no row of To sort
-   ever shows up done in To approve, and every tab's rows are as many as its count says.
-6. **Publish** keeps `main`'s held-Enter guard. Its question puts its words where "Approve and publish" was and its
+   ever shows up done in To approve or in All, and every tab's rows are as many as its count says.
+7. **Publish** keeps `main`'s held-Enter guard. Its question puts its words where "Approve and publish" was and its
    answers at the line's end.
 
 ### Decisions on gaps (the builder's calls, recorded here)
@@ -806,50 +815,81 @@ finger aimed at something else. Here that is taken away by structure, plus one r
 - **On `/review`** the full-screen list keeps its header (the menu button, "Inbox 18"), the menu button 44 px.
 - **44 px targets:** every word, tab and chip (a 32 px pill in a 44 px target), the header's button, the handle (120 × 44).
 - **The written rows stay until the list is drawn anew.** The tabs' counts follow the server meanwhile.
+- **While a write is out, the other rows' triggers still work** (review round 2). A neighbour can be opened; its
+  chips wait, greyed, until the answer lands, and opening it closes the busy row's own choices before the answer, so
+  the answer still moves nothing.
+- **An answer that moves nothing holds nothing** (review round 2). With no row open when a slow write is answered, a
+  press on another row's write word acts at once, even 50 ms after, because that word did not move under the
+  finger; with a row open, rule 2 keeps the other rows' words from writing. The browser run measures both.
+- **A re-read that changes rows above a scrolled list holds presses too.** The browser's scroll anchoring can keep the
+  rows in view where they were while a page above them comes or goes; the observer still sees a row come or go, so a
+  press on an unmoved word in the next 400 ms does nothing, and the next one acts.
 
 ### Parity: option 3, the sheet
 
-Every difference visible in the side by side below, gone over element by element.
+Every difference visible in the side by side below, gone over element by element from the top (review round 2 found
+three left out; this is the list after a second pass).
 
 | Element of the board | State |
 |---|---|
-| The phone's status bar (9:41, signal) | Not built: it is the board's phone frame; the run's browser has none. |
-| Top bar "≡ HR / Policies ⋯" | Changed: the app's own top bar, unchanged by this PR: the menu, the cut path ("L… / Acceptable use …"), the star, the helpful thumbs, the access button and ⋯. |
-| The open page above the sheet: title, "By Elena Vance · In review", its first heading | Built with the demo's page, "Acceptable use of AI tools" (no cover, waiting for approval), as the board's. Changed: "+ Add cover" above the title (shown on touch), the page's type icon, a title on two lines, the byline as PR 3a draws it (the owner's avatar, "In review" as a chip with its shield), and the page's properties row ("type policy · owner Marcus Reed") where the board shows its first heading. |
+| The phone's status bar (9:41, signal, battery) and the frame's rounded bottom corners | Not built: the board's phone frame; the run's browser has none. |
+| Top bar "≡ HR / Policies ⋯", the path in grey | Changed: the app's own top bar, unchanged by this PR: the menu, the cut path ("L… / Acceptable use …", the page's name in ink), the star, the helpful thumbs, the access button (a lock in a bordered square) and ⋯. A hairline under it, as drawn. |
+| (No cover line) | Changed: "+ Add cover" over the title (the editor shows it on touch). |
+| (No icon) | Changed: the page's type icon, a blue outline, before the title. |
+| Title "Field Travel & Expense Policy" on one line | Built with the demo's page, "Acceptable use of AI tools" (no cover, waiting for approval, as the board's), larger and on two lines. |
+| Byline "By Elena Vance · In review" in grey words | Changed: PR 3a's byline: the owner's avatar ("MR" on their participant colour, which the demo seed picks afresh each time), "By Marcus Reed" with the name in ink, "In review" as a grey chip with a shield. |
+| "1. Daily meal allowance", the page's first heading | Changed: this page's properties row ("type policy · owner Marcus Reed") comes first. |
 | The page dimmed | Built: the board's 10% dim. The page under it is `inert` while the sheet is open. |
-| A bottom sheet, rounded top corners, a soft shadow, about 72% of the screen | Built: 16 px corners, a shadow, its top at 236 px on an 844 px screen (the board's at 221 on 780). |
-| The grab handle, 38 × 5 px, 8 px under the sheet's edge | Built: 38 × 5 at 8 px. Changed: a darker grey, 3.6:1 light and 3.5:1 dark (the board's is 1.2:1, under a control's 3:1). It is a 120 × 44 button named "Close Inbox". |
-| No header in the sheet | Built: the tabs come first. |
-| Tabs "All 5 · To sort 2 · To approve 3", the chosen one underlined | Built: the demo's counts (18, 6, 12), 44 px tabs, the chosen one ink at weight 600 with a 2 px underline under its words, counts in the quiet grey, a hairline under the tabs, the words 32 px in, as drawn. |
-| Rows: name and time ("12m"), one reason line | Built, the app's own time words ("12m ago") and the demo's pages and people. A row sent for approval says who sent it and nothing more ("Priya Nair sent this for approval"), as drawn; the desktop column also quotes what they said (review round 1: the phone rows quoted it too). |
-| No line between the sheet's rows | Changed: a hairline under each row, as option A's mockup (picked after this board) and the full-screen list draw them. |
+| The sheet: rounded top corners, a soft shadow, its top at 221 on a 780 screen | Built: 16 px corners and a shadow, its top at 236 on 844 (about 72% of the screen, as drawn). |
 | The sheet frosted, the page faint through it | Changed: opaque paper, as every Serenity sheet is below 700 px (PR 1). |
-| Only one row (Q4 planning sync) shows its actions, "Change · File it", on a soft rounded fill | Changed: every row shows its action line, "Change ⌄ · File it", "Approve and publish", "Choose type ⌄" (the owner's brief: a row shows its main action and a secondary word; a finger has no hover). So a row is about 100 px from one name to the next where the board's are 57, and the sheet shows five rows and the top of a sixth where the board's five end with room to spare. Each word is a 44 px target. |
-| The highlighted row is Q4 planning sync, not the open page | Changed: the soft rounded fill, 8 px in from either side, marks the row of the page under the sheet ("Acceptable use of AI tools"), as the desktop column marks the open page. |
-| "Change" with no caret | Changed: a caret after Change (see Decisions). |
+| The grab handle, 38 × 5, light grey, 8 px under the edge | Built: 38 × 5 at 8 px. Changed: a darker grey, 3.6:1 light and 3.5:1 dark (the board's is 1.2:1, under a control's 3:1). It is a 120 × 44 button named "Close Inbox". |
+| No header in the sheet | Built: the tabs come first. |
+| Tabs "All 5 · To sort 2 · To approve 3", the words 32 px in | Built with the demo's counts (18, 6, 12), the words 32 px in, each tab a 44 px target. |
+| The chosen tab, "All" in ink at a heavy weight, a 2 px underline under its words and count | Built: weight 600, a 2 px ink underline under "All 18". |
+| The other tabs' words in grey at a medium weight (about 500) | Changed: weight 400, in the secondary grey (a little darker than the board's). The desktop column's tabs are 400 against their board's medium the same way (PR 3b), so the phone keeps the desktop's weight rather than fork it. |
+| Each count lighter than its word and at a medium weight, "5" grey beside the bold "All" | Changed: every count at weight 400 in the quiet grey (between the tertiary and secondary greys), close enough to the other tabs' words that the two read as one grey. |
+| A hairline under the tabs, about 16 px short of each side | Changed: the hairline runs edge to edge. |
+| Row names, bold, about 15 px | Changed: 14 px at weight 600, a step lighter. |
+| Times "12m", "3h", "2h", "5h", "Nov 2" | Changed: the app's own time words ("28m ago", "1h ago", "6 days ago"), in the quiet grey. |
+| Reason lines: "**Priya Shah** sent this for approval", "Looks like a **Meeting** · You", "No type yet · Docs helper via MCP", "**Overdue** · last checked 200 days ago" | Built with the demo's pages and people. A row sent for approval says who sent it and nothing more ("**Priya Nair** sent this for approval", "**Marcus Reed** sent this for approval"), no quoted message, as drawn; the desktop column also quotes what they said (review round 1: the phone rows quoted it too). Changed: the grey words a little darker than the board's, the bold words at weight 500 (the board's look about 600). |
+| No line between the sheet's rows | Changed: a hairline under each row, as option A's mockup (picked after this board) and the full-screen list draw them. |
+| Only one row (Q4 planning sync) shows its actions, "Change · File it" | Changed: every row shows its action line, "Change ⌄ · File it", "Approve and publish", "Choose type ⌄" (the owner's brief: a row shows its main action and a secondary word; a finger has no hover). So a row is about 100 px from one name to the next where the board's are 57, and the sheet shows five rows and the top of a sixth where the board's five end with room to spare. |
+| "Change" in dark grey at a heavy weight, no caret, then "File it" in blue, about 15 px apart | Changed: "Change" in ink at weight 500 with a caret (see Decisions), "File it" in sapphire at 600, about 27 px apart: each word is a 44 px target. |
+| The rows sent for approval have no action words | Changed: "Approve and publish" in sapphire on each (the row above). |
+| The highlighted row is Q4 planning sync: a soft rounded fill, 8 px in from either side | Changed: the same fill marks the row of the page under the sheet ("Acceptable use of AI tools"), as the desktop column marks the open page. |
+| Empty paper under the last row, down to the frame's foot | Changed: the list goes on ("Objection notes" cut at the screen's foot). |
 | Picking a row closes the sheet | Built: it opens that page. Escape, the handle and a tap on the dim close it too; Tab stays inside it. |
 | (Not on the board) toasts over the sheet | Built: "Filed …" shows above the sheet and its Dismiss is what a tap there reaches. |
 | (Not on the board) `/review` with no page open | The full-screen list, with the same rows and tabs and the app's header ("≡ Inbox 18"). |
 
 ### Parity: option A, the row that opens inside
 
-Every difference visible in the side by side below.
+Every difference visible in the side by side below, from the top. The mockup is drawn small, so sizes are compared
+with the rows' own names.
 
 | Element of the mockup | State |
 |---|---|
-| The page above the sheet, "By Marcus Reed · In review" in blue words | Changed: the app's page head and top bar, as in the table above (the byline's "In review" is PR 3a's chip). |
-| The page above the sheet, not dimmed | Changed: dimmed 10%, as option 3's board draws it. |
-| The handle and the tabs "All 8 · To sort 6 · To approve 2", each count in its label's colour | Built: the handle darker (3:1), the demo's counts, each count in the quiet grey after its label (option 3's board draws them so). |
-| Row 1 "Competitor teardown", 12m ago, "Looks like a Doc · You" | Built as the demo's first row ("Call notes - Northwind renewal", "Looks like a Meeting · You"); the open row is the second, as drawn. |
-| Row 1's words "File it" (sapphire) then "Change" | Changed: "Change ⌄" then "File it" (see Decisions: the trigger comes first and never moves). While a row is open, "File it" is grey (rule 2); the mockup draws it sapphire. |
-| The open row on a soft fill | Built. |
+| The caption over it ("A · Opens inside the row" and its line) and the trade-off under it | Not UI: the mockup's notes. |
+| A phone frame with rounded corners and a thin border | Not built: the run's browser has no frame. |
+| The page above the sheet: "Acceptable use of AI tools" small and bold on one line, "By Marcus Reed · In review" with "In review" in blue words, on light paper | Changed: the app's top bar and page head, as in the table above: the type icon, "+ Add cover", the title larger and on two lines, the avatar, "In review" as a grey chip, the properties row. |
+| The page not dimmed | Changed: dimmed 10%, as option 3's board draws it. |
+| The sheet white, its top at about 18% of the phone | Changed: on the paper, its top at 28% (option 3's height). |
+| The handle, dark grey, about 34 × 4 | Built at option 3's size, 38 × 5, in a grey of 3.6:1. |
+| Tabs "All 8 · To sort 6 · To approve 2", 14 px in and as large as the row names, each count in its word's colour, "All 8" bold | Changed: the demo's counts, the words 32 px in (option 3's board), 13 px against the names' 14, each count in the quiet grey at weight 400 ("All" bold, "18" not). The other tabs' words at 400 in grey, as drawn here. |
+| The chosen tab underlined, a hairline under the tabs | Built: a 2 px underline under "All 18", the hairline edge to edge. |
+| Row names at a medium weight, times smaller and grey | Built: names at 600, times in the quiet grey. |
+| Row 1 "Competitor teardown", 12m ago, "Looks like a Doc · You" all in grey | Built as the demo's first row ("Call notes - Northwind renewal", "Looks like a **Meeting** · You": the type in ink at weight 500, as every reason line bolds it). |
+| Row 1's words "File it" (blue) then "Change" (dark grey), 14 px apart | Changed: "Change ⌄" in ink first, then "File it" (see Decisions: the trigger comes first and never moves), about 27 px apart (44 px targets). While a row is open, "File it" is grey (rule 2); the mockup draws it blue. |
+| The open row, row 2 ("Weekly digest W48"), on a soft fill edge to edge | Built on the demo's second row, "Competitor teardown - Vantor". |
 | Its reason line "File under…" | Built ("Snooze for…" on a page due a check). |
-| No words on the open row's line until "Cancel" at its foot | Changed: "Change ⌄" stays on its line (its caret turned up) and closes the row; there is no Cancel (see Decisions). Once a chip is picked its confirm, "File as Meeting" in sapphire, appears beside Change (not in the mockup; the brief asks for a confirm). |
+| The chips straight under the reason line, then "Cancel" at the row's foot | Changed: the action line stays between them, "Change ⌃" (its caret turned up; it closes the row) and, once a chip is picked, its confirm "File as Meeting" in sapphire beside it (not in the mockup; the brief asks for a confirm). No Cancel (see Decisions). |
 | Chips: Meeting, Doc, Person, Project, Guide, Policy, then a dashed "Leave without a type" | Built with the workspace's own types, the suggested one first (Doc, Meeting, Policy, Guide, Project, Decision, Person), then the dashed "Leave without a type". |
-| The chips: white, a faint outline, 26 to 28 px | Changed: on the paper with a darker outline (3.7:1 on the open row's fill), 32 px pills in 44 px targets, so their lines sit closer than the mockup's. A picked chip is filled ink (the mockup shows none picked). |
-| Row 3 "Q4 account plan", "No type yet · You", "Choose type" in sapphire | Built the same way on rows with no suggestion ("Objection notes" further down). The demo's third row is a page sent for approval: "Priya Nair sent this for approval" (who sent it, not what they said, as the phone board draws it) and "Approve and publish", grey while a row is open. |
+| Three chips on each line (three, three, then the dashed one) | Changed: as many as fit on a line, here four then three, then the dashed one. The wrap follows the workspace's type names and how many there are, so it is not fixed at three. |
+| The chips white with a faint outline, words smaller than the names, 6 px apart | Changed: on the paper with a darker outline (3.7:1 on the open row's fill), 32 px pills with 13 px words in 44 px targets, 8 px apart, their lines 12 px apart. A picked chip is filled ink (the mockup shows none picked). |
+| The dashed chip's words in grey | Built, in the secondary grey. |
+| Row 3 "Q4 account plan", "No type yet · You", "Choose type" in blue | Built the same way on rows with no suggestion ("Objection notes", lower in the list). The demo's third row is a page sent for approval: "**Priya Nair** sent this for approval" (who sent it, no quoted message, as option 3's board draws it) and "Approve and publish", grey while a row is open. |
 | The rows below move down; new buttons appear below the finger | Built, and the rows below do nothing until the row closes (rule 2). |
-| (Not in the mockup) more rows under row 3 | Built: the demo's Inbox is longer ("Weekly digest W48" next). |
+| White space under row 3 | Changed: the demo's Inbox goes on ("Weekly digest W48" next, its "File it" grey). |
 | (Not in the mockup) a written row | Built: "Filed under **Meeting**" and "✓ Filed", in place (rule 4). |
 
 ### The stray-tap probe: writes sent, this branch and `main`
@@ -859,9 +899,12 @@ build of `main` (whose phone Inbox is the full-screen list; it has no sheet): at
 dark, and the 400 ms gestures and the double and triple taps again at 699 × 844 with a mouse. It counts every write a
 page sends as it is sent (the browser answers them, so the data stays put) and reads the gaps off the page's own clock
 (50 ms asked, 65 to 75 ms seen). A gesture whose target is not there fails. The bar: this branch never writes where
-`main` does not, and a single stray tap never writes.
+`main` does not, and a single stray tap never writes. The check has no exemption (review round 2 found one for a
+single File it or Still accurate): a gesture passes only when this branch sends exactly the writes the script names as
+meant and, where `main` ran it, no more than `main` sent; a gesture `main` cannot run (it has no sheet) may write only
+where the script names that write (Helpful pressed 450 ms or more after the sheet went).
 
-One run's totals (all three runs gave the same counts; every gesture, cell by cell, is in
+One run's totals (all five runs of this round gave the same counts; every gesture, cell by cell, is in
 [proof/phone-inbox-write-counts.md](./proof/phone-inbox-write-counts.md)):
 
 | Gesture | `main`: replays, writes (most in one) | This branch: replays (list + sheet), writes (most in one) |
@@ -894,20 +937,43 @@ One run's totals (all three runs gave the same counts; every gesture, cell by ce
 | Double and triple taps on the dim above the sheet, over the page's thumbs | — | 6, 0 (0); the sheet closes |
 | A double tap on the sidebar's Inbox over a page, at 60, 150 and 350 ms | — | 9, 0 (0); the sheet opens and stays open |
 
-Over the three runs the page saw every press asked under 400 ms at most 369 ms after the move, and every press asked at
-450 ms or later at least 453 ms after it. In 603 gestures (282 in the list, 321 in the sheet) this branch sent a write only where one was
-meant, once each: 73 in the list and 82 in the sheet. On the same 282 gestures `main` sent 176, 103 more than the 73
+Over the five runs the page saw every press asked under 400 ms at most 373 ms after the move, and every press asked at
+450 ms or later at least 451 ms after it. In 603 gestures (282 in the list, 321 in the sheet) this branch sent a write
+only where one was meant, once each: 73 in the list and 82 in the sheet. On the same 282 gestures `main` sent 176, 103 more than the 73
 meant: the second and third taps of a double or triple tap landing on the next row's write once the first row left the
 list, a quick tap landing on an open menu's item, a press made just after a menu closed, and a held Enter choosing a
 menu's first item.
 
-A write held until the tab is switched, then answered (File it, Leave without a type, Snooze, Still accurate and
-Publish): the new tab draws no done row and its rows are as many as its count says (review round 1 found a filed To
-sort row drawn in To approve, whose count stayed 12).
-
 Against `main`'s build, in Serenity at 390 with touch and 699 with a mouse, where `main` has row menus and this Inbox
 opens choices in the row: Escape gives focus back to the row's Change as `main`'s menu gives it back to its button, and
 Choose type's first choice and File it send the same request and show the same toast as `main`'s menu pick and File it.
+
+### Slow writes, re-reads and another tab (review round 2)
+
+Review round 2 held a File it, opened Change on the same row, and let the answer through: the row closed, the rows
+under it slid up 140 px without the 400 ms starting again, and a tap 47 to 87 ms later filed the next page. The fix
+is the class, not the case (rules 3 to 5), and the browser run holds each write at the browser to prove it, in the
+full-screen list and in the sheet, with touch. Every press is timed on the page's own clock from the moment the row
+turned done (or the rows changed), and its spot must be on screen and on the row it is meant for, or the case fails.
+
+| Case, for File it, Leave without a type, Snooze, Still accurate and Publish | Replays | Presses | Writes |
+|---|---|---|---|
+| While the write is out, the row's trigger and words tapped again (in every replay of the three rows below) | 58 | 148 | 0; the row never opens |
+| …a row two away opened, the answer let through, then presses at 50, 100, 200 and 350 ms where the row's write was, on the row below's write word and on the row above's | 30 | 120 | 0; no row moved when the answer landed |
+| …that row opened and closed again first, nothing open when the answer lands, then the row below's write word at 50 or 450 ms | 20 | 20 | 20, one each, every one on the row it was aimed at: nothing moved under it, so it acts at once |
+| The review's own steps for File it and Still accurate: the row's trigger pressed while the write is out, the answer let through 550 ms later, a press 50 or 87 ms after on the spot the row below's write word has with the row closed | 8 | 8 | 8, on the word that was there all along (the row never opened, so nothing slid there) |
+| A re-read takes out the first page sent for approval, or adds one above it (another session), then Still accurate pressed where a page due a check was, at 60, 150 or 350 ms after the rows changed | 12 | 12 | 0; when the press began, the next page's Still accurate was under the finger |
+| …the same at 450 ms | 4 | 4 | 4, on the page under the finger then |
+| A write answered after a switch to another tab: 5 to a tab that does not list the page, 10 to one that does (To sort or To approve to All, All to To sort or To approve) | 15 | | The new tab draws no done row and its rows are as many as its count |
+
+Each case was also run against a build with one part taken out, to show it is that part that holds:
+
+| Build | Cases that fail |
+|---|---|
+| The rows' observers off (nothing stamps the clock from the list) | 12: every re-read press under 400 ms writes the page that slid under the finger. The slow writes still pass, held by the busy row and the kept height. |
+| The busy row's `inert`, the written row's kept height and its kept choices off (round 1's settle) | 24: the busy row opens when tried. Its presses still write nothing: the observer sees the answer move the rows. |
+| Both off | 52, the review's own steps among them: the press 52 to 91 ms after the answer writes, on a write word that came under the finger with the answer. |
+| The view check off (`settlesHere` always true) | 10: every write answered after a switch to a tab that lists the page too draws it done there (To sort showing 6 rows under a count of 5). The 5 switches to a tab without the page pass, as review round 2 found. |
 
 ### Contrast
 
@@ -931,17 +997,25 @@ passes 3:1 and is left as it is. The handle measures the same from the tokens (3
 
 - On `main` too: the second tap of a double tap on a toast's Dismiss reaches what was under the toast. In the phone
   Inbox that is a row's name or time (it opens the page); the probe measured no write from it, here or on `main`.
-- A press made on purpose under 400 ms after a row opened or closed, or the sheet came or went, does nothing (rule 3);
-  the next one acts. The probe found every press asked at 450 ms or later acted on its first activation.
-- The rule reads the browser's `performance.now` at the move and at the press's `pointerdown`; a press on a device that
-  delivers `pointerdown` late (a busy main thread) is judged by when it was delivered.
+- A press made on purpose under 400 ms after the rows moved (a row opened or closed, a re-read, another tab), or the
+  sheet came or went, does nothing (rule 3); the next one acts. The probe found every press asked at 450 ms or later
+  acted on its first activation.
+- A re-read that changes a page out of view also holds presses for 400 ms when the browser's scroll anchoring keeps
+  the rows in view still (see Decisions).
+- The rule reads the browser's `performance.now` at the move (the observers' callbacks, a frame at most after the rows
+  moved) and at the press's `pointerdown`; a press on a device that delivers `pointerdown` late (a busy main thread) is
+  judged by when it was delivered.
 - Only Chromium's touch emulation was driven: not Safari or WebKit, a real phone, VoiceOver or TalkBack, or a long press.
 
 ### Proof (built, demo workspace, headless Chromium at 2x)
 
-`app/apps/desktop/scripts/web-e2e-inbox-phone-serenity.mjs` (1,948 checks, run three times back to back). Against a
-build of `main`: Serenity at 701 and 1280 px, light and dark, and Graphite and Paper & Ink at 390 and 1280, the Inbox
-on `/review`, beside a page and the whole screen, element for element. `web-e2e-list-serenity.mjs` keeps proving the
+`app/apps/desktop/scripts/web-e2e-inbox-phone-serenity.mjs` (2,246 checks, run five times back to back, every count
+the same each time and no timed press run again for the run's own lag). Against a build of `main`: Serenity at 701 and
+1280 px, light and dark, and Graphite and Paper & Ink at 390 and 1280, the Inbox on `/review`, beside a page and the
+whole screen, element for element. Before each read both sides park the pointer off the page and wait until hover and
+transitions are still (`still`): review round 2's one failed run read a Paper & Ink File it as hovered on one side
+only, because the pointer was parked on it and with touch the browser takes hover back to the last finger about 145 ms
+after a move and hands it on again at the next layout change; traced on both builds, every time. `web-e2e-list-serenity.mjs` keeps proving the
 desktop column and the page lists at phone width. Its Serenity phone Inbox comparisons with `main` (the Inbox element
 for element, Escape in a row menu, a menu pick and File it) moved to this run, where they compare what the gestures
 end in, since Serenity's phone rows have no menus; for the configurations this PR leaves as `main`'s, Graphite at 390

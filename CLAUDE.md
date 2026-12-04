@@ -396,18 +396,25 @@ the confirm that then appears beside the trigger ("File as Meeting", "Leave it w
 `confirmLabel`). No popup or sheet menu, no overlay. A row sent for approval says who sent it, not what they said
 (`quietReason(row, now, { said: false })`, as the phone board draws it). The rules that keep a stray tap from writing
 (`inHand`, `rowWrites`, `placeSettled`, `pressGate`): while a row is open the other rows' write buttons are grey and do
-nothing; a written row stays where it was, done and inert, at its height, but only in the list it was written from
-while that list is on screen (`settlesHere`; a write that lands after a tab switch draws nothing); and the one rule of
-time, the owner's call in review round 1 of PR #272: a pointer press that BEGINS (pointerdown) under 400 ms
-(`LAYOUT_SETTLE_MS`) after the layout moved under it (a row's choices opened or closed, the list drawn anew, the sheet
-opened or closed, a row picked) writes nothing in the Inbox (`Inbox.tsx gate`) and, once the sheet or the list went,
-does nothing on the page beneath (`WebApp.tsx pageGate`, window capture listeners); from 400 ms a press acts on its
-first activation, and a key is never held. One clock, `performance.now`, injected into `pressGate`. Browser proof:
+nothing; a row whose write is out takes no tap (its words `inert`, `aria-busy`, dimmed) and cannot be opened; a written
+row stays where it was, done and inert, at the height it had when the write landed (`min-height`) and with the choices
+it had open, but only in the list it was written from while that list is on screen (`settlesHere`; a write that lands
+after a tab switch draws nothing); and the one rule of time, the owner's call in review round 1 of PR #272: a pointer
+press that BEGINS (pointerdown) under 400 ms (`LAYOUT_SETTLE_MS`) after the layout moved under it writes nothing in the
+Inbox (`Inbox.tsx gate`). What moved is OBSERVED, never listed (review round 2): a `ResizeObserver` on every row and
+on what sits above the list (handle, header, tabs) and a `MutationObserver` on the list's rows stamp it whenever a
+row's height changes or a row comes or goes, whatever the cause (a row opened or closed, a re-read, another tab, a
+font), plus the Inbox's own scroll of opened choices into view; a person's scrolling stamps nothing. Once the sheet or
+the list went, a press does nothing on the page beneath (`WebApp.tsx pageGate`, window capture listeners); from 400 ms
+a press acts on its first activation, and a key is never held. One clock, `performance.now`, injected into
+`pressGate`. Browser proof:
 `scripts/web-e2e-inbox-phone-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it proves Serenity at 701 and 1280 and
 Graphite and Paper & Ink at 390 and 1280 match `main` element for element, replays every stray-tap gesture on `main`'s
 build counting writes as they are sent (never more than `main`, never one from a single stray tap), times presses
-around the 400 ms line with touch and a mouse, holds writes across a tab switch, and checks that Serenity's phone rows
-send and say what `main`'s row menus do; contrast read off the screenshot's pixels).
+around the 400 ms line with touch and a mouse, holds each write while its row and a neighbour are tried and presses
+land 50 to 450 ms after it, re-reads that take out or add a page above the finger, holds writes across a tab switch
+(into tabs that list the page too), and checks that Serenity's phone rows send and say what `main`'s row menus do;
+contrast read off the screenshot's pixels; `WEB_E2E_ONLY=class,reread,slow` runs those cases alone).
 **Home** (`/v/:vault`; its look is the Serenity refresh's PR 2: option A "Morning Briefing" on the desktop,
 option B "Reading Room" below 700 px, mockups + parity list in `docs/design/serenity-refresh/README.md`; the
 content model came from option B "Portal" and homepage option A "Featured + News", `docs/design/home-featured/`;
