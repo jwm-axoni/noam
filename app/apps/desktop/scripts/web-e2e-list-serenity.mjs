@@ -38,10 +38,15 @@
 //      the sidebar's Inbox is a bottom sheet (a dialog, the page behind
 //      inert), which a pick closes and opens that page, as do Escape, the
 //      handle and a tap on the page; a row's Change, Choose type and Snooze
-//      are sheets over a backdrop whose tap closes the menu alone and reaches
-//      nothing under it, and modal for the keyboard (Tab and Shift+Tab walk
-//      their items round, everything behind is inert, nothing is sent); focus
-//      stays in the Inbox sheet; nothing scrolls sideways;
+//      are the row menu's sheet over a backdrop whose tap closes the menu
+//      alone and reaches nothing under it; a tap on its rule or title chooses
+//      nothing; Tab and Shift+Tab from anywhere walk its items round, the menu
+//      itself holding focus when every item is off; every way it closes
+//      (Escape, the dim, a pick, a resize, back, a route change, Ctrl/⌘ K)
+//      leaves nothing inert or hidden; toasts show over the Inbox sheet; Ctrl/⌘
+//      K opens Search on top of a menu or the sheet with the keyboard; a double
+//      tap, two menus at once, a wheel over the dim, the row filed elsewhere;
+//      focus stays in the Inbox sheet; nothing scrolls sideways;
 //    - the chosen tab's underline paints 2 px, read off the screenshot's
 //      pixels (desktop light and dark, the phone's /review and sheet);
 //    - Graphite and Paper & Ink: the Inbox and All notes, at 1280 and at 390,
@@ -1236,13 +1241,28 @@ try {
 
   // ── 390 px with touch ─────────────────────────────────────────────────────
   /**
-   * Every row menu (Change, Choose type, Snooze), opened from the last row that has it: a sheet inside the
-   * window with 44 px items, over a backdrop; Escape closes it alone; and a tap on the dim right over
-   * another row's main action closes only the menu and sends nothing (review round 2: the dim was a
-   * shadow, and that tap filed the page under it). In the Inbox sheet, a tap on the dimmed page above
-   * closes the menu and leaves the sheet open.
+   * Layout containers left `inert` or `aria-hidden` (the page under an open Inbox sheet is meant to be
+   * inert, nothing else ever is): checked after every way a phone menu or the sheet closes.
    */
-  const phoneMenus = async (p, where, scope, inSheet) => {
+  const leftovers = (p) =>
+    p.evaluate(() => {
+      const sheetOpen = !!document.querySelector(".web-inbox-col.is-sheet");
+      const inert = [...document.querySelectorAll("[inert]")].filter((el) => !(sheetOpen && el.matches(".web-main")));
+      const hidden = [...document.querySelectorAll("body > *, .web-workspace, .web-main, .web-sidebar, .web-inbox-col, .web-list-col")].filter((el) => el.getAttribute("aria-hidden") === "true");
+      return [...inert, ...hidden].map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join(".")}${el.hasAttribute("inert") ? " inert" : " aria-hidden"}`);
+    });
+  /**
+   * Every row menu (Change, Choose type, Snooze), opened from the last row that has it, is the row menu's
+   * own sheet (RowMenu.tsx MenuSheetButton): inside the window with 44 px items, over a backdrop.
+   * Review round 2: a tap on the dim over another row's main action closes only the menu and sends
+   * nothing. Round 3: Tab and Shift+Tab walk its items round, and Escape gives focus back to its button.
+   * Round 4: a tap on its rule or title chooses nothing and keeps focus in it; Tab from the body lands
+   * inside; with a write pending (every item off) the menu itself holds focus; every way it closes
+   * (Escape, the backdrop, a pick, a resize, the browser's back, Ctrl/⌘ K) leaves nothing inert; a
+   * failed write's toast shows over the Inbox sheet and takes the tap; and what a person could also do:
+   * a double tap on an item, two menus tapped at once, a wheel over the dim, the row filed elsewhere.
+   */
+  const phoneMenus = async (p, where, scope, inSheet, reopen) => {
     const kinds = [
       { label: "Change", rowsOf: scope.locator(".web-inbox-row", { hasText: "Looks like" }), button: /^Change the type/ },
       { label: "Choose type", rowsOf: scope.locator(".web-inbox-row", { hasText: "No type yet" }), button: /^Choose a type/ },
@@ -1251,13 +1271,25 @@ try {
     const menu = p.getByRole("menu");
     const writes = [];
     // Any write but the open page's own read tracking (a view is recorded on its own clock).
-    p.on("request", (r) => r.method() !== "GET" && /\/api\//.test(r.url()) && !/\/(reads|view)$/.test(new URL(r.url()).pathname) && writes.push(`${r.method()} ${new URL(r.url()).pathname}`));
-    const openMenu = async (k) => {
+    const onRequest = (r) => r.method() !== "GET" && /\/api\//.test(r.url()) && !/\/(reads|view)$/.test(new URL(r.url()).pathname) && writes.push(`${r.method()} ${new URL(r.url()).pathname}`);
+    p.on("request", onRequest);
+    const openMenu = async (k, nth = -1) => {
       const n = await k.rowsOf.count();
-      await k.rowsOf.nth(n - 1).getByRole("button", { name: k.button }).tap();
+      await k.rowsOf.nth(nth < 0 ? n + nth : nth).getByRole("button", { name: k.button }).tap();
       await menu.waitFor({ timeout: 5000 });
     };
     const stillOpen = async () => !inSheet || (await p.locator(".web-inbox-col.is-sheet").count()) === 1;
+    const focusNow = () =>
+      p.evaluate(() => {
+        const a = document.activeElement;
+        if (a?.getAttribute("role") === "menu") return "MENU";
+        return a?.closest('[role="menu"]') && a.getAttribute("role")?.startsWith("menuitem") ? a.textContent.trim() : `OUTSIDE ${a?.getAttribute("aria-label") || a?.tagName}`;
+      });
+    const closedClean = async (label) => {
+      const left = await leftovers(p);
+      check(`phone ${where}: ${label}, and leaves nothing inert or hidden`, (await menu.count()) === 0 && left.length === 0, left.join(", ") || "none");
+    };
+    let menuTop = 844;
     for (const k of kinds) {
       const n = await k.rowsOf.count();
       check(`phone ${where}: some row offers ${k.label}`, n > 0, String(n));
@@ -1269,26 +1301,21 @@ try {
           bottom: Math.round(r.bottom),
           left: Math.round(r.left),
           right: Math.round(r.right),
-          backdrop: !!el.parentElement?.classList.contains("web-menu-backdrop"),
+          backdrop: !!el.parentElement?.matches(".web-rowmenu-backdrop[aria-modal='true']"),
+          title: el.querySelector(".web-rowmenu-title")?.textContent ?? "",
           items: [...el.querySelectorAll('[role="menuitem"]')].map((i) => Math.round(i.getBoundingClientRect().height)),
         };
       });
+      menuTop = Math.min(menuTop, m.top);
       const inWindow = m.top >= 0 && m.bottom <= 844 && m.left >= 0 && m.right <= 390;
-      check(`phone ${where}: the last row's ${k.label} menu is a sheet inside the window over a backdrop, every item 44 px or more`, inWindow && m.backdrop && m.items.length > 0 && m.items.every((h) => h >= 44), JSON.stringify(m));
+      check(`phone ${where}: the last row's ${k.label} menu is the row menu's sheet, inside the window over its backdrop, named by its page, every item 44 px or more`, inWindow && m.backdrop && m.title.length > 0 && m.items.length > 0 && m.items.every((h) => h >= 44), JSON.stringify(m));
       if (where === "light, the sheet" && k.label === "Choose type") {
         // For the picture only, never a check: the browser's tap highlight on the button under the menu fades first.
         await p.waitForTimeout(600);
         await p.screenshot({ path: join(SHOTS, "list-sheet-menu-390-light.png") });
       }
-      // The keyboard cannot leave it either (review round 3: Tab reached the rows behind it, and a
-      // Shift+Tab then Enter recorded another page's check): Tab and Shift+Tab walk its items round past
-      // either end, nothing behind it can take focus, and nothing is sent.
+      // Tab and Shift+Tab walk its items round past either end, and nothing is sent (review round 3).
       const kbBefore = writes.length;
-      const focusNow = () =>
-        p.evaluate(() => {
-          const a = document.activeElement;
-          return a?.closest('[role="menu"]') && a.getAttribute("role")?.startsWith("menuitem") ? a.textContent.trim() : `OUTSIDE ${a?.getAttribute("aria-label") || a?.tagName}`;
-        });
       const names = (await menu.locator('[role^="menuitem"]:not(:disabled)').allInnerTexts()).map((t) => t.trim());
       const steps = names.length + 2;
       const walk = [await focusNow()];
@@ -1301,24 +1328,36 @@ try {
         walk.push(await focusNow());
       }
       const want = [0, ...Array.from({ length: steps }, (_, i) => i + 1), ...Array.from({ length: steps }, (_, i) => steps - i - 1)].map((i) => names[((i % names.length) + names.length) % names.length]);
-      const behind = await p.evaluate(() =>
-        [...document.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(
-          (el) => !el.closest(".web-menu-backdrop") && el.getClientRects().length > 0 && !el.closest("[inert]"),
-        ).length,
-      );
       check(
-        `phone ${where}: in the ${k.label} menu, Tab and Shift+Tab ${steps} times each walk its items round, nothing behind it can take focus, and nothing is sent`,
-        walk.join("|") === want.join("|") && behind === 0 && writes.length === kbBefore,
-        `walk ${walk.join(" > ")}; ${behind} focusable behind; writes ${writes.slice(kbBefore).join(", ") || "none"}`,
+        `phone ${where}: in the ${k.label} menu, Tab and Shift+Tab ${steps} times each walk its items round, and nothing is sent`,
+        walk.join("|") === want.join("|") && writes.length === kbBefore,
+        `walk ${walk.join(" > ")}; writes ${writes.slice(kbBefore).join(", ") || "none"}`,
       );
+      // A tap on its rule (its title where it has none) chooses nothing and keeps focus in it (review
+      // round 4: a tap centred on the rule chose "Leave it without a type", and focus fell to the body).
+      const blank = await menu.evaluate((el) => {
+        const sep = el.querySelector('[role="separator"]');
+        const box = (sep ?? el.querySelector(".web-rowmenu-title")).getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2, what: sep ? "rule" : "title" };
+      });
+      const tapBefore = writes.length;
+      await p.touchscreen.tap(blank.x, blank.y);
+      await frames(p);
+      const afterBlank = await focusNow();
+      check(`phone ${where}: a tap on the ${k.label} menu's ${blank.what} chooses nothing, and focus stays in it`, writes.length === tapBefore && (await menu.count()) === 1 && !afterBlank.startsWith("OUTSIDE"), `${afterBlank}; writes ${writes.slice(tapBefore).join(", ") || "none"}`);
+      await p.evaluate(() => document.activeElement?.blur());
+      await p.keyboard.press("Tab");
+      const fromBody = await focusNow();
+      await p.evaluate(() => document.activeElement?.blur());
+      await p.keyboard.press("Shift+Tab");
+      const fromBodyBack = await focusNow();
+      check(`phone ${where}: …with focus on the body, Tab lands on its first item and Shift+Tab on its last`, fromBody === names[0] && fromBodyBack === names.at(-1), `${fromBody} / ${fromBodyBack}`);
+      await p.evaluate(() => document.activeElement?.blur());
       await p.keyboard.press("Escape");
       await menu.waitFor({ state: "detached", timeout: 5000 });
       const backOn = await p.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
-      check(
-        `phone ${where}: …Escape closes the menu alone, sends nothing and gives focus back to its button`,
-        (await stillOpen()) && writes.length === kbBefore && k.button.test(backOn) && (await p.locator("[inert]:not(.web-main)").count()) === 0,
-        backOn,
-      );
+      check(`phone ${where}: …Escape from the body closes the menu alone, sends nothing and gives focus back to its button`, (await stillOpen()) && writes.length === tapBefore && k.button.test(backOn), backOn);
+      await closedClean(`Escape closes the ${k.label} menu`);
       // A tap on the dim, right where another row's main action is drawn under it.
       await openMenu(k);
       const target = await scope.locator(".web-inbox-row").evaluateAll((els, menuTop) => {
@@ -1342,6 +1381,7 @@ try {
         writes.length === before && (await lists()) === listsBefore && p.url() === url && (await p.locator("[data-strip='confirm']").count()) === 0 && (await stillOpen()),
         `writes ${writes.slice(before).join(", ") || "none"}; lists ${listsBefore}`,
       );
+      await closedClean(`a tap on the dim closes the ${k.label} menu`);
     }
     if (inSheet) {
       await openMenu(kinds[0]);
@@ -1349,7 +1389,188 @@ try {
       await menu.waitFor({ state: "detached", timeout: 5000 });
       await frames(p);
       check(`phone ${where}: a tap on the dimmed page above closes the menu and leaves the Inbox sheet open`, await stillOpen());
+      await closedClean("the tap on the dimmed page");
     }
+
+    // While a write is pending every item is off: the menu itself takes focus and Tab keeps it there (review
+    // round 4: focus had nowhere to go). The write is held, then answered 503, so nothing changes.
+    const holdOnce = async (pattern) => {
+      let release;
+      const held = new Promise((r) => (release = r));
+      await p.route(pattern, (route) => release(route));
+      return { held, done: () => p.unroute(pattern) };
+    };
+    const fileHold = await holdOnce("**/api/notes/*/property");
+    await kinds[0].rowsOf.first().getByRole("button", { name: "File it" }).tap();
+    const fileRoute = await fileHold.held;
+    await openMenu(kinds[1]);
+    const offMenu = await menu.evaluate((el) => ({ items: el.querySelectorAll('[role="menuitem"]').length, on: el.querySelectorAll('[role="menuitem"]:not(:disabled)').length, focused: document.activeElement === el }));
+    await p.keyboard.press("Tab");
+    const offTab = await focusNow();
+    await p.keyboard.press("Shift+Tab");
+    const offShift = await focusNow();
+    check(`phone ${where}: with a write pending every item is off, the menu itself takes focus, and Tab and Shift+Tab keep it there`, offMenu.items > 0 && offMenu.on === 0 && offMenu.focused && offTab === "MENU" && offShift === "MENU", `${JSON.stringify(offMenu)} ${offTab} ${offShift}`);
+    await p.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached", timeout: 5000 });
+    await closedClean("Escape closes the menu of off items");
+    // The held write fails: its toast shows over the Inbox and takes the tap (review round 4: the sheet,
+    // above the toasts' layer, hid it, and a tap on its Dismiss went to a row).
+    await fileRoute.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "unavailable" }) });
+    await fileHold.done();
+    await p.locator(".toast").first().waitFor({ timeout: 5000 });
+    const toastHit = await p.evaluate(() => {
+      const b = document.querySelector(".toast .toast-close");
+      const r = b.getBoundingClientRect();
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { hit: !!top && (b === top || b.contains(top)), at: Math.round(r.top), sheetTop: Math.round(document.querySelector(".web-inbox-col.is-sheet")?.getBoundingClientRect().top ?? -1) };
+    });
+    check(`phone ${where}: the failed write's toast is on top, its Dismiss the element under its own centre`, toastHit.hit, JSON.stringify(toastHit));
+    const dismissAt = writes.length;
+    await p.locator(".toast .toast-close").first().tap();
+    await p.locator(".toast").first().waitFor({ state: "detached", timeout: 5000 });
+    check(`phone ${where}: …a tap on Dismiss closes the toast and nothing else`, writes.length === dismissAt && (await stillOpen()));
+
+    // A pick closes the menu (its write held, then failed); a quick second tap at the same place, where the
+    // closed menu was, reaches nothing under it.
+    const snoozeHold = await holdOnce("**/api/notes/*/review");
+    await openMenu(kinds[2]);
+    const pickAt = await menu.locator('[role="menuitem"]').first().evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    const pickBefore = writes.length;
+    await p.touchscreen.tap(pickAt.x, pickAt.y);
+    await p.touchscreen.tap(pickAt.x, pickAt.y);
+    const snoozeRoute = await snoozeHold.held;
+    await frames(p);
+    check(
+      `phone ${where}: a double tap on "Snooze 7 days" sends that one snooze and nothing else, and opens nothing`,
+      writes.length === pickBefore + 1 && /\/review$/.test(writes.at(-1)) && (await menu.count()) === 0 && (await p.locator("[data-strip='confirm']").count()) === 0,
+      writes.slice(pickBefore).join(", "),
+    );
+    await closedClean("a pick closes the menu");
+    await snoozeRoute.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "unavailable" }) });
+    await snoozeHold.done();
+    await p.locator(".toast").first().waitFor({ timeout: 5000 });
+    await p.locator(".toast .toast-close").first().tap();
+    await p.locator(".toast").first().waitFor({ state: "detached", timeout: 5000 });
+
+    // Two menus tapped one right after the other (the second above where the first one's sheet comes up):
+    // the second tap lands on the first one's backdrop.
+    // Both from the menu buttons in view (the list's scroller clips the rest), the second above where the
+    // first menu comes up.
+    await scope.locator(".web-list").first().evaluate((el) => el.scrollTo(0, 0));
+    const inView = await scope.locator(".web-inbox-btn[aria-haspopup='menu']").evaluateAll((els) =>
+      els
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          const list = el.closest(".web-list").getBoundingClientRect();
+          return r.height > 0 && r.top >= list.top && r.bottom <= list.bottom ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+        })
+        .filter(Boolean),
+    );
+    const b = inView.find((t) => t.y < menuTop - 30) ?? null;
+    const a = [...inView].reverse().find((t) => t !== b) ?? null;
+    check(`phone ${where}: two menu buttons are in view, one above where the first menu comes up`, !!a && !!b, JSON.stringify({ a, b, menuTop }));
+    const twoBefore = writes.length;
+    await p.touchscreen.tap(a.x, a.y);
+    await p.touchscreen.tap(b.x, b.y);
+    await frames(p);
+    check(`phone ${where}: two menus tapped at once open one at most, and send nothing`, (await menu.count()) <= 1 && writes.length === twoBefore && (await stillOpen()), String(await menu.count()));
+    if ((await menu.count()) === 1) {
+      await p.keyboard.press("Escape");
+      await menu.waitFor({ state: "detached", timeout: 5000 });
+    }
+    await closedClean("after two menus at once");
+
+    // A wheel over the dim does not scroll the list behind it.
+    await openMenu(kinds[1]);
+    const scrollOf = () => p.evaluate(() => document.querySelector(".web-inbox-col .web-list")?.scrollTop ?? -1);
+    const scrollBefore = await scrollOf();
+    await p.mouse.move(195, 150);
+    await p.mouse.wheel(0, 600);
+    await frames(p);
+    check(`phone ${where}: a wheel over the dim leaves the list behind it where it was`, (await scrollOf()) === scrollBefore && (await menu.count()) === 1, `${scrollBefore} → ${await scrollOf()}`);
+    await p.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached", timeout: 5000 });
+
+    // Ctrl/⌘ K with a menu open: the menu closes and Search opens on top with the keyboard, as it does over
+    // the sidebar's sheet (review round 4: Search opened behind the menu, without focus).
+    await openMenu(kinds[0]);
+    await p.keyboard.press("Control+k");
+    await p.locator(".web-quick").waitFor({ timeout: 5000 });
+    const inQuick = () => p.evaluate(() => !!document.activeElement?.closest(".web-quick"));
+    const quickFocused = await inQuick();
+    await p.keyboard.press("Tab");
+    const quickKept = await inQuick();
+    check(`phone ${where}: Ctrl+K with a menu open closes it and opens Search on top, which keeps the keyboard`, (await menu.count()) === 0 && quickFocused && quickKept);
+    await p.keyboard.press("Escape");
+    await p.locator(".web-quick").waitFor({ state: "detached", timeout: 5000 });
+    await closedClean("Escape then closes Search");
+    if (inSheet) await reopen();
+
+    // A resize across the 700 px line closes the menu; coming back opens nothing.
+    await openMenu(kinds[1]);
+    await p.setViewportSize({ width: 820, height: 844 });
+    await menu.waitFor({ state: "detached", timeout: 5000 });
+    await closedClean("widening the window past 700 px closes the menu");
+    await p.setViewportSize({ width: 390, height: 844 });
+    await frames(p);
+    await closedClean("narrowing it again opens nothing");
+    if (inSheet) {
+      await reopen();
+      // The browser's back with a menu open: whatever the page becomes, nothing is left inert.
+      await openMenu(kinds[1]);
+      const backFrom = p.url();
+      await p.goBack();
+      await p.waitForURL((u) => u.href !== backFrom, { timeout: 15000 });
+      await frames(p);
+      if ((await menu.count()) === 1) {
+        await p.keyboard.press("Escape");
+        await menu.waitFor({ state: "detached", timeout: 5000 });
+      }
+      await closedClean("the browser's back with a menu open");
+      await p.goForward();
+      await p.waitForURL(backFrom, { timeout: 15000 });
+      await reopen();
+      // The row filed elsewhere while its menu is open. The web Inbox reads its lists on /review and after its
+      // own actions, not on another session's change, so the row and its menu stay; the menu still closes as
+      // any does. The type is put back after.
+      const sortItems = (await api(p, `/api/vaults/${vault.id}/to-sort`)).items;
+      // Not "Call prep - Halden Foods", which a later check opens from the sheet.
+      const filedRow = kinds[1].rowsOf.filter({ hasNotText: "Call prep - Halden Foods" }).last();
+      const lastName = await text(filedRow.locator(".web-inbox-name"));
+      const lastDoc = sortItems.find((it) => stemOf(it.relPath) === lastName)?.docId;
+      await filedRow.getByRole("button", { name: kinds[1].button }).tap();
+      await menu.waitFor({ timeout: 5000 });
+      const setType = (value) =>
+        p.evaluate(
+          ({ id, value }) => fetch(`/api/notes/${id}/property`, { method: "PUT", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: "type", value }) }).then((r) => r.status),
+          { id: lastDoc, value },
+        );
+      check(`phone ${where}: the last "No type yet" row is filed elsewhere while its menu is open (${lastName})`, !!lastDoc && (await setType("doc")) === 200, String(lastDoc));
+      await p.keyboard.press("Escape");
+      await menu.waitFor({ state: "detached", timeout: 5000 });
+      await closedClean("…its menu then closes as any does");
+      check(`phone ${where}: …its type is put back`, (await setType(null)) === 200);
+      // A route change while a menu is open takes the Inbox away, and its menu with it: nothing is left inert,
+      // and the keyboard is not stuck. (A link elsewhere, or the app moving on by itself.)
+      await openMenu(kinds[0]);
+      const onPage = p.url();
+      await p.evaluate(() => {
+        history.pushState({}, "", "/v/demo-vault/settings/me");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await p.locator(".web-inbox-col").waitFor({ state: "detached", timeout: 10000 });
+      await menu.waitFor({ state: "detached", timeout: 5000 });
+      await closedClean("a route change with a menu open takes the menu with the Inbox");
+      await p.keyboard.press("Tab");
+      check(`phone ${where}: …and Tab moves on in the page it shows`, await p.evaluate(() => document.activeElement !== document.body));
+      await p.goBack();
+      await p.waitForURL(onPage, { timeout: 15000 });
+      await reopen();
+    }
+    p.off("request", onRequest);
   };
   for (const mode of ["light", "dark"]) {
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: mode, hasTouch: true, isMobile: true, storageState: await context.storageState() });
@@ -1455,8 +1676,24 @@ try {
     note(mode, c);
     check(`phone ${mode}: the sheet is 4.5:1 and 3:1, its handle measured`, c.out.length === 0 && c.handle !== null && Number(c.handle) >= 3, says(c));
     // Its row menus stay in the window too, and Escape in one closes the menu, not the sheet.
-    await phoneMenus(p, `${mode}, the sheet`, p.locator(".web-inbox-col.is-sheet"), true);
+    const reopenSheet = async () => {
+      if ((await p.locator(".web-inbox-col.is-sheet").count()) === 0) await openSheet();
+    };
+    await phoneMenus(p, `${mode}, the sheet`, p.locator(".web-inbox-col.is-sheet"), true, reopenSheet);
     check(`phone ${mode}: …and the sheet is still open after them`, (await p.locator(".web-inbox-col.is-sheet").count()) === 1);
+    // Ctrl/⌘ K over the Inbox sheet itself: the sheet gives way, as the sidebar's does, and Search keeps the
+    // keyboard (review round 4: the sheet's Tab trap would pull focus back out of Search).
+    await p.keyboard.press("Control+k");
+    await p.locator(".web-quick").waitFor({ timeout: 5000 });
+    const overSheet = { gone: (await p.locator(".web-inbox-col.is-sheet").count()) === 0, focus: await p.evaluate(() => !!document.activeElement?.closest(".web-quick")) };
+    await p.keyboard.press("Tab");
+    overSheet.kept = await p.evaluate(() => !!document.activeElement?.closest(".web-quick"));
+    check(`phone ${mode}: Ctrl+K over the Inbox sheet closes it and opens Search, which keeps the keyboard`, overSheet.gone && overSheet.focus && overSheet.kept, JSON.stringify(overSheet));
+    await p.keyboard.press("Escape");
+    await p.locator(".web-quick").waitFor({ state: "detached", timeout: 5000 });
+    const afterQuick = await leftovers(p);
+    check(`phone ${mode}: …Escape closes Search and leaves nothing inert or hidden`, afterQuick.length === 0 && p.url() === pageUrl, afterQuick.join(", ") || "none");
+    await reopenSheet();
     // Focus stays in the sheet both ways round, and Escape closes it wherever focus is.
     const inSheet = () => p.evaluate(() => !!document.activeElement?.closest(".web-inbox-col.is-sheet"));
     await p.locator('.web-inbox-col.is-sheet [role="tab"][aria-selected="true"]').focus();
@@ -1479,15 +1716,15 @@ try {
     await openSheet();
     await p.keyboard.press("Escape");
     await sheetGone();
-    check(`phone ${mode}: Escape from its tab puts it away, the page as it was`, p.url() === pageUrl);
+    check(`phone ${mode}: Escape from its tab puts it away, the page as it was`, p.url() === pageUrl && (await leftovers(p)).length === 0, (await leftovers(p)).join(", ") || "Escape from its tab: nothing left inert or hidden");
     await openSheet();
     await p.locator(".web-inbox-scrim").tap({ position: { x: 195, y: 40 } });
     await sheetGone();
-    check(`phone ${mode}: a tap on the page behind puts it away`, p.url() === pageUrl);
+    check(`phone ${mode}: a tap on the page behind puts it away`, p.url() === pageUrl && (await leftovers(p)).length === 0, (await leftovers(p)).join(", ") || "a tap on the page: nothing left inert or hidden");
     await openSheet();
     await p.locator(".web-inbox-handle").tap();
     await sheetGone();
-    check(`phone ${mode}: so does its handle`, p.url() === pageUrl);
+    check(`phone ${mode}: so does its handle`, p.url() === pageUrl && (await leftovers(p)).length === 0, (await leftovers(p)).join(", ") || "its handle: nothing left inert or hidden");
     await openSheet();
     await row(p, "Call prep - Halden Foods").locator(".web-inbox-open").tap();
     await p.waitForURL((u) => u.href !== pageUrl, { timeout: 15000 });
