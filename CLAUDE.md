@@ -353,7 +353,7 @@ agents, and sends two policies for approval) and `scripts/web-e2e-review.mjs` wi
 `FRESHNESS_SWEEP_MINUTES=0` so the seeded states hold); both run in Graphite, since Serenity draws the quiet column.
 **The quiet column** (Serenity, wider than 700 px only, the refresh's PR 3b: option 2 "Quiet column", parity list in
 `docs/design/serenity-refresh/README.md`; every other theme, and Serenity at 700 px and under, a narrow desktop window
-included, draws the above unchanged; the phone's Inbox sheet, option 3, is the next PR). One width rule decides it:
+included, draws the above unchanged; Serenity's phone Inbox is the next paragraph). One width rule decides it:
 `web.css` holds the whole look in one `@media (min-width: 701px)` block, and React reads `NoteListColumn.tsx
 useQuietList` = `listViewModel.ts quietList(preset, phone)` with `phone` from `sidebarRail.ts useRailPhone`
 (`(max-width: 700px)`, where `main`'s own Inbox and list layout switches). The
@@ -376,10 +376,32 @@ question. The
 chosen tab's underline paints 2 px on the hairline (the run reads it off the screenshot's pixels).
 Browser proof: `scripts/web-e2e-list-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it also proves, against a
 build of `main`, that Graphite and Paper & Ink match at 1280 and 390, and that Serenity at 390 with touch and 699 with
-a mouse, light and dark, matches for the Inbox, the Inbox with a page open, All notes, a type's list and the
-knowledge base list, element for element, and that Escape in a row menu, a menu pick and File it do what `main`'s do;
-it checks the 700 px line both ways with a page open, a hovered row and an open menu; it waits for room on the shared
-Postgres before it starts and waits for its servers to exit on every way out).
+a mouse, light and dark, matches for All notes, a type's list and the knowledge base list, element for element; it
+checks the 700 px line both ways with a page open, a hovered row, an open menu and a phone row's open choices; it waits
+for room on the shared Postgres before it starts and waits for its servers to exit on every way out).
+**The phone Inbox** (Serenity, 700 px and under only, the refresh's PR 3c: board option 3 "Peek sheet" + row actions
+option A "opens inside the row", mockup `docs/design/serenity-refresh/phone-row-actions-options.html`, parity list and
+write-count table in that README's "Phone Inbox"; every other theme, and Serenity at 701 px and up, draw the Inbox as
+`main`). React decides it (`Inbox.tsx usePhoneInbox` = `inboxPhoneModel.ts phoneInbox(preset, phone)`) and sets
+`.is-phone`, which scopes the whole look at the end of `web.css`. The sidebar's Inbox over an open page opens it as a
+bottom sheet (`inboxOpensAsSheet`; `WebApp.tsx inboxSheet`): the page above dimmed and `inert`, a handle named "Close
+Inbox", no header, Tab kept inside, Escape, the handle, the dim, Ctrl/⌘ K, Back or another page close it, picking a row
+closes it and opens that page, both lists are read again when it opens, toasts show above it. On `/review` with no page
+it is the full-screen list. A row is its name, time and one reason line (`inboxModel.ts quietReason`), then its action
+line, the trigger first: "Change ⌄ · File it", "Choose type ⌄", "Snooze ⌄ · Still accurate", "Approve and publish"
+(asks "Publish this version?" first, held-Enter guard kept), nothing on a page waiting on someone else; every target 44
+px. A trigger opens the row's choices as chips under that line (`phoneActions`); a chip only selects, and the write is
+the confirm that then appears beside the trigger ("File as Meeting", "Leave it without a type", "Snooze 7 days",
+`confirmLabel`). No popup or sheet menu, no overlay. The rules that keep a stray tap from writing, with no timing guard
+(`inHand`, `rowWrites`, `placeSettled`): while a row is open the other rows' write buttons are grey and do nothing; the
+one tap after open choices close in place (the trigger again, Escape, the row filed elsewhere) writes nothing; a written
+row stays where it was, done and inert, at its height, until the list is drawn anew (tab, page, width, sheet,
+`resetKey`; Search over it only closes an open row, `covered`); and where the Inbox comes or goes under a finger the tapped spot stays covered by a 64 px
+`.web-inbox-shield` until a tap lands elsewhere (`WebApp.tsx shieldLastTap`). Browser proof:
+`scripts/web-e2e-inbox-phone-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it proves Serenity at 701 and 1280 and
+Graphite and Paper & Ink at 390 and 1280 match `main` element for element, and replays every stray-tap gesture on
+`main`'s build, counting writes as they are sent: never more than `main`, never one from a single stray tap; contrast
+read off the screenshot's pixels).
 **Home** (`/v/:vault`; its look is the Serenity refresh's PR 2: option A "Morning Briefing" on the desktop,
 option B "Reading Room" below 700 px, mockups + parity list in `docs/design/serenity-refresh/README.md`; the
 content model came from option B "Portal" and homepage option A "Featured + News", `docs/design/home-featured/`;

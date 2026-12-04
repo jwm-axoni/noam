@@ -468,7 +468,10 @@ and the sidebar's demo sections.
 The owner picked **option 2 "Quiet column"** for the desktop, keeping the row icons (the board is under "Picked
 for later PRs" below). This PR builds the desktop's.
 
-**Phones: the look and layout are `main`'s in this PR; the Inbox sheet (option 3) is the next PR.** The one behaviour that differs from `main` there, and in every other theme, is the held-Enter guard on Publish (see "The one change outside Serenity's desktop column").
+**Phones: the look and layout are `main`'s in this PR; the Inbox sheet (option 3) is the next PR** (built since: see
+"Phone Inbox (PR 3c)" below; the page lists at phone width are still `main`'s). The one behaviour that differs from
+`main` there, and in every other theme, is the held-Enter guard on Publish (see "The one change outside Serenity's
+desktop column").
 
 The quiet column is drawn in Serenity, wider than 700 px. At 700 px and under, the width the app already treats as a
 phone, the Inbox and every page list are `main`'s, element for element. That includes a narrow desktop window used
@@ -652,7 +655,9 @@ both windows on one frozen clock so a relative time reads the same in each:
   type's list (Policies) and the knowledge base list. All 13,556 elements match. Then, on a running clock, the same
   steps on both builds: Escape in a row's menu gives focus back to its button; a pick from Choose type's menu and
   File it each send the same request and show the same toast (the browser answers those writes, so the data stays
-  as the rest of the run needs it).
+  as the rest of the run needs it). Since PR 3c the run compares only the page lists there (All notes, Policies and
+  the knowledge base list, 7,820 elements, 141 checks in all): Serenity's Inbox at that width is the phone Inbox,
+  proved against `main` by its own run (see "Phone Inbox (PR 3c)").
 
 The desktop checks, at 1280 (and a 340 px column where it says): the rows' shape and words; no row shows its actions
 until it is in hand; the pointer moved down the rows (at each row's name, middle and the right end of its line) with
@@ -728,6 +733,206 @@ held-Enter guard on Publish, named above).
 |---|---|---|
 | ![](./proof/list-paper-ink-allnotes-1280-light.png) | ![](./proof/list-paper-ink-inbox-390-light.png) | ![](./proof/list-paper-ink-allnotes-390-light.png) |
 
+## Phone Inbox (PR 3c)
+
+The owner picked **option 3 "Peek sheet"** for where the Inbox opens on a phone (the phone board under "Picked for
+later PRs") and **option A "Opens inside the row"** for a row's actions
+([phone-row-actions-options.html](./phone-row-actions-options.html), options B and C beside it). Serenity only, 700 px
+and under. Every other colour theme at every width, and Serenity at 701 px and up, draw the Inbox as on `main`; the
+browser run proves it element for element (below).
+
+Where it lives. The decisions are pure and tested in `inboxPhoneModel.ts`: `phoneInbox`, `inboxOpensAsSheet`,
+`phoneActions`, `confirmLabel`, `pickedWrite`, the row in hand (`inHand`, `rowWrites`), the written rows
+(`placeSettled`, `doneReason`, `doneWord`). `Inbox.tsx` draws the phone row (`phoneRow`) and the sheet (`sheet` prop,
+`usePhoneInbox`). `WebApp.tsx` opens the sheet from the sidebar's Inbox, reads both lists again when it opens, and
+covers a tapped spot (`shieldLastTap`). The look is one block at the end of `web.css`, scoped to `.web-inbox-col.is-phone`,
+a class React sets only in Serenity at 700 px and under. The sheet itself (handle, focus trap, toasts above it, Ctrl/⌘ K,
+route changes, the phone tab spacing) is the earlier attempt's (`feat/serenity-quiet-list-phone`); its phone row menus
+and row layout are not reused.
+
+### No stray tap writes
+
+Eight review rounds of the earlier attempt each found a stray tap that wrote: something that writes appeared under a
+finger aimed at something else. Here that is taken away by structure, with no timing guard:
+
+1. **A chip only selects.** Change, Choose type and Snooze open the row's choices as chips under its action line. A tap
+   on a chip selects it and sends nothing. The write is a separate confirm ("File as Meeting", "Leave it without a type",
+   "Snooze 7 days") that appears once a chip is picked, on the action line right of the trigger: never where the trigger
+   or a chip is, and above every chip, so no tap aimed at a row below can reach it.
+2. **While a row is open, the other rows' write buttons do nothing.** Opening it moved every row under it; a quick tap
+   aimed at one of them lands on the open row's chips or on a grey button (`aria-disabled`, the quiet grey).
+3. **The tap after open choices close writes nothing.** When they close in place (the trigger again, Escape, the row
+   filed elsewhere), the rows under them move up, so for the one tap after it no row's write button acts; they stay grey
+   until that tap. The count is of taps and key presses, never of time (`rowWrites`).
+4. **A written row stays where it was.** It is not taken out of the list: it is drawn done ("Filed under **Meeting**",
+   "Snoozed for **14 days**", a check and "Filed" where its action was), at the height it had, its buttons inert, until
+   the list is drawn anew (another tab, page or width, the sheet opened again). So the second tap of a double tap on
+   File it lands on that row. On `main` the next row moves up and the second tap files it.
+5. **Where the Inbox comes or goes under a finger** (the sidebar's Inbox, the dim above the sheet, the handle, a row
+   picked), the spot that tap landed on stays covered by a transparent 64 px square until a tap lands elsewhere, a key
+   is pressed, the window resizes or Back. The second tap of a double tap on the dim lands on the cover, never on the
+   page that was under the dim.
+6. **Publish** keeps `main`'s held-Enter guard. Its question puts its words where "Approve and publish" was and its
+   answers at the line's end.
+
+### Decisions on gaps (the builder's calls, recorded here)
+
+- **The trigger comes first:** "Change · File it", "Snooze · Still accurate", as the phone board draws them. Option A's
+  mockup draws "File it · Change". With the trigger at the line's start it never moves: the word beside it changes
+  ("File it", nothing, "File as Policy") without pushing it, so nothing that writes ever takes the trigger's place.
+- **No Cancel.** The mockup ends an open row with "Cancel" under the chips. Here the trigger closes the row again (its
+  caret turns); a Cancel under the chips sits where the next row moves up to when the row closes.
+- **A caret on every trigger** (the mockup's Change has none): it says the word opens something, and turns up while the
+  row is open.
+- **Search (Ctrl/⌘ K) over the list** closes an open row in place (rule 3) and keeps the written rows, so the list is
+  where it was when Search goes. Over the sheet, Search closes the sheet first.
+- **While a row is open** its reason line reads "File under…" or "Snooze for…", as drawn, and File it or Still accurate
+  leaves the line until a chip is picked.
+- **The other rows stay drawn while one is open**, their write words grey. Their triggers still work: Change on another
+  row moves the choices there (one row at a time).
+- **The tap after a close.** A deliberate tap on a write button right after closing a row's choices does nothing but
+  turn the greys back; the next tap works. That is the price of rule 3.
+- **The cover.** A deliberate tap at the very spot just tapped to open the Inbox or close the sheet does nothing until a
+  tap lands elsewhere. That is the price of rule 5.
+- **"Approve and publish" asks first**, as on `main`: "Publish this version?" in its place, Cancel and Publish at the
+  line's end, Publish focused.
+- **A page waiting on someone else** has no action line (the row opens the page), and **Open** is left out of every phone
+  row for the same reason.
+- **On `/review`** the full-screen list keeps its header (the menu button, "Inbox 18"), the menu button 44 px.
+- **44 px targets:** every word, tab and chip (a 32 px pill in a 44 px target), the header's button, the handle (120 × 44).
+- **The written rows stay until the list is drawn anew.** The tabs' counts follow the server meanwhile.
+
+### Parity: option 3, the sheet
+
+Every difference visible in the side by side below, gone over element by element.
+
+| Element of the board | State |
+|---|---|
+| The phone's status bar (9:41, signal) | Not built: it is the board's phone frame; the run's browser has none. |
+| Top bar "≡ HR / Policies ⋯" | Changed: the app's own top bar, unchanged by this PR: the menu, the cut path ("L… / Acceptable use …"), the star, the helpful thumbs, the access button and ⋯. |
+| The open page above the sheet: title, "By Elena Vance · In review", its first heading | Built with the demo's page, "Acceptable use of AI tools" (no cover, waiting for approval), as the board's. Changed: "+ Add cover" above the title (shown on touch), the page's type icon, a title on two lines, the byline as PR 3a draws it (the owner's avatar, "In review" as a chip with its shield), and the page's properties row ("type policy · owner Marcus Reed") where the board shows its first heading. |
+| The page dimmed | Built: the board's 10% dim. The page under it is `inert` while the sheet is open. |
+| A bottom sheet, rounded top corners, a soft shadow, about 72% of the screen | Built: 16 px corners, a shadow, its top at 236 px on an 844 px screen (the board's at 221 on 780). |
+| The grab handle, 38 × 5 px, 8 px under the sheet's edge | Built: 38 × 5 at 8 px. Changed: a darker grey, 3.6:1 light and 3.5:1 dark (the board's is 1.2:1, under a control's 3:1). It is a 120 × 44 button named "Close Inbox". |
+| No header in the sheet | Built: the tabs come first. |
+| Tabs "All 5 · To sort 2 · To approve 3", the chosen one underlined | Built: the demo's counts (18, 6, 12), 44 px tabs, the chosen one ink at weight 600 with a 2 px underline under its words, counts in the quiet grey, a hairline under the tabs, the words 32 px in, as drawn. |
+| Rows: name and time ("12m"), one reason line, hairlines | Built, the app's own time words ("16m ago") and the demo's pages and people. |
+| Only one row (Q4 planning sync) shows its actions, "Change · File it", on a soft rounded fill | Changed: every row shows its action line, "Change ⌄ · File it", "Approve and publish", "Choose type ⌄" (the owner's brief: a row shows its main action and a secondary word; a finger has no hover). So a row is about 100 px from one name to the next where the board's are 57, and the sheet shows five rows and the top of a sixth where the board's five end with room to spare. Each word is a 44 px target. |
+| The highlighted row is Q4 planning sync, not the open page | Changed: the soft rounded fill, 8 px in from either side, marks the row of the page under the sheet ("Acceptable use of AI tools"), as the desktop column marks the open page. |
+| "Change" with no caret | Changed: a caret after Change (see Decisions). |
+| Picking a row closes the sheet | Built: it opens that page. Escape, the handle and a tap on the dim close it too; Tab stays inside it. |
+| (Not on the board) toasts over the sheet | Built: "Filed …" shows above the sheet and its Dismiss is what a tap there reaches. |
+| (Not on the board) `/review` with no page open | The full-screen list, with the same rows and tabs and the app's header ("≡ Inbox 18"). |
+
+### Parity: option A, the row that opens inside
+
+Every difference visible in the side by side below.
+
+| Element of the mockup | State |
+|---|---|
+| The page above the sheet, "By Marcus Reed · In review" in blue words | Changed: the app's page head and top bar, as in the table above (the byline's "In review" is PR 3a's chip). |
+| The handle and the tabs "All 8 · To sort 6 · To approve 2" | Built: the handle darker (3:1), the demo's counts. |
+| Row 1 "Competitor teardown", 12m ago, "Looks like a Doc · You" | Built as the demo's first row ("Call notes - Northwind renewal", "Looks like a Meeting · You"); the open row is the second, as drawn. |
+| Row 1's words "File it" (sapphire) then "Change" | Changed: "Change ⌄" then "File it" (see Decisions: the trigger comes first and never moves). While a row is open, "File it" is grey (rule 2); the mockup draws it sapphire. |
+| The open row on a soft fill | Built. |
+| Its reason line "File under…" | Built ("Snooze for…" on a page due a check). |
+| No words on the open row's line until "Cancel" at its foot | Changed: "Change ⌄" stays on its line (its caret turned up) and closes the row; there is no Cancel (see Decisions). Once a chip is picked its confirm, "File as Meeting" in sapphire, appears beside Change (not in the mockup; the brief asks for a confirm). |
+| Chips: Meeting, Doc, Person, Project, Guide, Policy, then a dashed "Leave without a type" | Built with the workspace's own types, the suggested one first (Doc, Meeting, Policy, Guide, Project, Decision, Person), then the dashed "Leave without a type". |
+| The chips: white, a faint outline, 26 to 28 px | Changed: on the paper with a darker outline (3.7:1 on the open row's fill), 32 px pills in 44 px targets, so their lines sit closer than the mockup's. A picked chip is filled ink (the mockup shows none picked). |
+| Row 3 "Q4 account plan", "No type yet · You", "Choose type" in sapphire | Built the same way on rows with no suggestion ("Objection notes" further down). The demo's third row is a page sent for approval: "Approve and publish", grey while a row is open. |
+| The rows below move down; new buttons appear below the finger | Built, and the rows below do nothing until the row closes (rule 2). |
+| (Not in the mockup) more rows under row 3 | Built: the demo's Inbox is longer ("Weekly digest W48" next). |
+| (Not in the mockup) a written row | Built: "Filed under **Meeting**" and "✓ Filed", in place (rule 4). |
+
+### The stray-tap probe: writes sent, this branch and `main`
+
+`web-e2e-inbox-phone-serenity.mjs` replays each gesture on this branch (the full-screen list and the sheet) and on a
+build of `main` (whose phone Inbox is the full-screen list; it has no sheet), light and dark, at 390 × 844 with touch.
+It counts every write a page sends as it is sent (the browser answers them, so the data stays put) and reads the gaps
+between taps off the page's own clock (50 ms asked, 65 to 75 ms seen). The bar: this branch never writes where `main`
+does not, and a single stray tap never writes.
+
+One run's totals (all three runs gave the same counts; every gesture, cell by cell, is in
+[proof/phone-inbox-write-counts.md](./proof/phone-inbox-write-counts.md)):
+
+| Gesture | `main`: replays, writes (most in one) | This branch: replays (list + sheet), writes (most in one) |
+|---|---|---|
+| Double and triple taps on Change, at 50, 150, 250, 350 and 450 ms | 20, 0 (0) | 40, 0 (0) |
+| …on File it | 20, 30 (2) | 40, 40 (1): the one meant |
+| …on Choose type | 20, 0 (0) | 40, 0 (0) |
+| …on Approve and publish | 20, 0 (0) | 40, 0 (0) |
+| …on Snooze | 20, 0 (0) | 40, 0 (0) |
+| …on Still accurate | 20, 50 (3) | 40, 40 (1): the one meant |
+| Open Change, then 60 or 100 ms later a tap on the row above's or below's first or second word | 12, 8 (1) | 24, 0 (0) |
+| …the same after opening Choose type | 8, 4 (1) | 16, 0 (0) |
+| …the same after opening Snooze | 12, 4 (1) | 24, 0 (0) |
+| Open Change, close it, then 60 ms later a tap where the row below's write was drawn | 2, 0 (0) | 4, 0 (0) |
+| A double tap on the hairline between rows | 2, 0 (0) | 4, 0 (0) |
+| …on the gap between a row's two words | 2, 0 (0) | 4, 0 (0) |
+| …on a row's left padding | 2, 0 (0) | 4, 0 (0) |
+| …between two chips (`main`: between two items of Change's menu) | 2, 2 (1) | 4, 0 (0) |
+| …under the last chip (`main`: under its menu) | 2, 0 (0) | 4, 0 (0) |
+| Enter held on Change | 2, 2 (1) | 4, 0 (0) |
+| Enter held on Approve and publish | 2, 0 (0) | 4, 0 (0) |
+| Enter held on File it | 2, 2 (1) | 4, 4 (1): the one meant |
+| Tab held from a row | 2, 0 (0) | 4, 0 (0) |
+| Back, Forward, a resize to 1280 and back, Ctrl/⌘ K, each with a row open | 8, 0 (0) | 16, 0 (0); after each nothing is left open, inert or focused on a write |
+| File it, then a double tap on its toast's Dismiss | 2, 2 (1) | 4, 4 (1): the one meant |
+| Double and triple taps on the dim above the sheet, over the page's thumbs | — (no sheet on `main`) | 4, 0 (0); the sheet closes and a tap elsewhere takes the cover away |
+
+So in 368 gestures (184 in the list, 184 in the sheet) this branch sent a write only where one was meant, once each: 44
+in the list and 44 in the sheet. On the same 182 gestures `main` sent 104, 60 more than the 44 meant: the second and
+third taps of a double or triple tap landing on the next row's write once the first row left the list, a quick tap
+landing on an open menu's item, and a held Enter choosing a menu's first item.
+
+### Contrast
+
+Read off the screenshot's pixels (2x): for each text run its own glyphs' box, the box's commonest pixel as the
+background and the pixel that differs from it most as the ink; text 4.5:1, icons and the sheet's handle 3:1. Measured on
+the full-screen list, a row open with a chip picked (the grey words included) and the sheet, light and dark.
+
+| Lowest measured (text / icons / handle) | Light | Dark |
+|---|---|---|
+| `/review`, the full-screen list | 5.32 / 8.44 / — | 4.69 / 9.04 / — |
+| A row open, a chip picked, the other rows' words grey | 4.87 / 7.73 / — | 4.69 / 8.04 / — |
+| The sheet over a page | 4.71 / 8.44 / 3.63 | 5.49 / 9.04 / 3.48 |
+
+The grey of a write word that waits is the quiet ink (between the tertiary and secondary greys), so it reads at 4.5:1
+or more although it does nothing. A chip's outline is not in the pixel run (it is the outline, not the words, that
+marks a chip): worked out from the tokens it is 3.7:1 light and 3.4:1 dark on the open row's fill, 4.0 and 3.8 on the
+paper. The handle measures the same from the tokens (3.62 and 3.49).
+
+### Known gaps
+
+- On `main` too: the second tap of a double tap on a toast's Dismiss reaches what was under the toast. In the phone
+  Inbox that is a row's name or time (it opens the page); the probe measured no write from it, here or on `main`.
+- A double tap on the sidebar's Inbox over a page opens the sheet and the second tap lands on the cover, over the dim:
+  nothing happens, and the sheet stays open.
+- A deliberate tap is sometimes spent (the tap after a close, the cover): see Decisions.
+- Only Chromium's touch emulation was driven: not Safari or WebKit, a real phone, VoiceOver or TalkBack, or a long press.
+
+### Proof (built, demo workspace, headless Chromium at 2x)
+
+`app/apps/desktop/scripts/web-e2e-inbox-phone-serenity.mjs` (859 checks, run three times back to back). Against a
+build of `main`: Serenity at 701 and 1280 px, light and dark, and Graphite and Paper & Ink at 390 and 1280, the Inbox
+on `/review`, beside a page and the whole screen, element for element. `web-e2e-list-serenity.mjs` keeps proving the
+desktop column and the page lists at phone width (its phone Inbox comparisons moved to this run, and at 700 px its
+held-Tab check opens the phone row's own "Publish this version?"); `web-e2e-inbox.mjs`, `web-e2e-review.mjs` and
+`web-e2e-row-menu.mjs` pass unchanged.
+
+Side by side, whole screen: the picked board beside the built sheet, and the option A mockup beside the built open row:
+
+![Option 3 beside the built sheet, 390 light](./proof/sxs-phone-inbox-sheet-390-light.png)
+
+![Option A beside the built open row, 390 light](./proof/sxs-phone-inbox-row-390-light.png)
+
+| | Light | Dark |
+|---|---|---|
+| `/review`, the full-screen list | ![](./proof/phone-inbox-review-390-light.png) | ![](./proof/phone-inbox-review-390-dark.png) |
+| A row open, a chip picked | ![](./proof/phone-inbox-picked-390-light.png) | ![](./proof/phone-inbox-picked-390-dark.png) |
+| The sheet over a page | ![](./proof/phone-inbox-sheet-390-light.png) | ![](./proof/phone-inbox-sheet-390-dark.png) |
+| A row filed in the sheet, in place | ![](./proof/phone-inbox-sheet-filed-390-light.png) | |
+
 ## Picked for later PRs
 
 The owner's other picks, kept here so the later PRs have their approval on file:
@@ -739,6 +944,8 @@ The owner's other picks, kept here so the later PRs have their approval on file:
   ![Verified page options](./pr3-r2-verified-light.png)
 - **Ask (PR 3)**: option B's quiet drawer. Its sources are one folded "N sources" line that opens to the page
   names as links. No numbers and no source names inside the answer text, and no revision ids.
+- **Phone row actions (PR 3c)**: option A, "Opens inside the row"
+  ([phone-row-actions-options.html](./phone-row-actions-options.html)).
 - **List column**: "Quiet column", option 2, but keeping the row icons; on phones, the "Peek sheet", option 3.
   ![List column, option 2](./list-panel-option2-light.png) ![List column, option 3](./list-panel-option3-light.png)
   ![List column on phones](./list-panel-phone-light.png)

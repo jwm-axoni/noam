@@ -44,7 +44,7 @@ Each script below is a full journey for its area, kept in step with the picked d
 | Home, Featured, News | `web-e2e-home.mjs`, `web-e2e-home-ask.mjs` | review |
 | Sidebar, spaces, team spaces, collapsed bar, hiding the page list | `web-e2e-sidebar-v2.mjs`, `web-e2e-spaces.mjs`, `web-e2e-team-spaces.mjs`, `web-e2e-sidebar-rail.mjs`, `web-e2e-list-collapse.mjs` | demo |
 | Lists, View menu, row menu, filters, types, database pages | `web-e2e-list-header.mjs`, `web-e2e-row-menu.mjs`, `web-e2e-filters.mjs`, `web-e2e-types.mjs`, `web-e2e-database.mjs`, `web-e2e-list-serenity.mjs` (Serenity's quiet rows) | demo |
-| Inbox, reviews | `web-e2e-inbox.mjs` (demo, in Graphite), `web-e2e-list-serenity.mjs` (Serenity's quiet Inbox and its phone sheet, demo), `web-e2e-review.mjs` (review) | |
+| Inbox, reviews | `web-e2e-inbox.mjs` (demo, in Graphite), `web-e2e-list-serenity.mjs` (Serenity's quiet Inbox, demo), `web-e2e-inbox-phone-serenity.mjs` (Serenity's phone Inbox and the stray-tap probe, demo), `web-e2e-review.mjs` (review) | |
 | Knowledge base, sections, its settings | `web-e2e-kb.mjs`, `web-e2e-kb-sections.mjs`, `web-e2e-kb-settings.mjs` | demo |
 | Verification, the verified lock, renames back to review | `web-e2e-verify.mjs` (review + sidebar), `web-e2e-verified-lock.mjs`, `web-e2e-rename-review.mjs`, `web-e2e-verified-serenity.mjs` (Serenity's byline) (demo) | |
 | Page: title, menu, cover, width, properties, relationships, page info, comments, paste, slash menu, export | `web-e2e-page-title.mjs`, `web-e2e-page-menu.mjs`, `web-e2e-cover.mjs`, `web-e2e-width.mjs`, `web-e2e-relations.mjs`, `web-e2e-comments.mjs` (demo); `web-e2e-props.mjs`, `web-e2e-info.mjs`, `web-e2e-paste-blocks.mjs`, `web-e2e-slash.mjs`, `web-e2e-export.mjs` (review) | |
