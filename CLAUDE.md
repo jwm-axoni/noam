@@ -371,7 +371,8 @@ keeps 194 px of a 380 px column and 154 of a 340 (review round 2). The chips are
 Home, End). A row's menus (Change, Choose type, Snooze) are `main`'s `MenuButton`; off the quiet column `Inbox.tsx`
 makes exactly `main`'s calls and classes, with one exception in every theme and width: Publish ignores a repeated
 Enter (`ignoreHeldEnter`), so an Enter held on "Approve and publish" opens "Publish this version?" and never confirms
-it. Crossing 700 px redraws the column, so a row menu left open closes, and so does an open publish question. The
+it. In Serenity, crossing 700 px redraws the column, so a row menu left open closes, and so does an open publish
+question. The
 chosen tab's underline paints 2 px on the hairline (the run reads it off the screenshot's pixels).
 Browser proof: `scripts/web-e2e-list-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it also proves, against a
 build of `main`, that Graphite and Paper & Ink match at 1280 and 390, and that Serenity at 390 with touch and 699 with

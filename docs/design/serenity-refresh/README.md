@@ -468,7 +468,7 @@ and the sidebar's demo sections.
 The owner picked **option 2 "Quiet column"** for the desktop, keeping the row icons (the board is under "Picked
 for later PRs" below). This PR builds the desktop's.
 
-**Phones: unchanged from main in this PR; the Inbox sheet (option 3) is the next PR.**
+**Phones: the look and layout are `main`'s in this PR; the Inbox sheet (option 3) is the next PR.** The one behaviour that differs from `main` there, and in every other theme, is the held-Enter guard on Publish (see "The one change outside Serenity's desktop column").
 
 The quiet column is drawn in Serenity, wider than 700 px. At 700 px and under, the width the app already treats as a
 phone, the Inbox and every page list are `main`'s, element for element. That includes a narrow desktop window used
@@ -717,7 +717,8 @@ Serenity at 390, `main`'s build beside this branch's (the run finds them element
 
 Graphite and Paper & Ink, unchanged. At 390 their All notes header cuts the list's name to "A." beside "50 of 6,098
 pages": that is `main`'s drawing in every theme but Serenity (the run finds it element for element the same), left
-for its own fix, since this PR changes nothing outside Serenity.
+for its own fix, since this PR draws nothing differently outside Serenity (its one behaviour change there is the
+held-Enter guard on Publish, named above).
 
 | Graphite, All notes | Graphite, Inbox at 390 | Graphite, All notes at 390 |
 |---|---|---|
