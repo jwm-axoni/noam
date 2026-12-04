@@ -1675,6 +1675,46 @@ describe("web Ask", () => {
       }
     });
 
+    it("Accept is parsed strictly: quoted parameters never split, a malformed q stays JSON (#262)", async () => {
+      const f = await fixture();
+      const body = { question: "launch budget", vaultId: f.vault };
+      for (const accept of [
+        'application/json;profile="json, text/event-stream, xml"',
+        'application/json;profile="a;text/event-stream"',
+        "text/event-stream;q=0x1",
+        "text/event-stream;q=1.5",
+        "text/event-stream;q=.5",
+        "text/event-stream;q=0.0001",
+        "text/event-stream;q=",
+        "text/event-stream;q=1e0",
+        'text/event-stream;q="1"',
+        'text/event-stream;x="unterminated',
+        "text/event-stream;notaparam",
+        // Every weight must be valid, not only the first.
+        "text/event-stream;q=1;Q=0x1",
+        'text/event-stream;q=1;q="1"',
+        "text/event-stream;q=1;q=0",
+        // HTTP whitespace is space and tab only: a no-break space is not trimmed away.
+        "text/event-stream;q=1\u00a0",
+        "\u00a0text/event-stream",
+      ]) {
+        const r = await streamAsk(f.member, f.org, body, app, accept);
+        expect(r.contentType, accept).toMatch(/^application\/json/);
+        expect(r.json.answer, accept).toBe("Here is what the notes say.");
+      }
+      for (const accept of [
+        'text/event-stream;x="a;q=0;b";q=1',
+        'text/event-stream;x="a, b";q=0.5',
+        'text/event-stream;x="say \\"hi\\", q=0"',
+        "text/event-stream;q=1.000",
+        "application/json, \ttext/event-stream ; q=0.5\t",
+      ]) {
+        const r = await streamAsk(f.member, f.org, body, app, accept);
+        expect(r.contentType, accept).toBe("text/event-stream; charset=utf-8");
+        expect(r.events.at(-1)!.event).toBe("done");
+      }
+    });
+
     it("callers that do not ask for the stream get the JSON body unchanged", async () => {
       const f = await fixture();
       for (const accept of ["application/json", "*/*", "text/plain, application/json"]) {
@@ -1836,6 +1876,38 @@ describe("web Ask", () => {
       expect(rows[0]).toMatchObject({ outcome: "error", reason: "client_aborted" });
       // The slot was freed: one audited ask + nothing in flight leaves room for one more of 2.
       expect((await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault }, limited)).status).toBe(200);
+    });
+
+    it("an ask cancelled before the model call records nothing as sent; one cancelled during it does (#262)", async () => {
+      const f = await fixture();
+      const body = JSON.stringify({ question: "launch budget", vaultId: f.vault, docId: f.plan });
+      const headers = { "content-type": "application/json", accept: "text/event-stream", authorization: `Bearer ${f.member.token}` };
+      // Gone before the model call: zero model requests, so nothing was sent.
+      const gone = new AbortController();
+      gone.abort();
+      await app
+        .fetch(new Request(`http://local/api/orgs/${f.org}/ask`, { method: "POST", headers, body, signal: gone.signal }))
+        .then((r) => r.text())
+        .catch(() => undefined);
+      const before = await waitForAudit(f.org, 1);
+      expect(fake.requests).toHaveLength(0);
+      expect(before[0]).toMatchObject({ outcome: "error", reason: "client_aborted" });
+      expect(before[0].doc_ids).toEqual([]);
+      expect(before[0].context_chars).toBe(0);
+      // Gone while the model is answering: what was sent is still recorded.
+      fake.reply = answerAll;
+      fake.beforeChunk = (n, signal) =>
+        n < 2 || signal.aborted ? Promise.resolve() : new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      const res = await app.fetch(new Request(`http://local/api/orgs/${f.org}/ask`, { method: "POST", headers, body }));
+      const reader = res.body!.getReader();
+      let seen = "";
+      while (!seen.includes("event: delta")) seen += new TextDecoder().decode((await reader.read()).value);
+      await reader.cancel();
+      const rows = await waitForAudit(f.org, 2);
+      expect(fake.requests).toHaveLength(1);
+      expect(rows[1]).toMatchObject({ outcome: "error", reason: "client_aborted" });
+      expect(rows[1].doc_ids).toContain(f.plan);
+      expect(rows[1].context_chars).toBeGreaterThan(0);
     });
 
     it("a provider without stream: a client that goes away is audited at once and the late answer dropped (review round 1)", async () => {

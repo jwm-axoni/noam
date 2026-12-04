@@ -107,17 +107,59 @@ export function createAskRoutes(deps: AskRouteDeps): Hono {
 /**
  * Only an explicit `text/event-stream` with q > 0: fetch's default `Accept: *\/*`
  * stays JSON, and so does `text/event-stream;q=0` (the caller refused it).
+ * Parsed as RFC 9110 writes it: commas and semicolons inside a quoted string
+ * never split, and a range with a malformed parameter or q (`q=0x1`, `q=1.5`,
+ * a second `q`) does not count.
  */
 function wantsStream(accept: string | undefined): boolean {
   if (!accept) return false;
-  return accept.split(",").some((range) => {
-    const [type, ...params] = range.split(";").map((part) => part.trim());
+  const ranges = splitUnquoted(accept, ",");
+  if (!ranges) return false;
+  return ranges.some((range) => {
+    const [type, ...params] = splitUnquoted(range, ";")!.map((part) => part.replace(OWS, ""));
     if (type.toLowerCase() !== "text/event-stream") return false;
-    const q = params.find((p) => /^q\s*=/i.test(p));
-    if (q === undefined) return true;
-    const value = Number(q.slice(q.indexOf("=") + 1).trim());
-    return Number.isFinite(value) && value > 0;
+    let q: string | undefined;
+    for (const param of params) {
+      if (param === "") continue;
+      const m = MEDIA_PARAM.exec(param);
+      if (!m) return false;
+      if (m[1].toLowerCase() !== "q") continue;
+      // One weight, and a valid one: a second `q` is as malformed as a bad first.
+      if (q !== undefined || !QVALUE.test(m[2])) return false;
+      q = m[2];
+    }
+    return q === undefined || Number(q) > 0;
   });
+}
+
+/** HTTP's optional whitespace is space and tab only (`trim()` would also eat a no-break space). */
+const OWS = /^[ \t]+|[ \t]+$/g;
+
+const MEDIA_PARAM = /^([!#$%&'*+.^_`|~0-9A-Za-z-]+)=([!#$%&'*+.^_`|~0-9A-Za-z-]+|"(?:[^"\\]|\\.)*")$/;
+const QVALUE = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/;
+
+/** `s` split on `sep` outside quoted strings; null when a quote is left open. */
+function splitUnquoted(s: string, sep: string): string[] | null {
+  const parts: string[] = [];
+  let part = "";
+  let quoted = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quoted && ch === "\\") {
+      part += ch + (s[++i] ?? "");
+      continue;
+    }
+    if (ch === '"') quoted = !quoted;
+    if (!quoted && ch === sep) {
+      parts.push(part);
+      part = "";
+    } else {
+      part += ch;
+    }
+  }
+  if (quoted) return null;
+  parts.push(part);
+  return parts;
 }
 
 /**
