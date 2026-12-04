@@ -1178,19 +1178,29 @@ try {
     await aloneRow.getByRole("button", { name: "Cancel" }).focus();
     await alone.setViewportSize({ width: 700, height: size.height });
     await alone.waitForFunction(() => !document.querySelector("[data-strip='confirm']"), null, { timeout: 5000 });
-    // A publish is a POST …/approvals. It is counted as it leaves the page, and the wait below gives a
-    // wrongly sent one time to land in Postgres, so this cannot pass while a publish is still in flight
-    // (round 11: on the build before the fix the row count was read before the write had landed).
+    // Publishing marks its row busy at once (before any request), then reads the page's approval (a GET)
+    // and posts the new one. So the proof that nothing started is the row not being busy right after the
+    // keys, with Publish still enabled: that does not depend on how slow either request is (round 12: with
+    // the GET delayed six seconds, counting only the POST passed while a publish was on its way). Both
+    // requests are counted too, and the wait gives a quick one time to land in Postgres.
     let aloneSent = 0;
     alone.on("request", (r) => {
-      if (r.method() === "POST" && /\/approvals(\?|$)/.test(r.url())) aloneSent += 1;
+      if (/\/approvals?(\?|$)/.test(r.url())) aloneSent += 1;
     });
     await alone.keyboard.down("Enter");
     for (let i = 0; i < 6; i++) await alone.keyboard.down("Enter");
     await alone.keyboard.up("Enter");
-    const aloneFocus = await alone.evaluate(() => document.activeElement?.textContent?.trim().slice(0, 40) ?? "");
+    const aloneState = await alone.evaluate(() => ({
+      focus: document.activeElement?.textContent?.trim().slice(0, 40) ?? "",
+      busy: document.querySelectorAll(".web-inbox-row.is-busy").length,
+      publishOff: [...document.querySelectorAll("[data-strip='confirm'] button")].some((b) => b.disabled),
+    }));
     await alone.waitForResponse((r) => r.request().method() === "POST" && /\/approvals(\?|$)/.test(r.url()), { timeout: 2500 }).catch(() => {});
-    check("…and on the Inbox alone: after the crossing, Enter held down publishes nothing", aloneSent === 0 && (await approvals()) === approvedBefore, `focus on "${aloneFocus}", ${aloneSent} sent, ${approvedBefore} → ${await approvals()} approvals`);
+    check(
+      "…and on the Inbox alone: after the crossing, Enter held down publishes nothing",
+      aloneState.busy === 0 && !aloneState.publishOff && aloneSent === 0 && (await approvals()) === approvedBefore,
+      `focus on "${aloneState.focus}", ${aloneState.busy} busy rows, buttons off: ${aloneState.publishOff}, ${aloneSent} approval requests, ${approvedBefore} → ${await approvals()} approvals`,
+    );
     // Tab held down still walks on from Publish (only a held Enter is ignored there).
     if (await aloneRow.locator("[data-strip='confirm']").count()) {
       await aloneRow.getByRole("button", { name: "Cancel" }).focus();
