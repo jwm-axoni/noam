@@ -39,8 +39,12 @@
 //      inert), which a pick closes and opens that page, as do Escape, the
 //      handle and a tap on the page; a row's Change, Choose type and Snooze
 //      are sheets over a backdrop whose tap closes the menu alone and reaches
-//      nothing under it; focus stays in the sheet; nothing scrolls sideways;
-//    - Graphite and Paper & Ink: the Inbox and All notes, at 1280 and 390,
+//      nothing under it, and modal for the keyboard (Tab and Shift+Tab walk
+//      their items round, everything behind is inert, nothing is sent); focus
+//      stays in the Inbox sheet; nothing scrolls sideways;
+//    - the chosen tab's underline paints 2 px, read off the screenshot's
+//      pixels (desktop light and dark, the phone's /review and sheet);
+//    - Graphite and Paper & Ink: the Inbox and All notes, at 1280 and at 390,
 //      are element for element what main draws (computed styles and boxes),
 //      and the phone's sidebar Inbox still goes to the full-screen list;
 //    - whole-screen 2x screenshots, and the side by sides with the picked
@@ -413,6 +417,51 @@ const firstDiff = (a, b) => {
   return null;
 };
 
+/** A blank page that only decodes screenshots (no app, no app rules), opened once the browser is up. */
+let pixelPage = null;
+/**
+ * CSS px of ink the chosen tab's underline really paints under its words (review round 3: the row's
+ * clipping left 1 px of a declared 2): a 2x screenshot of a strip across the tab's foot, each pixel's
+ * share of the way from the paper to the tab's ink summed row by row, so a line between two pixel rows
+ * still adds up; the hairline under it adds under 0.1.
+ */
+async function underlinePainted(page, scope) {
+  const at = await page.locator(`${scope} [role="tab"][aria-selected="true"]`).evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const w = range.getBoundingClientRect();
+    return { x: w.left + 2, y: r.bottom - 6, width: w.width - 4, height: 12, ink: getComputedStyle(el).color };
+  });
+  const shot = await page.screenshot({ clip: { x: at.x, y: at.y, width: at.width, height: at.height } });
+  return pixelPage.evaluate(
+    async ({ b64, ink }) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const c = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height });
+      const g = c.getContext("2d");
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, img.width, img.height).data;
+      const lum = (r, gg, b) => 0.2126 * r + 0.7152 * gg + 0.0722 * b;
+      const parts = ink.match(/[\d.]+/g).map(Number);
+      const inkL = ink.startsWith("color(") ? lum(...parts.slice(0, 3).map((v) => v * 255)) : lum(...parts.slice(0, 3));
+      const paperL = lum(d[0], d[1], d[2]);
+      let sum = 0;
+      for (let y = 0; y < img.height; y++) {
+        let share = 0;
+        for (let x = 0; x < img.width; x++) {
+          const i = (y * img.width + x) * 4;
+          share += Math.min(1, Math.max(0, (lum(d[i], d[i + 1], d[i + 2]) - paperL) / (inkL - paperL)));
+        }
+        sum += share / img.width;
+      }
+      return Number((sum / (img.height / 12)).toFixed(2));
+    },
+    { b64: shot.toString("base64"), ink: at.ink },
+  );
+}
+
 const setTheme = (page, mode) => page.evaluate((m) => document.documentElement.setAttribute("data-theme", m), mode);
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const sideRow = (page, name) => page.locator(".web-sections .web-side-nav-row").filter({ has: page.locator(".web-sec-label", { hasText: new RegExp(`^${esc(name)}$`) }) });
@@ -562,6 +611,7 @@ try {
   const vault = await one(`SELECT id FROM vaults WHERE organization_id = $1 ORDER BY created_at LIMIT 1`, [org.id]);
   mkdirSync(SHOTS, { recursive: true });
   browser = await chromium.launch();
+  pixelPage = await browser.newPage();
 
   // ── Graphite and Paper & Ink are what main draws (first, before anything changes the data) ──
   if (mainServer) {
@@ -569,7 +619,7 @@ try {
     // otherwise draw "9m ago" against "10m ago", words of another width.
     const frozen = Date.now();
     for (const preset of ["graphite", "paper-ink"]) {
-      for (const width of preset === "graphite" ? [1280, 390] : [1280]) {
+      for (const width of [1280, 390]) {
         const ctx = {};
         const pages = {};
         for (const [who, origin] of [["branch", ORIGIN], ["main", MAIN_ORIGIN]]) {
@@ -620,6 +670,13 @@ try {
           check(`${preset} at 390: the sidebar's Inbox over a page goes to the full-screen list`, (await pages.branch.locator(".web-inbox-col.is-sheet").count()) === 0 && new URL(pages.branch.url()).pathname.endsWith("/review"));
           await same("the Inbox after it", ".web-inbox-col");
           await pages.branch.screenshot({ path: join(SHOTS, `list-${preset}-inbox-${width}-light.png`) });
+          // All notes at 390, from the sidebar as a person opens it there.
+          for (const who of ["branch", "main"]) {
+            await openSidebar(pages[who], false);
+            await openList(pages[who], () => sideRow(pages[who], "All notes").click(), ALL_NOTES);
+          }
+          await same("All notes", ".web-list-col:not(.web-inbox-col)");
+          await pages.branch.screenshot({ path: join(SHOTS, `list-${preset}-allnotes-${width}-light.png`) });
         }
         await ctx.branch.close();
         await ctx.main.close();
@@ -673,6 +730,10 @@ try {
     tabs[0].underline === `${inkRgb} 0px -2px 0px 0px inset` && tabs.slice(1).every((t) => t.underline.startsWith("rgba(0, 0, 0, 0)")) && tabs.every((t) => t.bg === "rgba(0, 0, 0, 0)" && t.border === "0px"),
     JSON.stringify(tabs.map((t) => t.underline)),
   );
+  await park(page);
+  await frames(page);
+  const deskLine = await underlinePainted(page, ".web-inbox-col");
+  check("…and its underline paints 2 px, as the board's (read off the screenshot)", deskLine >= 1.85 && deskLine <= 2.3, `${deskLine} px`);
   const headText = await text(inbox(page).locator(".web-list-head"));
   check("the header is its name and count", headText === `Inbox ${ALL}`, headText);
 
@@ -973,6 +1034,14 @@ try {
   });
   check("Change opens its menu inside the column", menuBox.inside && menuBox.items.at(-1) === "Leave it without a type", JSON.stringify(menuBox));
   await page.screenshot({ path: join(SHOTS, "list-inbox-change-menu-1280-light.png") });
+  // On the desktop a row's menu is not modal, as before: Tab closes it and nothing is made inert (only a
+  // phone's sheet keeps Tab).
+  await page.keyboard.press("Tab");
+  await changeMenu.waitFor({ state: "detached", timeout: 5000 });
+  check("on the desktop, Tab still closes a row's menu and leaves the page as it was", (await page.locator("[inert]").count()) === 0);
+  await row(page, "Competitor teardown - Vantor").hover();
+  await row(page, "Competitor teardown - Vantor").getByRole("button", { name: /^Change the type/ }).click();
+  await changeMenu.waitFor({ timeout: 5000 });
   await inbox(page).getByRole("menuitem", { name: "Policy", exact: true }).click();
   await gone("Competitor teardown - Vantor");
   check("Change files it under the type picked from its menu", /^type: policy$/m.test(await untilText("Competitor teardown - Vantor", /^type: policy$/m)));
@@ -1137,6 +1206,10 @@ try {
   check("dark: the Inbox with a selected and a hovered row, 4.5:1 and 3:1", c.out.length === 0, says(c));
   const darkEdge = await row(page, "Expense reimbursement").evaluate((el) => getComputedStyle(el).borderLeftColor);
   check("dark: the edge is the ink, light on the dark paper", (await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--text-primary").trim())) === "#f3f0ea" && /243, 240, 234/.test(darkEdge), darkEdge);
+  await park(page);
+  await frames(page);
+  const darkLine = await underlinePainted(page, ".web-inbox-col");
+  check("dark: the chosen tab's underline paints 2 px (read off the screenshot)", darkLine >= 1.85 && darkLine <= 2.3, `${darkLine} px`);
 
   // ── Clear glass (the column is paper; what is around it changes) ─────────
   await page.evaluate(() => localStorage.setItem("noam.glass", "100"));
@@ -1207,9 +1280,45 @@ try {
         await p.waitForTimeout(600);
         await p.screenshot({ path: join(SHOTS, "list-sheet-menu-390-light.png") });
       }
+      // The keyboard cannot leave it either (review round 3: Tab reached the rows behind it, and a
+      // Shift+Tab then Enter recorded another page's check): Tab and Shift+Tab walk its items round past
+      // either end, nothing behind it can take focus, and nothing is sent.
+      const kbBefore = writes.length;
+      const focusNow = () =>
+        p.evaluate(() => {
+          const a = document.activeElement;
+          return a?.closest('[role="menu"]') && a.getAttribute("role")?.startsWith("menuitem") ? a.textContent.trim() : `OUTSIDE ${a?.getAttribute("aria-label") || a?.tagName}`;
+        });
+      const names = (await menu.locator('[role^="menuitem"]:not(:disabled)').allInnerTexts()).map((t) => t.trim());
+      const steps = names.length + 2;
+      const walk = [await focusNow()];
+      for (let i = 0; i < steps; i++) {
+        await p.keyboard.press("Tab");
+        walk.push(await focusNow());
+      }
+      for (let i = 0; i < steps; i++) {
+        await p.keyboard.press("Shift+Tab");
+        walk.push(await focusNow());
+      }
+      const want = [0, ...Array.from({ length: steps }, (_, i) => i + 1), ...Array.from({ length: steps }, (_, i) => steps - i - 1)].map((i) => names[((i % names.length) + names.length) % names.length]);
+      const behind = await p.evaluate(() =>
+        [...document.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(
+          (el) => !el.closest(".web-menu-backdrop") && el.getClientRects().length > 0 && !el.closest("[inert]"),
+        ).length,
+      );
+      check(
+        `phone ${where}: in the ${k.label} menu, Tab and Shift+Tab ${steps} times each walk its items round, nothing behind it can take focus, and nothing is sent`,
+        walk.join("|") === want.join("|") && behind === 0 && writes.length === kbBefore,
+        `walk ${walk.join(" > ")}; ${behind} focusable behind; writes ${writes.slice(kbBefore).join(", ") || "none"}`,
+      );
       await p.keyboard.press("Escape");
       await menu.waitFor({ state: "detached", timeout: 5000 });
-      check(`phone ${where}: …Escape closes the menu alone`, await stillOpen());
+      const backOn = await p.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
+      check(
+        `phone ${where}: …Escape closes the menu alone, sends nothing and gives focus back to its button`,
+        (await stillOpen()) && writes.length === kbBefore && k.button.test(backOn) && (await p.locator("[inert]:not(.web-main)").count()) === 0,
+        backOn,
+      );
       // A tap on the dim, right where another row's main action is drawn under it.
       await openMenu(k);
       const target = await scope.locator(".web-inbox-row").evaluateAll((els, menuTop) => {
@@ -1252,6 +1361,8 @@ try {
     const full = await inbox(p).evaluate((el) => Math.round(el.getBoundingClientRect().width));
     check(`phone ${mode}: on /review the Inbox fills the screen`, full === 390 && !(await p.locator(".web-inbox-main").isVisible()) && (await p.locator(".web-inbox-col.is-sheet").count()) === 0, String(full));
     check(`phone ${mode}: on touch every row shows its actions`, (await shownStrips(p)) === (await rows(p).count()));
+    const reviewLine = await underlinePainted(p, ".web-inbox-col");
+    check(`phone ${mode}: the chosen tab's underline paints 2 px (read off the screenshot)`, reviewLine >= 1.85 && reviewLine <= 2.3, `${reviewLine} px`);
     const small = await smallTargets(p, ".web-inbox-col");
     check(`phone ${mode}: every target in the Inbox is 40 px or more`, small.length === 0, small.join(" | "));
     check(`phone ${mode}: nothing scrolls sideways`, await noOverflowX(p));
@@ -1337,6 +1448,8 @@ try {
       fit.bar === "38x5 at 8" && Math.abs(fit.firstTab - 32) <= 1 && fit.gaps.every((g) => Math.abs(g - 18) <= 1) && /calc\(100% - 8px\) 2px/.test(fit.underlineSize) && Math.abs(Number(fit.underline.split(" under ")[0]) - Number(fit.underline.split(" under ")[1])) <= 1 && fit.firstRow === 5 && fit.row?.left === 8 && fit.row.right === 8 && fit.row.radius === "10px" && fit.row.edge === "none" && fit.row.words === 18 && fit.others.every((x) => x === 18),
       JSON.stringify(fit),
     );
+    const sheetLine = await underlinePainted(p, ".web-inbox-col.is-sheet");
+    check(`phone ${mode}: …and the chosen tab's underline paints 2 px (read off the screenshot)`, sheetLine >= 1.85 && sheetLine <= 2.3, `${sheetLine} px`);
     await p.screenshot({ path: join(SHOTS, `list-sheet-390-${mode}.png`) });
     c = await contrast(p, ".web-inbox-col.is-sheet");
     note(mode, c);
