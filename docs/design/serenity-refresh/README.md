@@ -541,6 +541,18 @@ column both draw `main`'s markup unchanged, with the same `MenuButton` calls and
   dark on the selected row). The list's Status pills, when switched on, take the palette's state colours (PR 3a's);
   the shared "Stale" ochre was 4.2:1.
 
+### The one change outside Serenity's desktop column
+
+Everything at 700 px and under, and every other theme, is as on `main`, with one deliberate exception that applies
+in every theme and at every width, because it stops an accidental publish:
+
+- **A held Enter never confirms "Publish this version?".** Publish takes the focus when its question opens, so on
+  `main` holding Enter on "Approve and publish" opens the question and confirms it on the first key repeat. Here the
+  Publish button ignores a repeated Enter (`Inbox.tsx ignoreHeldEnter`): the question opens and waits for a fresh
+  press. Tab, Space, a click and a second Enter after release behave as on `main` (review rounds 10 to 13).
+- In Serenity only, crossing 700 px with the question open closes it (the column is redrawn as the other look), so
+  it never comes back with Publish focused.
+
 ### Known gaps (on `main` too, not this PR)
 
 Left for their own fixes, since `main` behaves the same:
