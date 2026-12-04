@@ -375,8 +375,9 @@ it. In Serenity, crossing 700 px redraws the column, so a row menu left open clo
 question. The
 chosen tab's underline paints 2 px on the hairline (the run reads it off the screenshot's pixels).
 Browser proof: `scripts/web-e2e-list-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it also proves, against a
-build of `main`, that Graphite and Paper & Ink match at 1280 and 390, and that Serenity at 390 with touch and 699 with
-a mouse, light and dark, matches for All notes, a type's list and the knowledge base list, element for element; it
+build of `main`, that Graphite and Paper & Ink match at 1280 and 390, that in Graphite at 390 (touch) and 699 (mouse)
+and Paper & Ink at 390 Escape in a row menu, a menu pick and File it do what `main`'s do, and that Serenity at 390 with
+touch and 699 with a mouse, light and dark, matches for All notes, a type's list and the knowledge base list; it
 checks the 700 px line both ways with a page open, a hovered row, an open menu and a phone row's open choices; it waits
 for room on the shared Postgres before it starts and waits for its servers to exit on every way out).
 **The phone Inbox** (Serenity, 700 px and under only, the refresh's PR 3c: board option 3 "Peek sheet" + row actions
@@ -392,16 +393,21 @@ line, the trigger first: "Change ⌄ · File it", "Choose type ⌄", "Snooze ⌄
 (asks "Publish this version?" first, held-Enter guard kept), nothing on a page waiting on someone else; every target 44
 px. A trigger opens the row's choices as chips under that line (`phoneActions`); a chip only selects, and the write is
 the confirm that then appears beside the trigger ("File as Meeting", "Leave it without a type", "Snooze 7 days",
-`confirmLabel`). No popup or sheet menu, no overlay. The rules that keep a stray tap from writing, with no timing guard
-(`inHand`, `rowWrites`, `placeSettled`): while a row is open the other rows' write buttons are grey and do nothing; the
-one tap after open choices close in place (the trigger again, Escape, the row filed elsewhere) writes nothing; a written
-row stays where it was, done and inert, at its height, until the list is drawn anew (tab, page, width, sheet,
-`resetKey`; Search over it only closes an open row, `covered`); and where the Inbox comes or goes under a finger the tapped spot stays covered by a 64 px
-`.web-inbox-shield` until a tap lands elsewhere (`WebApp.tsx shieldLastTap`). Browser proof:
+`confirmLabel`). No popup or sheet menu, no overlay. A row sent for approval says who sent it, not what they said
+(`quietReason(row, now, { said: false })`, as the phone board draws it). The rules that keep a stray tap from writing
+(`inHand`, `rowWrites`, `placeSettled`, `pressGate`): while a row is open the other rows' write buttons are grey and do
+nothing; a written row stays where it was, done and inert, at its height, but only in the list it was written from
+while that list is on screen (`settlesHere`; a write that lands after a tab switch draws nothing); and the one rule of
+time, the owner's call in review round 1 of PR #272: a pointer press that BEGINS (pointerdown) under 400 ms
+(`LAYOUT_SETTLE_MS`) after the layout moved under it (a row's choices opened or closed, the list drawn anew, the sheet
+opened or closed, a row picked) writes nothing in the Inbox (`Inbox.tsx gate`) and, once the sheet or the list went,
+does nothing on the page beneath (`WebApp.tsx pageGate`, window capture listeners); from 400 ms a press acts on its
+first activation, and a key is never held. One clock, `performance.now`, injected into `pressGate`. Browser proof:
 `scripts/web-e2e-inbox-phone-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it proves Serenity at 701 and 1280 and
-Graphite and Paper & Ink at 390 and 1280 match `main` element for element, and replays every stray-tap gesture on
-`main`'s build, counting writes as they are sent: never more than `main`, never one from a single stray tap; contrast
-read off the screenshot's pixels).
+Graphite and Paper & Ink at 390 and 1280 match `main` element for element, replays every stray-tap gesture on `main`'s
+build counting writes as they are sent (never more than `main`, never one from a single stray tap), times presses
+around the 400 ms line with touch and a mouse, holds writes across a tab switch, and checks that Serenity's phone rows
+send and say what `main`'s row menus do; contrast read off the screenshot's pixels).
 **Home** (`/v/:vault`; its look is the Serenity refresh's PR 2: option A "Morning Briefing" on the desktop,
 option B "Reading Room" below 700 px, mockups + parity list in `docs/design/serenity-refresh/README.md`; the
 content model came from option B "Portal" and homepage option A "Featured + News", `docs/design/home-featured/`;
