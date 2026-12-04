@@ -18952,6 +18952,17 @@ form.web-kbhome-card.is-add {
   padding: 11px 18px 11px 16px;
   border-left: 2px solid transparent;
 }
+/* The desktop board sets a row's words, the list's name and the tabs 20 px in from the column's edge
+   (its phone board, 18). */
+@media (min-width: 701px) {
+  :root[data-theme-preset="serenity"] .web-list-item,
+  :root[data-theme-preset="serenity"] .web-inbox-row {
+    padding-left: 18px;
+  }
+  :root[data-theme-preset="serenity"] .web-list-col .web-list-head {
+    padding-left: 20px;
+  }
+}
 :root[data-theme-preset="serenity"] .web-inbox-row:hover,
 :root[data-theme-preset="serenity"] .web-inbox-row:focus-within,
 :root[data-theme-preset="serenity"] .web-list-item:hover {
@@ -19009,11 +19020,12 @@ form.web-kbhome-card.is-add {
 :root[data-theme-preset="serenity"] .web-inbox-open:hover .web-inbox-name {
   text-decoration: none;
 }
+/* The tabs' words 20 px in, as the board's (a phone sets its own below). */
 :root[data-theme-preset="serenity"] .web-inbox-tabs {
   display: flex;
   flex: none;
   gap: 18px;
-  padding: 0 18px;
+  padding: 0 20px;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
   scrollbar-width: none;
@@ -19099,13 +19111,65 @@ form.web-kbhome-card.is-add {
     right: 18px;
     bottom: 9px;
     margin: 0;
-    padding-left: 32px;
-    background: linear-gradient(to right, transparent, var(--list-hover-fill) 28px);
+    padding-left: 22px;
+    background: linear-gradient(to right, transparent, var(--list-hover-fill) 18px);
     pointer-events: none;
   }
   :root[data-theme-preset="serenity"] .web-inbox-row .web-inbox-strip :is(button, .web-menu) {
     pointer-events: auto;
   }
+  /* …and as few as can do: the main action, and "⋯" for the one beside it (review round 2: with both
+     words, a 304 px reason line kept 99 px). "Open" is not drawn there; the row opens the page. */
+  :root[data-theme-preset="serenity"] .web-inbox-row:is(:hover, :focus-within, .is-held):not(.is-selected) .web-inbox-strip .is-secondary {
+    display: none;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-row:is(:hover, :focus-within, .is-held):not(.is-selected) .web-inbox-strip .is-more {
+    display: inline-flex;
+  }
+  /* The selected row's line of actions is as tall as its words, as the board draws it (86 px for the
+     row, where 22 px buttons made it 94): each button keeps its 22 px box for the pointer, overlapping
+     the row's padding by 3 px above and below. */
+  :root[data-theme-preset="serenity"] .web-inbox-row.is-selected .web-btn.web-inbox-btn {
+    margin-block: -3px;
+  }
+}
+/* "⋯" is only for the overlay; the selected row and touch draw the action it stands for. */
+:root[data-theme-preset="serenity"] .web-inbox-strip .is-more {
+  display: none;
+}
+:root[data-theme-preset="serenity"] .web-btn.web-inbox-btn.web-inbox-more {
+  justify-content: center;
+  width: 24px;
+  color: var(--text-secondary);
+}
+:root[data-theme-preset="serenity"] .web-btn.web-inbox-btn.web-inbox-more svg {
+  width: 16px;
+  height: 16px;
+}
+/* A phone's row menus (MenuButton `sheet`): a sheet from the bottom over the row menu's backdrop, which
+   takes every tap outside the menu, closes it and reaches nothing under it, the Inbox sheet included. */
+:root[data-theme-preset="serenity"] .web-rowmenu-backdrop.web-menu-backdrop {
+  z-index: 80;
+  background: color-mix(in srgb, var(--text-primary) 18%, transparent);
+}
+:root[data-theme-preset="serenity"] .web-menu.is-sheet {
+  position: fixed;
+  inset: auto 0 0 0;
+  min-width: 0;
+  max-width: none;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 8px 8px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-width: 1px 0 0;
+  border-radius: 14px 14px 0 0;
+  background: var(--bg-surface);
+  box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.16);
+  font-size: 15px;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-theme-preset="serenity"] .web-menu.is-sheet .web-menu-item {
+  min-height: 44px;
 }
 /* A row's menus (Change, Choose type, Snooze) open from its actions into the column: leftwards from a
    hovered row's, which end at its right edge (the menu's own default), rightwards from the selected
@@ -19207,34 +19271,22 @@ form.web-kbhome-card.is-add {
   :root[data-theme-preset="serenity"] .web-list-col .web-list-quiet .web-btn {
     min-height: 40px;
   }
+  /* A tab's 40 px comes from 4 px either side of its words (a button centres them, so a bare minimum
+     width pushed the first one in and widened the gap after it); the row's padding and gap give that
+     back, so the words sit where they did, 18 px in, 18 px apart. */
+  :root[data-theme-preset="serenity"] .web-inbox-tabs {
+    gap: 10px;
+    padding: 0 14px;
+  }
   :root[data-theme-preset="serenity"] .web-inbox-col .web-review-chip.web-inbox-tab {
     min-width: 40px;
     height: 40px;
+    padding: 0 4px;
   }
-  /* A row's menus (Change, Choose type, Snooze) are a sheet from the bottom, as the row menu is on a
-     phone, so a low row's menu never opens past the window, and each item is finger sized. The column
-     contains its fixed children (its container query), and it reaches the window's bottom edge both
-     as the full-screen list and as the Inbox sheet. */
-  :root[data-theme-preset="serenity"] .web-inbox-col .web-inbox-row .web-menu.web-inbox-menu {
-    position: fixed;
-    inset: auto 0 0 0;
-    z-index: 80;
-    min-width: 0;
-    max-width: none;
-    max-height: 70vh;
-    padding: 8px 8px calc(12px + env(safe-area-inset-bottom, 0px));
-    border-width: 1px 0 0;
-    border-radius: 14px 14px 0 0;
-    background: var(--bg-surface);
-    box-shadow:
-      0 -10px 30px rgba(0, 0, 0, 0.16),
-      0 0 0 100vmax color-mix(in srgb, var(--text-primary) 18%, transparent);
-    font-size: 15px;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-  :root[data-theme-preset="serenity"] .web-inbox-col .web-inbox-menu .web-menu-item {
-    min-height: 44px;
+  /* …and the chosen tab's underline stays under its words, as the board draws it, not under the padding. */
+  :root[data-theme-preset="serenity"] .web-inbox-col .web-review-chip.web-inbox-tab.is-active {
+    background: linear-gradient(currentColor, currentColor) no-repeat 50% 100% / calc(100% - 8px) 2px;
+    box-shadow: none;
   }
   /* Over an open page the Inbox is a bottom sheet (option 3): the page stays in view above it,
      dimmed, and a tap there, the handle or Escape puts it away. Its height is the board's: about
@@ -19254,31 +19306,56 @@ form.web-kbhome-card.is-add {
   :root[data-theme-preset="serenity"] .web-inbox-col.is-sheet .web-list-head {
     display: none;
   }
+  /* The board's sheet sets its tabs' words 32 px in, further than its rows' 18, and its first row 5 px
+     further under them than the desktop's. */
+  :root[data-theme-preset="serenity"] .web-inbox-col.is-sheet .web-inbox-tabs {
+    padding: 0 28px;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-col.is-sheet .web-inbox-rows {
+    padding-top: 5px;
+  }
+  /* The open page's row is the board's: a fill set 8 px in from either side, rounded, with no ink edge
+     and no hairline beside it; its words stay 18 px in, like every row's. */
+  :root[data-theme-preset="serenity"] .web-inbox-col.is-sheet .web-inbox-row.is-selected {
+    margin: 0 8px;
+    padding-right: 10px;
+    padding-left: 8px;
+    border-bottom-color: transparent;
+    border-left-color: transparent;
+    border-radius: 10px;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-col.is-sheet .web-inbox-row:has(+ .web-inbox-row.is-selected) {
+    border-bottom-color: transparent;
+  }
+  /* The board's dim: about 10% (it draws the page at rgb(229, 227, 225) over the paper). */
   :root[data-theme-preset="serenity"] .web-inbox-scrim {
     position: fixed;
     inset: 0;
     z-index: 72;
-    background: rgba(20, 18, 24, 0.22);
+    background: rgba(20, 18, 24, 0.1);
   }
+  /* The handle's bar sits where the board draws it, 8 px under the sheet's top edge, and the tabs right
+     under it; its 40 px target reaches 20 px above the sheet, over the dim, where a tap closes the
+     sheet just the same. */
   :root[data-theme-preset="serenity"] .web-inbox-handle {
     display: flex;
     flex: none;
-    align-items: center;
+    align-items: flex-start;
     align-self: center;
     justify-content: center;
     width: 120px;
     height: 40px;
-    margin: 0;
-    padding: 0;
+    margin: -20px 0 0;
+    padding: 28px 0 0;
     border: 0;
     border-radius: 10px;
     background: none;
     cursor: pointer;
   }
-  /* The handle is a control: 3:1 or more on the sheet (the hairline grey was 1.2:1). */
+  /* The handle is a control: 3:1 or more on the sheet (the board's grey is 1.2:1); its size is the board's. */
   :root[data-theme-preset="serenity"] .web-inbox-handle span {
-    width: 36px;
-    height: 4px;
+    width: 38px;
+    height: 5px;
     border-radius: 3px;
     background: color-mix(in srgb, var(--text-tertiary) 80%, var(--bg-surface));
   }
