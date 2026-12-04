@@ -534,7 +534,14 @@ of `web.css`.
     items round (`trapTabTarget` at the ends), and the menu itself takes focus when no item can (all of them off
     while a write is pending);
   - Ctrl/⌘ K closes it and Search opens on top with the keyboard, as it closes the sidebar's sheet; it is a dialog
-    (`aria-modal`), so the shortcuts that leave a dialog alone (Ctrl/⌘ J, Ctrl/⌘ Shift \) do.
+    (`aria-modal`), so the shortcuts that leave a dialog alone (Ctrl/⌘ J, Ctrl/⌘ Shift \) do;
+  - for its first 350 ms a pointer's tap on an item does nothing (`rowMenuModel.ts SHEET_TAP_GRACE_MS` and
+    `sheetItemTapActs`, which also holds the press-point rule; the row menu keeps its own grace for its backdrop).
+    The sheet slides an item under the finger, so the second tap of a double tap on the button, or a quick tap on
+    another button, chose it (round 5: a double tap on Choose type filed a page). The keyboard is never held back:
+    Enter or Space on the button and Enter at once on an item chooses it;
+  - any route change closes it, whatever made it (Back, forward, a link, the app moving on): the Inbox hands its
+    menus the app's route (`InboxColumn route`, round 5: Back to `/review` left the menu open and focused).
   The round 3 code in `MenuButton` is gone: `WebChrome.tsx` is `main`'s again.
 - **Ctrl/⌘ K closes the Inbox sheet too**, then opens Search, as it closes the sidebar's sheet (round 4: the sheet's Tab
   trap pulled focus back out of Search). Only while the sheet is open: the desktop's Inbox beside a page stays.
@@ -666,7 +673,7 @@ which this PR does not change.
 
 ### Proof (built, demo workspace, headless Chromium at 2x)
 
-`app/apps/desktop/scripts/web-e2e-list-serenity.mjs` (357 checks, the layout check clean before every
+`app/apps/desktop/scripts/web-e2e-list-serenity.mjs` (391 checks, the layout check clean before every
 screenshot). With `WEB_E2E_MAIN_WEB` pointing at a web build of `main`, it serves that build from a second server on
 the same database and compares Graphite and Paper & Ink element by element, each at 1280 and 390: the Inbox on
 `/review`, the whole `/review` screen and All notes, plus at 1280 the Inbox beside an open page and at 390 the Inbox
@@ -705,6 +712,14 @@ while its menu is open (the menu still closes cleanly). Against the build before
 the review found: the tap on the rule sent `PUT …/inbox {"dismissed":true}` with focus on the body, Tab from the body
 went outside the menu, Escape from the body did nothing, and with every item off focus stayed on the body (the run
 stops there, so the later checks were not reached on that build).
+Review round 5 added, in both Inbox layouts, light and dark: a double tap on each of Change, Choose type and Snooze
+sends nothing (no write, both lists' counts as they were) and leaves one menu at most; a quick tap on a second button
+where the first one's menu comes up chooses nothing; a deliberate tap on an item once the sheet has been up a moment
+sends its one write, and so do Enter or Space on the button then Enter at once on an item (each write held, then
+answered 503); and Back with a menu open closes it with nothing pressed first (the round 4 check pressed Escape before
+looking, which hid this; no close-route check presses or taps anything before it looks now). Against the round 4
+build, the double tap on Choose type sent `PUT …/property`, the one on Snooze `POST …/review`, the tap on a second
+button `PUT …/property`, and Back to `/review` left the Choose type menu open and focused.
 `web-e2e-inbox.mjs` and `web-e2e-review.mjs` now run in Graphite, since they prove option A's look (soft chips, the
 strips and their words, buttons always shown), which every theme but Serenity draws; the new run repeats their actions
 in Serenity. `web-e2e-list-header.mjs` and `web-e2e-sidebar-v2.mjs` set the row switches
