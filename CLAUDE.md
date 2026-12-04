@@ -369,11 +369,15 @@ Home, End). Below 700 px, the sidebar's Inbox over an open page opens the column
 `trapTabTarget`; Escape from anywhere) that a pick, Escape, its handle or a tap on the page closes; `/review` still
 fills the screen. There a row's menus are `MenuButton sheet`: a sheet from the bottom over the row menu's backdrop
 (`web-rowmenu-backdrop`, portalled), whose tap closes the menu alone and reaches nothing under it (review round 2: a
-tap on a mere shadow filed the page beneath). Every phone control is 40 px or more; the sheet's handle, tabs and open
-row are placed as the board measures (a test pins them).
+tap on a mere shadow filed the page beneath), and modal for the keyboard: everything else is inert while it is open
+(`components/settings/focusContainment.ts containSettingsBackground`, freed before focus goes back to the button) and
+Tab walks its items round (`trapTabTarget`); a desktop menu still closes on Tab (review round 3: Tab reached the rows
+behind it). Every phone control is 40 px or more; the sheet's handle, tabs and open row are placed as the board
+measures, and the chosen tab's underline paints 2 px on the hairline (tests pin both, the underline off the
+screenshot's pixels).
 Browser proof: `scripts/web-e2e-list-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it also proves Graphite and
-Paper & Ink match a build of `main`; it waits for room on the shared Postgres before it starts and waits for its
-servers to exit on every way out).
+Paper & Ink match a build of `main`, the Inbox and All notes at 1280 and 390; it waits for room on the shared Postgres
+before it starts and waits for its servers to exit on every way out).
 **Home** (`/v/:vault`; its look is the Serenity refresh's PR 2: option A "Morning Briefing" on the desktop,
 option B "Reading Room" below 700 px, mockups + parity list in `docs/design/serenity-refresh/README.md`; the
 content model came from option B "Portal" and homepage option A "Featured + News", `docs/design/home-featured/`;

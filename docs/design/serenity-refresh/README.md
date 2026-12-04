@@ -468,7 +468,7 @@ and the sidebar's demo sections.
 The owner picked **option 2 "Quiet column"** for the desktop, keeping the row icons, and **option 3 "Peek sheet"**
 below 700 px (both boards under "Picked for later PRs" below). Serenity only: every other colour theme draws the
 Inbox and the page lists exactly as on `main`, which the browser run proves element by element (computed styles
-and boxes) for Graphite and Paper & Ink against a build of `main`.
+and boxes) for Graphite and Paper & Ink against a build of `main`: the Inbox and All notes, each at 1280 and 390.
 
 Where it lives: the decisions are pure and tested, in `inboxModel.ts` (`quietReason`, `quietRowTitle`, `daysAgo`,
 `inboxTabStep`, `inboxOpensAsSheet`) and `listViewModel.ts` (`quietList`, `QUIET_LIST_VIEW`, `rowMeta`, and
@@ -520,7 +520,11 @@ of `web.css`.
   a sheet from the bottom with 44 px items (review round 1: the last row's menu opened past the window, its items
   30 px tall), over the row menu's own backdrop (review round 2: the dim was a shadow, and a tap on it filed the
   page under it). The backdrop is a real element portalled to `<body>` (`MenuButton sheet`, `web-rowmenu-backdrop`):
-  a tap on it closes the menu and nothing else, and the Inbox sheet under it stays open.
+  a tap on it closes the menu and nothing else, and the Inbox sheet under it stays open. It is modal for the
+  keyboard too (review round 3: Tab went to the rows behind, and a Shift+Tab then Enter recorded another page's
+  check): while it is open everything else on the page is inert (`containSettingsBackground`, the settings
+  window's own helper), Tab and Shift+Tab walk its items round (`trapTabTarget` at the ends), and Escape gives
+  focus back to its button. A desktop menu still closes on Tab, as before.
 - **The sheet's handle is a darker grey**, 80% of the tertiary text colour on the paper: 3.6:1 light, 3.5:1 dark. The
   board's grey is 1.2:1 (1.8:1 in dark) against the 3:1 a control needs (review round 1). Its size and place are the
   board's: 38 × 5 px, 8 px under the sheet's edge.
@@ -557,7 +561,7 @@ Option 2, the Inbox (a page selected, a row hovered):
 | "Inbox 5", its name 20 px in | Built: 20 px. Changed: 15 px type where the board's is about 16, and 5 px higher, since the header is the app's 44 px top bar height (the board's 47); see Decisions. |
 | Sliders icon in the Inbox header | Not built: the Inbox has no View menu, so the icon would open nothing. |
 | (Not on the board) × in the header | Kept: it puts the list back while a page is open beside it, as on `main`. |
-| Tabs "All 5 · To sort 2 · To approve 3", the chosen one underlined | Built: words 20 px in and 18 px apart (the 20 matched this round: a later rule had left them at 18), in the secondary colour, the chosen one ink at weight 600 with a 2 px ink underline under its words, counts in the tertiary grey. The header has no hairline; the tabs do. Their underline is 3 px higher than the board's, with the header. |
+| Tabs "All 5 · To sort 2 · To approve 3", the chosen one underlined | Built: words 20 px in and 18 px apart (the 20 matched this round: a later rule had left them at 18), in the secondary colour, the chosen one ink at weight 600 with a 2 px ink underline under its words, counts in the tertiary grey. The header has no hairline; the tabs do. The underline paints 2 px, read off the screenshot (review round 3: it painted 1, the tabs' scrolling row clipping the half laid over its hairline; it now sits on the hairline, as drawn), 3 px higher than the board's, with the header. |
 | Rows: words 20 px in, the time 18 px from the right | Built (the board's are 19.5 and 18). |
 | A row 62 px tall with its hairline | Built: 63. Its reason line starts 1.5 px further under the name (the app's line height). |
 | Row: name, time on the right | Built (the app's own time words, see Decisions). |
@@ -605,7 +609,7 @@ Option 3, the phone (the open page above the sheet, then the sheet):
 | A bottom sheet, rounded top corners, a soft shadow, 72% of the screen | Built: 16 px corners and a shadow, its top at 236 px on 844 (the board's at 221 on 780). |
 | The grab handle: a light grey bar, 38 × 5 px, 8 px under the sheet's edge | Built: 38 × 5 at 8 px (matched this round; it was 36 × 4). Changed: a darker grey, 3.6:1 (the board's is 1.2:1, under a control's 3:1). It is a 120 × 40 button named "Close Inbox". |
 | Tabs, no "Inbox" header: words 32 px in, 18 px between a count and the next tab, 23.5 px under the handle | Built: 32, 18 and 23.5 (matched this round: a 40 px minimum width centred the words, so they were 35.5 and 22.5 px; the 40 px now comes from 4 px either side). |
-| The chosen tab's 2 px underline, under its words | Built (matched this round: it ran 4 px past each side). The hairline under the tabs runs the sheet's width, as drawn. |
+| The chosen tab's 2 px underline, under its words | Built: 2 px painted, on the hairline (review round 3: 1 px was painted), under the words only (it ran 4 px past each side). The hairline under the tabs runs the sheet's width, as drawn. |
 | The first row 19.5 px under the tabs' hairline | Built (matched this round: it was 14.5, the desktop's spacing). |
 | Rows: name, reason line, time; words 18 px from either side | Built: 18 px (the board's 18.5); same type sizes. |
 | "12m", "3h" | Changed: the app's own time words ("10m ago", "6 days ago"). |
@@ -645,10 +649,11 @@ which this PR does not change.
 
 ### Proof (built, demo workspace, headless Chromium at 2x)
 
-`app/apps/desktop/scripts/web-e2e-list-serenity.mjs` (210 checks, the layout check clean before every
+`app/apps/desktop/scripts/web-e2e-list-serenity.mjs` (235 checks, the layout check clean before every
 screenshot). With `WEB_E2E_MAIN_WEB` pointing at a web build of `main`, it serves that build from a second server on
-the same database and compares Graphite (1280 and 390) and Paper & Ink (1280) element by element, both windows on one
-frozen clock so a relative time reads the same in each. Review round 1 added: the pointer moved down the rows (at
+the same database and compares Graphite and Paper & Ink element by element, each at 1280 and 390: the Inbox on
+`/review`, the whole `/review` screen and All notes, plus at 1280 the Inbox beside an open page and at 390 the Inbox
+after the sidebar's Inbox over a page; both windows on one frozen clock so a relative time reads the same in each. Review round 1 added: the pointer moved down the rows (at
 each row's name, middle and the right end of its line) with every row's top held, then a click on the next row's
 name opening it and filing nothing; the overlay's place; each row menu at 390 (the last row's Change, Choose type and
 Snooze, in the full-screen list and in the sheet) inside the window with 40 px items; Tab and Shift+Tab going round
@@ -664,6 +669,12 @@ knowledge base); and the desktop column and the phone sheet placed as the boards
 until the shared Postgres has room for it (about 60 connections with main's build compared, 35 without) and refuses
 to run against a server already on its ports; it stops main's server once that comparison is done, and on every way
 out, a pass, a failure or a signal, it waits for its servers to exit and ends its own pool.
+Review round 3 added: in each phone row menu, in both Inbox layouts, light and dark, Tab and then Shift+Tab pressed
+two more times than it has items, focus on its items in order after every press, nothing outside it able to take
+focus, nothing sent, and Escape handing focus back to its button; a desktop row menu still closing on Tab; and the
+chosen tab's underline read off the screenshot's pixels (desktop light and dark, the phone's `/review` and sheet),
+2 px. Against the build before this fix that run failed both: the underline painted 1.07 px, and Tab from the Change
+menu went to "Open sidebar".
 `web-e2e-inbox.mjs` and `web-e2e-review.mjs` now run in Graphite, since they prove option A's look (soft chips, the
 strips and their words, buttons always shown), which every theme but Serenity draws; the new run repeats their actions
 in Serenity. `web-e2e-list-header.mjs` and `web-e2e-sidebar-v2.mjs` set the row switches
@@ -700,11 +711,17 @@ A type's list and the knowledge base list (at 390 its whole name beside six 40 p
 |---|---|---|
 | ![](./proof/list-type-1280-light.png) | ![](./proof/list-kb-1280-light.png) | ![](./proof/list-kb-390-light.png) |
 
-Graphite and Paper & Ink, unchanged:
+Graphite and Paper & Ink, unchanged. At 390 their All notes header cuts the list's name to "A." beside "50 of 6,098
+pages": that is `main`'s drawing in every theme but Serenity (the run finds it element for element the same), left
+for its own fix, since this PR changes nothing outside Serenity.
 
-| Graphite, All notes | Graphite, Inbox at 390 | Paper & Ink, All notes |
+| Graphite, All notes | Graphite, Inbox at 390 | Graphite, All notes at 390 |
 |---|---|---|
-| ![](./proof/list-graphite-allnotes-1280-light.png) | ![](./proof/list-graphite-inbox-390-light.png) | ![](./proof/list-paper-ink-allnotes-1280-light.png) |
+| ![](./proof/list-graphite-allnotes-1280-light.png) | ![](./proof/list-graphite-inbox-390-light.png) | ![](./proof/list-graphite-allnotes-390-light.png) |
+
+| Paper & Ink, All notes | Paper & Ink, Inbox at 390 | Paper & Ink, All notes at 390 |
+|---|---|---|
+| ![](./proof/list-paper-ink-allnotes-1280-light.png) | ![](./proof/list-paper-ink-inbox-390-light.png) | ![](./proof/list-paper-ink-allnotes-390-light.png) |
 
 ## Picked for later PRs
 
