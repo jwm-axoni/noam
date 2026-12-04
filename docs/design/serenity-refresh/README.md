@@ -518,24 +518,30 @@ of `web.css`.
 - **A row's menus open into the column** (Change, Choose type, Snooze): leftwards from a hovered row's actions,
   which end at its right edge, and rightwards from the selected row's, which start at its left. Desktop menus are
   the shared `MenuButton`, exactly as on `main`.
-- **Below 700 px they are the app's own menu, kept inside the window** (review round 6). Rounds 2 to 5 built a bottom
-  sheet for them and each round found a new way it chose an item nobody meant (a tap on its dim, on its rule, the
-  second tap of a double tap on its button) or held the keyboard wrongly; the decided fix is `main`'s anchored menu
-  with only what round 1 asked for. `Inbox.tsx PhoneRowMenu` is `MenuButton` (unchanged, `WebChrome.tsx` is `main`'s)
-  in its `fixed` mode, so neither the list's nor the Inbox sheet's scroll box cuts it off, opened on the side of
-  its button with more room and lined up with the button's nearer edge (`inboxModel.ts phoneMenuPlace`). It is
-  never over its button, so the second tap of a double tap lands on the button again and closes it, as on `main`;
-  it is at most half the window tall (it scrolls inside), and its items are 44 px on touch. Everything else is
-  `main`'s: the keyboard (Enter or Space opens it on its first item, the arrows move, Escape and Tab close it), a tap
-  outside closes it, a tap on its rule picks the nearest item as a phone moves the tap (as on `main`). In the Inbox
-  sheet it is drawn anew when the sheet goes, so Back, or anything else that puts the sheet away, closes it, as
-  `main`'s goes with its Inbox. `RowMenu.tsx` and `rowMenuModel.ts` are `main`'s again.
+- **Phone row menus: unchanged from `main`** (review round 7). Rounds 2 to 6 built phone menus of their own (a
+  bottom sheet, then `main`'s menu placed on the window) and every round found a new way one chose an item nobody
+  meant or lost the keyboard, so they are out of this PR. Below 700 px Change, Choose type and Snooze are the same
+  `MenuButton` call `main`'s Inbox makes, with the same props: no `fixed` mode, no placement of their own, no item
+  sizes or layers of their own. They open where `main` opens them, lined up with their button's right edge and 4 px
+  under it, and behave as `main`'s do. `WebChrome.tsx`, `RowMenu.tsx` and `rowMenuModel.ts` are `main`'s files.
+  **Follow-up:** keep them inside the window (the last row's opens past the window's bottom, as on `main`) and make
+  their items 44 px on touch (they are `main`'s 30 px).
+- **What the phone's rows needed so `main`'s menu still works**, all CSS on the rows, none on the menu:
+  - a row's actions end at the row's right edge, as `main`'s do (the board draws them at its left): `main`'s menu
+    lines up with its button's right edge, so from a button at the left it would open about 150 px off the screen;
+  - 40 px of room under the list's last row: the last row's buttons sat at the list's very end, so a menu opening
+    there scrolled the list to show its first item, which moved that item under the finger, and the second tap of a
+    double tap on Snooze snoozed the page (`main`'s shorter last row leaves room of its own);
+  - the Inbox sheet needs nothing: its list scrolls to every item of the last row's menu.
+- **In the Inbox sheet a menu goes with the sheet.** The phone's menus are drawn anew when the sheet comes or goes (a
+  `key`, no prop), so Back, which turns the sheet into the full-screen list, closes an open menu, as `main`'s goes
+  with its Inbox (`main` has no sheet: its Back leaves the Inbox).
 - **Ctrl/⌘ K closes the Inbox sheet too**, then opens Search, as it closes the sidebar's sheet (round 4: the sheet's Tab
   trap pulled focus back out of Search). Only while the sheet is open: the desktop's Inbox beside a page stays.
 - **Toasts show over the Inbox sheet** (round 4: the sheet, at 72, covered the toasts' 60, so "Filed …" was hidden and
   a tap on its Dismiss hit a row). While the sheet is open the toasts' layer is 73, as the review footer already moves
-  them (`:has()`); the layers from the bottom: the Inbox sheet and its scrim (72), toasts (73), a row's menu (76),
-  Search (80, so Search still opens over an open menu as it does on `main`).
+  them (`:has()`); the layers from the bottom: a row's menu (`main`'s 50, inside the sheet), the Inbox sheet and its
+  scrim (72), toasts (73), Search (80).
 - **The sheet's handle is a darker grey**, 80% of the tertiary text colour on the paper: 3.6:1 light, 3.5:1 dark. The
   board's grey is 1.2:1 (1.8:1 in dark) against the 3:1 a control needs (review round 1). Its size and place are the
   board's: 38 × 5 px, 8 px under the sheet's edge.
@@ -557,14 +563,19 @@ of `web.css`.
 
 ### Known gaps (on `main` too, not this PR)
 
-Found in review round 6 (the last by this branch's own probe too) and left for their own fixes, since `main` behaves the same:
+Found in review rounds 6 and 7 (the last three by this branch's own probe too, on a build of `main` and on the
+branch) and left for their own fixes, since `main` behaves the same:
 
+- **Phone row menus** (the follow-up above): the last row's menu opens past the window's bottom (Change to y 1006 and
+  Snooze to 909 on `main`'s 844 px screen; here Choose type to 1068 and Snooze to 896), and their items are 30 px.
 - On the desktop, a double click on "Approve and publish" confirms it ("Publish this version?" then Publish) within
   about 9 ms: the second click lands on Publish.
 - A held Enter repeats into a menu it has just opened and chooses its first item.
 - A double tap through the Inbox sheet's dim: the first tap closes the sheet and the second reaches the page under it,
   as the review found with `main`'s own phone sheets.
 - A tap on a menu's rule: a phone moves the tap to the nearest item, which takes it.
+- A quick tap on the button of the row just below an open menu lands on the menu, which covers that button, and picks
+  an item (1 write on `main` and here alike). The row above is clear: that tap opens its own menu and sends nothing.
 
 ### Parity list
 
@@ -637,12 +648,12 @@ Option 3, the phone (the open page above the sheet, then the sheet):
 | "12m", "3h" | Changed: the app's own time words ("10m ago", "6 days ago"). |
 | "**Priya Shah** sent this for approval" | Changed: what they said follows on the line, cut with "…" (see Decisions). |
 | No dividers between the rows | Changed: hairlines between rows, kept on touch to part the rows' actions, but not beside the open row, which the board draws without one. |
-| Only the open row (Q4 planning sync) shows its actions | Changed: on touch every row shows them under its line, since a finger has no hover, each a 40 px target. So a row is 108 px from one name to the next where the board's are 57, and the sheet holds about five rows where the board's five leave room under the last. |
+| Only the open row (Q4 planning sync) shows its actions, at the left of their line | Changed: on touch every row shows them under its line, since a finger has no hover, each a 40 px target. They end at the row's right edge, as `main`'s do, where the board starts them at its left: the row menus are `main`'s, which line up with their button's right edge and would open off the screen from a button at the left (review round 7; see Decisions). So a row is 108 px from one name to the next where the board's are 57, and the sheet holds about five rows where the board's five leave room under the last. |
 | The open row: a fill 8 px in from either side, rounded, no edge | Built: 8 px in, 10 px corners, no ink edge, its words 18 px in like every row's (matched this round; it was the desktop's full-width fill with an ink edge). Taller than the board's 81 px, for its 40 px action targets. |
 | Picking a row closes the sheet | Built: it opens that page. Escape, the handle and a tap on the page close it too; Tab stays inside it. |
-| (Not on the board) a row's Change, Choose type and Snooze menus | The app's own menu, kept inside the window (see Decisions): beside its button and never over it, on the side with more room, from the first row to the last, at most half the window tall, 44 px items. Serenity's glass, as on the desktop, so the rows behind show through it. |
+| (Not on the board) a row's Change, Choose type and Snooze menus | Unchanged from `main` (review round 7; see Decisions): `main`'s menu, placed and behaving as on `main`, its items 30 px; the last row's runs past the window's bottom, as on `main`. Follow-up: keep them inside the window and make their items 44 px on touch. Serenity's glass, as every menu has since PR 1. |
 | (Not on the board) `/review` with no page open | The Inbox fills the screen, as before, every row's actions shown; its tabs' words now 18 px in, in line with the rows' (they were 21.75). |
-| Touch targets | Every control in the Inbox, the sheet, its menus and a page list is 40 × 40 px or more: the actions, the tabs, the handle, the menu items (44), the list header's buttons, group headings and Load more. |
+| Touch targets | Every control in the Inbox, the sheet and a page list is 40 × 40 px or more: the actions, the tabs, the handle, the list header's buttons, group headings and Load more. A row menu's items are `main`'s 30 px (the follow-up above). |
 | Content | The board's pages and people are made up; the proof is the demo workspace's. |
 
 ### Contrast
@@ -671,7 +682,7 @@ which this PR does not change.
 
 ### Proof (built, demo workspace, headless Chromium at 2x)
 
-`app/apps/desktop/scripts/web-e2e-list-serenity.mjs` (299 checks, the layout check clean before every
+`app/apps/desktop/scripts/web-e2e-list-serenity.mjs` (319 checks, the layout check clean before every
 screenshot). With `WEB_E2E_MAIN_WEB` pointing at a web build of `main`, it serves that build from a second server on
 the same database and compares Graphite and Paper & Ink element by element, each at 1280 and 390: the Inbox on
 `/review`, the whole `/review` screen and All notes, plus at 1280 the Inbox beside an open page and at 390 the Inbox
@@ -697,18 +708,24 @@ focus, nothing sent, and Escape handing focus back to its button; a desktop row 
 chosen tab's underline read off the screenshot's pixels (desktop light and dark, the phone's `/review` and sheet),
 2 px. Against the build before this fix that run failed both: the underline painted 1.07 px, and Tab from the Change
 menu went to "Open sidebar".
-Rounds 4 and 5 checked a sheet built for the phone's row menus; round 6 replaced it with `main`'s menu (see
-Decisions), and the run now checks, for each of Change, Choose type and Snooze in both Inbox layouts, light and dark:
-for the first, a middle and the last row, the menu is inside the window, beside its button and never over it, every
-item 44 px or more, and Escape closes it and gives focus back; a double tap on its button at 50, 150, 250, 350 and
-450 ms between taps sends nothing (no write, both lists' counts as they were) and leaves one menu at most; a tap on an
-item chooses it at once; the keyboard works as `main`'s (Enter or Space opens it on its first item, ArrowDown moves,
-Escape and Tab close it, Enter then Enter chooses); a tap outside closes it and does nothing else; a held write
-answered 503 shows its toast on top, over the Inbox sheet too, its Dismiss the element under its own centre; a resize
-across 700 px closes it and leaves nothing `inert` or `aria-hidden`; and in the Inbox sheet the browser's Back and a
-route change close an open menu with nothing pressed first. The same double taps on a build of `main` (its menus open
-below the button) send nothing either; there, the last row's Change and Snooze menus ran past the window's bottom (to
-1006 and 909 px on 844), which is round 1's finding.
+Rounds 4 to 6 checked phone row menus built for this PR. In round 7 those menus left the PR (see Decisions), and their
+checks went with them: kept inside the window, 40 and 44 px items, the dim, Tab inside them, a resize closing them.
+The run now checks `main`'s menu, for each of Change, Choose type and Snooze in both Inbox layouts, light and dark:
+for the first, a middle and the last row it opens where `main` places it (its right edge on its button's, 4 px under
+it, inside the window's width, never over its button), and Escape closes it and gives focus back; a double tap on its
+button at 50, 150, 250, 350 and 450 ms between taps sends nothing (no write, both lists' counts as they were) and
+leaves one menu at most; a tap on the row above's button 60 and 100 ms after a menu opens sends nothing and opens that
+row's menu; a tap on an item chooses it at once; the keyboard works as `main`'s (Enter or Space opens it on its first
+item, ArrowDown moves, Escape and Tab close it, Enter then Enter chooses); a tap outside closes it and does nothing
+else; a held write answered 503 shows its toast on top, over the Inbox sheet too, its Dismiss the element under its
+own centre; across 700 px and back an open menu stays open on its button, as `main`'s does (in the sheet it goes with
+the sheet), and nothing is left `inert` or `aria-hidden`; in the Inbox sheet every item of the last Choose type row's
+menu and of the list's last row's can be scrolled to and is the element under its centre, the browser's Back and a
+route change close an open menu with nothing pressed first, and Forward then leaves no item over the page a tap could
+reach. With a mouse at 390 px (light and dark), 12 picks across the three menus each send their write, no menu moves
+when the pointer enters it, and Escape gives focus back. A separate probe ran the same steps on a build of `main` and
+on the branch, touch and mouse, light and dark; the table is in the PR's report, and the cases where both send a
+write are under Known gaps.
 `web-e2e-inbox.mjs` and `web-e2e-review.mjs` now run in Graphite, since they prove option A's look (soft chips, the
 strips and their words, buttons always shown), which every theme but Serenity draws; the new run repeats their actions
 in Serenity. `web-e2e-list-header.mjs` and `web-e2e-sidebar-v2.mjs` set the row switches
@@ -729,7 +746,7 @@ Side by side with the picked boards, whole screen:
 | The sheet, 390 | ![](./proof/list-sheet-390-light.png) | ![](./proof/list-sheet-390-dark.png) |
 | All notes, 390 | ![](./proof/list-allnotes-390-light.png) | ![](./proof/list-allnotes-390-dark.png) |
 
-A row's menu on a phone, the app's own, kept inside the window: the last row's Choose type in the Inbox sheet opens above its button, which stays clear:
+A row's menu on a phone, unchanged from `main`: the last Choose type row's in the Inbox sheet opens under its button and runs past the window's bottom, as on `main` (the follow-up); the sheet's list scrolls to every item of it:
 
 ![Choose type's menu in the sheet, 390 light](./proof/list-sheet-menu-390-light.png)
 

@@ -367,14 +367,14 @@ keeps 194 px of a 380 px column and 154 of a 340 (review round 2). The chips are
 Home, End). Below 700 px, the sidebar's Inbox over an open page opens the column as a modal bottom sheet
 (`inboxOpensAsSheet`; `WebApp` `inboxSheet`, the page `inert` under a scrim; Tab trapped with `drawer.ts tabStops` +
 `trapTabTarget`; Escape from anywhere) that a pick, Escape, its handle or a tap on the page closes; `/review` still
-fills the screen. There a row's menus are the app's own `MenuButton`, as on `main`, kept inside the window
-(`Inbox.tsx PhoneRowMenu`: `fixed`, so no scroll box cuts it off, opened on the side of its button with more room and
-never over it, `inboxModel.ts phoneMenuPlace`; at most half the window tall; 44 px items on touch), so a double tap on
-its button closes it again as on `main` (review round 6, after five rounds of a bottom sheet built for them that kept
-choosing items nobody meant). In the Inbox sheet the menu is keyed to the sheet, so Back closes it with the sheet.
-Ctrl/⌘ K closes the Inbox sheet itself (`WebApp` `inboxSheetOnRef`), as it closes the sidebar's;
-while the sheet is open toasts sit above it (73: sheet 72, a row's menu 76, Search 80). Every phone control is 40 px or
-more; the sheet's handle, tabs and open row are placed as the board measures, and the chosen tab's underline paints
+fills the screen. Below 700 px a row's menus (Change, Choose type, Snooze) are unchanged from `main`: the same
+`MenuButton` call with the same props, placed and behaving as `main`'s (review round 7, after six rounds of phone menus
+built for this that kept choosing items nobody meant; keeping them inside the window and their items at 44 px on touch
+is a follow-up). For them a phone row's actions end at its right edge, as `main`'s do, and the list keeps 40 px under
+its last row so a menu opening there never scrolls an item under the finger. In the Inbox sheet the menus are keyed
+to the sheet, so Back closes an open one with the sheet. Ctrl/⌘ K closes the Inbox sheet itself (`WebApp`
+`inboxSheetOnRef`), as it closes the sidebar's; while the sheet is open toasts sit above it (73: sheet 72, Search 80).
+Every other phone control is 40 px or more; the sheet's handle, tabs and open row are placed as the board measures, and the chosen tab's underline paints
 2 px on the hairline (tests pin both, the underline off the screenshot's pixels).
 Browser proof: `scripts/web-e2e-list-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it also proves Graphite and
 Paper & Ink match a build of `main`, the Inbox and All notes at 1280 and 390; it waits for room on the shared Postgres
