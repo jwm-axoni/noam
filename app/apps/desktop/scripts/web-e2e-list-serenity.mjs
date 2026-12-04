@@ -1178,11 +1178,28 @@ try {
     await aloneRow.getByRole("button", { name: "Cancel" }).focus();
     await alone.setViewportSize({ width: 700, height: size.height });
     await alone.waitForFunction(() => !document.querySelector("[data-strip='confirm']"), null, { timeout: 5000 });
+    // A publish is a POST …/approvals. It is counted as it leaves the page, and the wait below gives a
+    // wrongly sent one time to land in Postgres, so this cannot pass while a publish is still in flight
+    // (round 11: on the build before the fix the row count was read before the write had landed).
+    let aloneSent = 0;
+    alone.on("request", (r) => {
+      if (r.method() === "POST" && /\/approvals(\?|$)/.test(r.url())) aloneSent += 1;
+    });
     await alone.keyboard.down("Enter");
     for (let i = 0; i < 6; i++) await alone.keyboard.down("Enter");
     await alone.keyboard.up("Enter");
     const aloneFocus = await alone.evaluate(() => document.activeElement?.textContent?.trim().slice(0, 40) ?? "");
-    check("…and on the Inbox alone: after the crossing, Enter held down publishes nothing", (await approvals()) === approvedBefore, `focus on "${aloneFocus}", ${approvedBefore} → ${await approvals()} approvals`);
+    await alone.waitForResponse((r) => r.request().method() === "POST" && /\/approvals(\?|$)/.test(r.url()), { timeout: 2500 }).catch(() => {});
+    check("…and on the Inbox alone: after the crossing, Enter held down publishes nothing", aloneSent === 0 && (await approvals()) === approvedBefore, `focus on "${aloneFocus}", ${aloneSent} sent, ${approvedBefore} → ${await approvals()} approvals`);
+    // Tab held down still walks on from Publish (only a held Enter is ignored there).
+    if (await aloneRow.locator("[data-strip='confirm']").count()) {
+      await aloneRow.getByRole("button", { name: "Cancel" }).focus();
+      await alone.keyboard.down("Tab");
+      for (let i = 0; i < 3; i++) await alone.keyboard.down("Tab");
+      await alone.keyboard.up("Tab");
+      const after = await alone.evaluate(() => document.activeElement?.textContent?.trim().slice(0, 40) ?? "");
+      check("…Tab held down walks on past Publish", after !== "Publish" && after !== "Cancel", `focus on "${after}"`);
+    } else check("…Tab held down walks on past Publish", false, "the question was not open to test");
     await alone.close();
     await park(page);
   }
