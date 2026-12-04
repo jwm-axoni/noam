@@ -19,7 +19,10 @@
 //      for approval", "Overdue · last checked …"), no cards, strips or
 //      avatars, hairlines between rows; the actions are words that show only
 //      on the selected, hovered or focused row (reachable with Tab), the main
-//      one sapphire; the selected row a soft fill with an ink edge; "Approve
+//      one sapphire; a hovered row draws its main action and a "⋯" over the
+//      end of its reason line, never moving a row, and leaves a floor of the
+//      reason readable at 380 and 340 px; the selected row keeps every word,
+//      a soft fill with an ink edge; "Approve
 //      and publish" still asks first and Cancel publishes nothing; File it,
 //      Change, Leave it without a type, Publish, Snooze and Still accurate do
 //      what they did (web-e2e-inbox.mjs proves them in Graphite);
@@ -34,7 +37,9 @@
 //      row's actions shown and every target 40 px or more; over an open page
 //      the sidebar's Inbox is a bottom sheet (a dialog, the page behind
 //      inert), which a pick closes and opens that page, as do Escape, the
-//      handle and a tap on the page; nothing scrolls sideways;
+//      handle and a tap on the page; a row's Change, Choose type and Snooze
+//      are sheets over a backdrop whose tap closes the menu alone and reaches
+//      nothing under it; focus stays in the sheet; nothing scrolls sideways;
 //    - Graphite and Paper & Ink: the Inbox and All notes, at 1280 and 390,
 //      are element for element what main draws (computed styles and boxes),
 //      and the phone's sidebar Inbox still goes to the full-screen list;
@@ -46,6 +51,10 @@
 //
 // Env: DATABASE_URL (a scratch db; it is WIPED), WEB_E2E_PORT (4455; the
 // main build's server takes the port two above), WEB_E2E_MAIN_WEB.
+// Postgres is shared: the run waits up to 90 s for enough free connections
+// (about 60 with main's build, 35 without), stops main's server once its
+// comparison is done, and on every way out (a pass, a failure, Ctrl-C) waits
+// for its servers to exit before it does.
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -145,6 +154,102 @@ async function waitForHealth(s, ms = 40000) {
   }
   throw new Error(`server did not start:\n${s.log}`);
 }
+/** Whether any process of a server's group (pnpm, tsx, the server itself) is still running. */
+const groupAlive = (pid) => {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+/** This database's open connections, as Postgres counts them. */
+const connections = async () => Number((await db.query(`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database()`)).rows[0].n);
+/**
+ * Stops every server this run started and waits until each whole process group has exited (SIGKILL
+ * after 10 s), then ends this run's own pool: a server that outlived its run kept its connections and
+ * its port, and back-to-back runs ran out of connections (review round 2). Safe to call twice.
+ */
+async function stopServers(list) {
+  for (const s of list) {
+    try {
+      process.kill(-s.proc.pid, "SIGTERM");
+    } catch {
+      /* already gone */
+    }
+  }
+  const started = Date.now();
+  const deadline = started + 10000;
+  while (list.some((s) => groupAlive(s.proc.pid)) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+  console.log(`${list.map((s) => s.origin).join(", ")} stopped ${Date.now() - started} ms after SIGTERM`);
+  for (const s of list.filter((x) => groupAlive(x.proc.pid))) {
+    console.error(`server group ${s.proc.pid} outlived SIGTERM by 10 s: SIGKILL`);
+    try {
+      process.kill(-s.proc.pid, "SIGKILL");
+    } catch {
+      /* gone meanwhile */
+    }
+  }
+}
+let cleaned = false;
+async function cleanup() {
+  if (cleaned) return;
+  cleaned = true;
+  await stopServers(servers);
+  try {
+    console.log(`connections to ${new URL(DATABASE_URL).pathname.slice(1)} after the servers stopped: ${await connections()} (this run's own pool included)`);
+  } catch {
+    /* the pool could not be reached */
+  }
+  await db.end().catch(() => undefined);
+}
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => {
+    cleanup().finally(() => process.exit(130));
+  });
+}
+/**
+ * Connections the Postgres server can still hand out, and the databases holding the most. The server on
+ * 5439 is shared with every other run on the machine, and a run that starts with too little room dies
+ * halfway at "too many clients" (review round 2): one server here takes about 25 at its peak.
+ */
+const room = async () => {
+  const { rows } = await db.query(
+    `SELECT current_setting('max_connections')::int - current_setting('superuser_reserved_connections')::int
+              - (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend')::int AS free,
+            (SELECT string_agg(datname || ' ' || n, ', ') FROM (SELECT datname, count(*) AS n FROM pg_stat_activity
+               WHERE backend_type = 'client backend' AND datname IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 4) t) AS busiest`,
+  );
+  return rows[0];
+};
+const NEEDED = MAIN_WEB ? 60 : 35;
+for (const deadline = Date.now() + 90000; ; ) {
+  const r = await room();
+  if (r.free >= NEEDED) {
+    console.log(`Postgres has ${r.free} connections free (this run needs about ${NEEDED})`);
+    break;
+  }
+  if (Date.now() > deadline) {
+    console.error(`Postgres has only ${r.free} connections free after 90 s; this run needs about ${NEEDED}. Busiest: ${r.busiest}`);
+    await db.end();
+    process.exit(1);
+  }
+  await new Promise((res) => setTimeout(res, 1000));
+}
+// A server already answering on this run's ports (another run, or one left behind) would be tested in
+// place of this one.
+for (const port of MAIN_WEB ? [PORT, MAIN_PORT] : [PORT]) {
+  const taken = await fetch(`http://127.0.0.1:${port}/health`).then(
+    () => true,
+    () => false,
+  );
+  if (taken) {
+    console.error(`something already answers on port ${port}; stop it or pick another WEB_E2E_PORT`);
+    await db.end();
+    process.exit(1);
+  }
+}
+console.log(`connections before the servers start: ${await connections()} (this run's own pool included)`);
 const branchServer = startServer(PORT, WEB_APP_DIR);
 const mainServer = MAIN_WEB ? startServer(MAIN_PORT, MAIN_WEB) : null;
 
@@ -452,6 +557,7 @@ const quietRowsOk = (shape) => shape.length > 0 && shape.every((s) => s.icon && 
 try {
   await waitForHealth(branchServer);
   if (mainServer) await waitForHealth(mainServer);
+  console.log(`connections with the servers up: ${await connections()}`);
   const org = await one(`SELECT id FROM organization WHERE slug = 'demo-vault'`);
   const vault = await one(`SELECT id FROM vaults WHERE organization_id = $1 ORDER BY created_at LIMIT 1`, [org.id]);
   mkdirSync(SHOTS, { recursive: true });
@@ -519,6 +625,9 @@ try {
         await ctx.main.close();
       }
     }
+    // Its comparison done, main's server goes: the rest of the run holds one server's connections.
+    await stopServers([mainServer]);
+    console.log(`connections with main's server stopped: ${await connections()}`);
   } else {
     console.log("SKIP  Graphite and Paper & Ink against main (set WEB_E2E_MAIN_WEB to a web build of main)");
   }
@@ -606,7 +715,9 @@ try {
   await call.hover();
   const hovered = await call.evaluate((el) => {
     const s = el.querySelector(".web-inbox-strip");
-    const buttons = [...s.querySelectorAll("button")].map((b) => ({ t: b.textContent.trim(), c: getComputedStyle(b).color, bg: getComputedStyle(b).backgroundColor, b: getComputedStyle(b).borderTopWidth }));
+    const buttons = [...s.querySelectorAll("button")]
+      .filter((b) => b.getClientRects().length > 0)
+      .map((b) => ({ t: b.textContent.trim() || b.getAttribute("aria-label"), c: getComputedStyle(b).color, bg: getComputedStyle(b).backgroundColor, b: getComputedStyle(b).borderTopWidth }));
     const ink = (() => {
       const x = document.createElement("span");
       x.style.color = "var(--verified-ink)";
@@ -617,8 +728,13 @@ try {
     })();
     return { shown: s.getBoundingClientRect().height > 0, words: s.innerText.replace(/\s+/g, " ").trim(), buttons, ink, fill: getComputedStyle(el).backgroundColor };
   });
-  check("hovering a row shows its actions as words", hovered.shown && hovered.words === "Change File it" && hovered.buttons.every((b) => b.bg === "rgba(0, 0, 0, 0)" && b.b === "0px"), JSON.stringify(hovered));
-  check("…the main one sapphire, the other ink", hovered.buttons.find((b) => b.t === "File it")?.c === hovered.ink && hovered.buttons.find((b) => b.t === "Change")?.c !== hovered.ink, JSON.stringify(hovered.buttons));
+  const moreFor = (b) => /^Change the type for /.test(b.t ?? "");
+  check(
+    "hovering a row shows its main action as a word and a ⋯ for the one beside it (Change)",
+    hovered.shown && hovered.words === "File it" && hovered.buttons.length === 2 && moreFor(hovered.buttons[1]) && hovered.buttons.every((b) => b.bg === "rgba(0, 0, 0, 0)" && b.b === "0px"),
+    JSON.stringify(hovered),
+  );
+  check("…the main one sapphire, the ⋯ grey", hovered.buttons[0].c === hovered.ink && hovered.buttons[1].c !== hovered.ink, JSON.stringify(hovered.buttons));
   check("…and the hovered row a soft fill", hovered.fill !== "rgba(0, 0, 0, 0)", hovered.fill);
   await page.screenshot({ path: join(SHOTS, "list-inbox-hover-1280-light.png") });
   let c = await contrast(page, ".web-inbox-col");
@@ -668,7 +784,14 @@ try {
   check("a page with no suggestion offers Choose type, in sapphire", (await text(noType.locator(".web-inbox-strip"))) === "Choose type" && (await noType.locator(".web-inbox-btn.is-main").count()) === 1);
   const checkRow = rows(page).filter({ has: page.locator("[data-strip='check']") }).first();
   await checkRow.hover();
-  check("a page due a check offers Snooze and Still accurate", /^Snooze\s*Still accurate$/.test(await text(checkRow.locator(".web-inbox-strip"))), await text(checkRow.locator(".web-inbox-strip")));
+  check(
+    "a page due a check offers Still accurate, and Snooze behind its ⋯",
+    (await text(checkRow.locator(".web-inbox-strip"))) === "Still accurate" && (await checkRow.getByRole("button", { name: /^Snooze / }).isVisible()),
+    await text(checkRow.locator(".web-inbox-strip")),
+  );
+  const waitingRow = row(page, "Acceptable use of AI tools");
+  await waitingRow.hover();
+  check("a page waiting on you offers Approve and publish alone (the row itself opens it)", (await text(waitingRow.locator(".web-inbox-strip"))) === "Approve and publish");
   await park(page);
 
   // The keyboard reaches them: a row's own button shows them, Tab goes on into them.
@@ -676,9 +799,9 @@ try {
   await call.locator(".web-inbox-open").focus();
   check("a focused row shows its actions", (await shownStrips(page)) === 1);
   await page.keyboard.press("Tab");
-  check("…and Tab goes into them", (await page.evaluate(() => document.activeElement?.textContent?.trim())) === "Change" && (await shownStrips(page)) === 1);
+  check("…and Tab goes into them", (await page.evaluate(() => document.activeElement?.textContent?.trim())) === "File it" && (await shownStrips(page)) === 1);
   await page.keyboard.press("Tab");
-  check("…File it after Change", (await page.evaluate(() => document.activeElement?.textContent?.trim())) === "File it");
+  check("…its ⋯ after File it", /^Change the type for /.test((await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))) ?? ""));
   await page.keyboard.press("Tab");
   check("…then the next row, whose own actions show in turn", (await page.evaluate(() => document.activeElement?.classList.contains("web-inbox-open"))) && (await shownStrips(page)) === 1);
 
@@ -726,6 +849,29 @@ try {
   check("the open page's row is marked: a soft fill and a 2 px ink edge", sel.current === "true" && sel.fill !== "rgba(0, 0, 0, 0)" && sel.edge === `2px ${sel.inkRgb}`, JSON.stringify(sel));
   check("…with its actions shown without a hover", sel.shown && sel.strip === "Open Approve and publish", sel.strip);
   check("…and only its own", (await shownStrips(page)) === 1);
+  // Where the board draws them, measured off its pixels (review round 2): the open row 87 px tall with its
+  // hairline, an unselected one 62; the header's name, the tabs' first word and every row's words 20 px in.
+  const deskFit = await page.locator(".web-inbox-col").evaluate((el) => {
+    const left = el.getBoundingClientRect().left;
+    const words = (node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return Math.round(range.getBoundingClientRect().left - left);
+    };
+    const rowsNow = [...el.querySelectorAll(".web-inbox-row")];
+    return {
+      selected: Math.round(el.querySelector(".web-inbox-row.is-selected").getBoundingClientRect().height),
+      plain: Math.round(rowsNow.find((r) => !r.classList.contains("is-selected")).getBoundingClientRect().height),
+      head: words(el.querySelector(".web-list-head h2")),
+      tab: words(el.querySelector('[role="tab"]')),
+      names: rowsNow.slice(0, 4).map((r) => words(r.querySelector(".web-inbox-name"))),
+    };
+  });
+  check(
+    "…the column's rows and words sit where the board draws them",
+    Math.abs(deskFit.selected - 87) <= 3 && Math.abs(deskFit.plain - 62) <= 2 && deskFit.head === 20 && deskFit.tab === 20 && deskFit.names.every((x) => x === 20),
+    JSON.stringify(deskFit),
+  );
   const shiftedBeside = await shiftUnderPointer();
   check("beside an open page too, moving the pointer down the rows moves no row", shiftedBeside === null, shiftedBeside ?? "every row's top held");
   await park(page);
@@ -740,10 +886,43 @@ try {
     return { inRow: s.bottom <= el.getBoundingClientRect().bottom && s.top >= el.getBoundingClientRect().top, onLine: Math.abs(s.top + s.height / 2 - (r.top + r.height / 2)) < 4, right: Math.round(el.getBoundingClientRect().right - s.right) };
   });
   check("a hovered row's actions sit at the right end of its reason line, inside the row", overlay.inRow && overlay.onLine && overlay.right === 18, JSON.stringify(overlay));
+  // How much of the reason a hover leaves readable, for the widest overlay ("Approve and publish"), in the
+  // Inbox's 380 px column and in a 340 px one (review round 2: with "Open" beside it, 99 px of 304).
+  /** Px of the hovered row's reason line before the overlay's fade starts, and before its first word. */
+  const reasonRoom = async (name) => {
+    await row(page, name).hover();
+    await frames(page);
+    return row(page, name).evaluate((el) => {
+      const reason = el.querySelector(".web-inbox-reason").getBoundingClientRect();
+      const strip = el.querySelector(".web-inbox-strip").getBoundingClientRect();
+      const first = [...el.querySelectorAll(".web-inbox-strip button")].find((b) => b.getClientRects().length > 0).getBoundingClientRect();
+      return { line: Math.round(reason.width), solid: Math.round(strip.left - reason.left), toWords: Math.round(first.left - reason.left), words: el.querySelector(".web-inbox-strip").innerText.trim() };
+    });
+  };
+  const room380 = await reasonRoom("Acceptable use of AI tools");
+  const narrow = await page.addStyleTag({ content: ".web-workspace.has-inbox { grid-template-columns: 236px 340px minmax(0, 1fr) !important; }" });
+  await park(page);
+  await page.waitForFunction(() => Math.round(document.querySelector(".web-inbox-col").getBoundingClientRect().width) === 340, null, { timeout: 5000 });
+  const room340 = await reasonRoom("Acceptable use of AI tools");
+  await narrow.evaluate((el) => el.remove());
+  await park(page);
+  await page.waitForFunction(() => Math.round(document.querySelector(".web-inbox-col").getBoundingClientRect().width) === 380, null, { timeout: 5000 });
+  console.log(`reason room for "Approve and publish": 380 px column ${JSON.stringify(room380)}; 340 px column ${JSON.stringify(room340)}`);
+  check("a hover leaves 190 px or more of the reason line clear in the 380 px column", room380.words === "Approve and publish" && room380.solid >= 190, JSON.stringify(room380));
+  check("…and 150 px or more in a 340 px one", room340.words === "Approve and publish" && room340.solid >= 150, JSON.stringify(room340));
+  // The side by side opens a page whose top looks like the board's (no cover, waiting for approval), then
+  // goes back to Expense reimbursement for the checks after it.
+  const titled = (t) => page.waitForFunction((x) => document.querySelector(".web-note-title")?.textContent?.includes(x), t, { timeout: 20000 });
+  await openFromInbox(page, "Acceptable use of AI tools");
+  await titled("Acceptable use of AI tools");
+  await row(page, "Call notes - Northwind renewal").hover();
+  await frames(page);
   await page.screenshot({ path: join(SHOTS, "list-inbox-hover-open-1280-light.png") });
   c = await contrast(page, ".web-inbox-col");
   note("light", c);
   check("light: the Inbox beside a page, a selected and a hovered row, 4.5:1 and 3:1", c.out.length === 0, says(c));
+  await openFromInbox(page, "Expense reimbursement");
+  await titled("Expense reimbursement");
   await park(page);
   // "Approve and publish" still asks first, and Cancel publishes nothing.
   const exp = row(page, "Expense reimbursement");
@@ -841,6 +1020,16 @@ try {
   await frames(page);
   const lsel = await col(page).locator(".web-list-item.is-selected").evaluate((el) => ({ fill: getComputedStyle(el).backgroundColor, edge: getComputedStyle(el).borderLeftWidth, current: el.getAttribute("aria-current") }));
   check("…the open page's row: a soft fill and the ink edge", lsel.current === "true" && lsel.fill !== "rgba(0, 0, 0, 0)" && lsel.edge === "2px", JSON.stringify(lsel));
+  // The toasts the Inbox's actions left ("Filed …", "Snoozed …") are dismissed first: this picture is the list's.
+  // They slide in and out, so each one's Dismiss is pressed from the page until none is left.
+  await page.waitForFunction(
+    () => {
+      for (const b of document.querySelectorAll(".toast-close")) b.click();
+      return document.querySelectorAll(".toast").length === 0;
+    },
+    null,
+    { timeout: 10000, polling: 200 },
+  );
   await col(page).locator(".web-list-item").nth(3).hover();
   await frames(page);
   await page.screenshot({ path: join(SHOTS, "list-allnotes-1280-light.png") });
@@ -894,15 +1083,15 @@ try {
   // A type, a filter, My notes and the knowledge base list are quiet too.
   await openPolicies(page);
   lshape = await listRowShape(page);
-  check("a type's list (Policies) is quiet, its verified pages keep the blue shield", quietRowsOk(lshape) && (await col(page).locator(".web-list-shield").count()) > 0, JSON.stringify(lshape[0]));
+  check("a type's list (Policies) is quiet, under its own name, its verified pages keep the blue shield", quietRowsOk(lshape) && (await text(col(page).locator("h2"))) === "Policies" && (await col(page).locator(".web-list-shield").count()) > 0, JSON.stringify(lshape[0]));
   await page.screenshot({ path: join(SHOTS, "list-type-1280-light.png") });
   await expand(page, "Filters");
   await openList(page, () => sideRow(page, "HR policies to review").click(), /[?&]filterId=/);
-  check("a filter's list is quiet", quietRowsOk(await listRowShape(page)));
+  check("a filter's list is quiet, under its own name", quietRowsOk(await listRowShape(page)) && (await text(col(page).locator("h2"))) === "HR policies to review");
   await openList(page, () => sideRow(page, "My notes").click(), /[?&]folderId=/);
-  check("My notes is quiet", quietRowsOk(await listRowShape(page)));
+  check("My notes is quiet, under its own name", quietRowsOk(await listRowShape(page)) && (await text(col(page).locator("h2"))) === "My notes");
   await openKbList(page);
-  check("the knowledge base list is quiet, in its sections", quietRowsOk(await listRowShape(page)));
+  check("the knowledge base list is quiet, in its sections, under its own name", quietRowsOk(await listRowShape(page)) && (await text(col(page).locator("h2"))) === "Knowledge base");
   await page.screenshot({ path: join(SHOTS, "list-kb-1280-light.png") });
   c = await contrast(page, ".web-list-col");
   note("light", c);
@@ -973,25 +1162,46 @@ try {
   await page.emulateMedia({ colorScheme: "light" });
 
   // ── 390 px with touch ─────────────────────────────────────────────────────
-  /** Every row menu (Change, Choose type, Snooze) of the last row that has it: inside the window, each item 40 px or more, and Escape closes it alone. */
-  const phoneMenus = async (p, where, scope) => {
+  /**
+   * Every row menu (Change, Choose type, Snooze), opened from the last row that has it: a sheet inside the
+   * window with 44 px items, over a backdrop; Escape closes it alone; and a tap on the dim right over
+   * another row's main action closes only the menu and sends nothing (review round 2: the dim was a
+   * shadow, and that tap filed the page under it). In the Inbox sheet, a tap on the dimmed page above
+   * closes the menu and leaves the sheet open.
+   */
+  const phoneMenus = async (p, where, scope, inSheet) => {
     const kinds = [
       { label: "Change", rowsOf: scope.locator(".web-inbox-row", { hasText: "Looks like" }), button: /^Change the type/ },
       { label: "Choose type", rowsOf: scope.locator(".web-inbox-row", { hasText: "No type yet" }), button: /^Choose a type/ },
       { label: "Snooze", rowsOf: scope.locator(".web-inbox-row", { has: p.locator("[data-strip='check']") }), button: /^Snooze / },
     ];
+    const menu = p.getByRole("menu");
+    const writes = [];
+    // Any write but the open page's own read tracking (a view is recorded on its own clock).
+    p.on("request", (r) => r.method() !== "GET" && /\/api\//.test(r.url()) && !/\/(reads|view)$/.test(new URL(r.url()).pathname) && writes.push(`${r.method()} ${new URL(r.url()).pathname}`));
+    const openMenu = async (k) => {
+      const n = await k.rowsOf.count();
+      await k.rowsOf.nth(n - 1).getByRole("button", { name: k.button }).tap();
+      await menu.waitFor({ timeout: 5000 });
+    };
+    const stillOpen = async () => !inSheet || (await p.locator(".web-inbox-col.is-sheet").count()) === 1;
     for (const k of kinds) {
       const n = await k.rowsOf.count();
-      if (n === 0) continue;
-      await k.rowsOf.nth(n - 1).getByRole("button", { name: k.button }).tap();
-      const menu = scope.getByRole("menu");
-      await menu.waitFor({ timeout: 5000 });
+      check(`phone ${where}: some row offers ${k.label}`, n > 0, String(n));
+      await openMenu(k);
       const m = await menu.evaluate((el) => {
         const r = el.getBoundingClientRect();
-        return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), items: [...el.querySelectorAll('[role="menuitem"]')].map((i) => Math.round(i.getBoundingClientRect().height)) };
+        return {
+          top: Math.round(r.top),
+          bottom: Math.round(r.bottom),
+          left: Math.round(r.left),
+          right: Math.round(r.right),
+          backdrop: !!el.parentElement?.classList.contains("web-menu-backdrop"),
+          items: [...el.querySelectorAll('[role="menuitem"]')].map((i) => Math.round(i.getBoundingClientRect().height)),
+        };
       });
       const inWindow = m.top >= 0 && m.bottom <= 844 && m.left >= 0 && m.right <= 390;
-      check(`phone ${where}: the last row's ${k.label} menu opens inside the window, every item 40 px or more`, inWindow && m.items.length > 0 && m.items.every((h) => h >= 40), JSON.stringify(m));
+      check(`phone ${where}: the last row's ${k.label} menu is a sheet inside the window over a backdrop, every item 44 px or more`, inWindow && m.backdrop && m.items.length > 0 && m.items.every((h) => h >= 44), JSON.stringify(m));
       if (where === "light, the sheet" && k.label === "Choose type") {
         // For the picture only, never a check: the browser's tap highlight on the button under the menu fades first.
         await p.waitForTimeout(600);
@@ -999,6 +1209,37 @@ try {
       }
       await p.keyboard.press("Escape");
       await menu.waitFor({ state: "detached", timeout: 5000 });
+      check(`phone ${where}: …Escape closes the menu alone`, await stillOpen());
+      // A tap on the dim, right where another row's main action is drawn under it.
+      await openMenu(k);
+      const target = await scope.locator(".web-inbox-row").evaluateAll((els, menuTop) => {
+        for (const r of els) {
+          for (const b of r.querySelectorAll(".web-inbox-btn.is-main")) {
+            const box = b.getBoundingClientRect();
+            if (box.height > 0 && box.top > 60 && box.bottom < menuTop - 4) return { x: box.left + box.width / 2, y: box.top + box.height / 2, label: b.textContent.trim(), row: r.querySelector(".web-inbox-name")?.textContent };
+          }
+        }
+        return null;
+      }, m.top);
+      check(`phone ${where}: another row's main action lies under the dim`, !!target, JSON.stringify(target));
+      const [before, url] = [writes.length, p.url()];
+      const lists = async () => `${(await api(p, `/api/vaults/${vault.id}/to-sort`)).total}/${(await api(p, `/api/orgs/${org.id}/needs-review`)).counts.total}`;
+      const listsBefore = await lists();
+      await p.touchscreen.tap(target.x, target.y);
+      await menu.waitFor({ state: "detached", timeout: 5000 });
+      await frames(p);
+      check(
+        `phone ${where}: a tap on the dim over "${target.label}" (${target.row}) closes the menu and does nothing else`,
+        writes.length === before && (await lists()) === listsBefore && p.url() === url && (await p.locator("[data-strip='confirm']").count()) === 0 && (await stillOpen()),
+        `writes ${writes.slice(before).join(", ") || "none"}; lists ${listsBefore}`,
+      );
+    }
+    if (inSheet) {
+      await openMenu(kinds[0]);
+      await p.touchscreen.tap(195, 100);
+      await menu.waitFor({ state: "detached", timeout: 5000 });
+      await frames(p);
+      check(`phone ${where}: a tap on the dimmed page above closes the menu and leaves the Inbox sheet open`, await stillOpen());
     }
   };
   for (const mode of ["light", "dark"]) {
@@ -1018,7 +1259,7 @@ try {
     c = await contrast(p, ".web-inbox-col");
     note(mode, c);
     check(`phone ${mode}: the Inbox is 4.5:1 and 3:1`, c.out.length === 0, says(c));
-    await phoneMenus(p, `${mode}, /review`, inbox(p));
+    await phoneMenus(p, `${mode}, /review`, inbox(p), false);
     await p.evaluate(() => document.querySelector(".web-inbox-col .web-list")?.scrollTo(0, 0));
 
     // A pick opens the page; the Inbox steps behind it. The board's page has no cover, so this one hasn't.
@@ -1060,12 +1301,48 @@ try {
     check(`phone ${mode}: …focus starts on its chosen tab`, sheet.focusIn);
     const sheetSmall = await smallTargets(p, ".web-inbox-col.is-sheet");
     check(`phone ${mode}: …every target in the sheet is 40 px or more`, sheetSmall.length === 0, sheetSmall.join(" | "));
+    // Where the board draws them, measured off its pixels (review round 2): the handle's bar 38 × 5, 8 px
+    // under the sheet's edge; the tabs' first word 32 px in and 18 px between a count and the next tab, the
+    // underline under the chosen one's words only; the first row 5 px further under the tabs than on the
+    // desktop; the open page's row a fill 8 px in from either side, rounded, with no ink edge, its words 18 px in.
+    const fit = await p.locator(".web-inbox-col.is-sheet").evaluate((el) => {
+      const top = el.getBoundingClientRect().top;
+      const bar = el.querySelector(".web-inbox-handle > span").getBoundingClientRect();
+      const words = (node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect();
+      };
+      const tabEls = [...el.querySelectorAll('[role="tab"]')];
+      const tabs = tabEls.map(words);
+      const chosen = tabEls.findIndex((t) => t.getAttribute("aria-selected") === "true");
+      const chosenBox = tabEls[chosen].getBoundingClientRect();
+      const sel = el.querySelector(".web-inbox-row.is-selected");
+      const sr = sel?.getBoundingClientRect();
+      const cs = sel && getComputedStyle(sel);
+      return {
+        bar: `${Math.round(bar.width)}x${Math.round(bar.height)} at ${Math.round(bar.top - top)}`,
+        firstTab: Math.round(tabs[0].left),
+        gaps: tabs.slice(1).map((t, i) => Math.round(t.left - tabs[i].right)),
+        // The underline's width, drawn as the tab's background, against its words'.
+        underline: `${Math.round(chosenBox.width - 8)} under ${Math.round(tabs[chosen].width)}`,
+        underlineSize: getComputedStyle(tabEls[chosen]).backgroundSize,
+        firstRow: Math.round(el.querySelector(".web-inbox-row").getBoundingClientRect().top - el.querySelector(".web-inbox-tabs").getBoundingClientRect().bottom),
+        row: sel ? { left: Math.round(sr.left), right: Math.round(390 - sr.right), radius: cs.borderTopLeftRadius, edge: cs.borderLeftColor === "rgba(0, 0, 0, 0)" ? "none" : cs.borderLeftColor, words: Math.round(words(sel.querySelector(".web-inbox-name")).left) } : null,
+        others: [...el.querySelectorAll(".web-inbox-row:not(.is-selected) .web-inbox-name")].slice(0, 3).map((n) => Math.round(words(n).left)),
+      };
+    });
+    check(
+      `phone ${mode}: …its handle, tabs and open row sit where the board draws them`,
+      fit.bar === "38x5 at 8" && Math.abs(fit.firstTab - 32) <= 1 && fit.gaps.every((g) => Math.abs(g - 18) <= 1) && /calc\(100% - 8px\) 2px/.test(fit.underlineSize) && Math.abs(Number(fit.underline.split(" under ")[0]) - Number(fit.underline.split(" under ")[1])) <= 1 && fit.firstRow === 5 && fit.row?.left === 8 && fit.row.right === 8 && fit.row.radius === "10px" && fit.row.edge === "none" && fit.row.words === 18 && fit.others.every((x) => x === 18),
+      JSON.stringify(fit),
+    );
     await p.screenshot({ path: join(SHOTS, `list-sheet-390-${mode}.png`) });
     c = await contrast(p, ".web-inbox-col.is-sheet");
     note(mode, c);
     check(`phone ${mode}: the sheet is 4.5:1 and 3:1, its handle measured`, c.out.length === 0 && c.handle !== null && Number(c.handle) >= 3, says(c));
     // Its row menus stay in the window too, and Escape in one closes the menu, not the sheet.
-    await phoneMenus(p, `${mode}, the sheet`, p.locator(".web-inbox-col.is-sheet"));
+    await phoneMenus(p, `${mode}, the sheet`, p.locator(".web-inbox-col.is-sheet"), true);
     check(`phone ${mode}: …and the sheet is still open after them`, (await p.locator(".web-inbox-col.is-sheet").count()) === 1);
     // Focus stays in the sheet both ways round, and Escape closes it wherever focus is.
     const inSheet = () => p.evaluate(() => !!document.activeElement?.closest(".web-inbox-col.is-sheet"));
@@ -1144,6 +1421,7 @@ try {
   check("Publish approves the page as it is now, as the owner", approval?.revision === approval?.live && approval?.approved_by === owner.id, JSON.stringify(approval));
   await tabsSay(`All ${ALL - 6} | To sort ${sort.total - 3} | To approve ${feed.counts.total - 3}`);
   check("…and the tabs' counts follow it", true);
+  console.log(`connections at the end of the run, servers still up: ${await connections()}`);
   console.log(`lowest contrast: light text ${lowest.light.text.toFixed(2)}:1, icons ${lowest.light.icon.toFixed(2)}:1; dark text ${lowest.dark.text.toFixed(2)}:1, icons ${lowest.dark.icon.toFixed(2)}:1`);
 
   // ── Side by side with the picked boards ───────────────────────────────────
@@ -1233,15 +1511,8 @@ try {
   }
   exitCode = 1;
 } finally {
-  await browser?.close();
-  await db.end();
-  for (const s of servers) {
-    try {
-      process.kill(-s.proc.pid, "SIGTERM");
-    } catch {
-      /* already gone */
-    }
-  }
+  await browser?.close().catch(() => undefined);
+  await cleanup();
 }
 console.log(exitCode === 0 ? `ALL PASS: ${passes} checks (shots in ${SHOTS})` : `FAILED after ${passes} passing checks`);
 process.exit(exitCode);
