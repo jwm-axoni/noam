@@ -12881,6 +12881,55 @@ button.web-view-th:hover {
 .sel-ask .web-ask-cited {
   padding: 0 6px 2px;
 }
+/* While its answer is read and written (picked option C, #266, docs/design/selection-streaming/):
+   the helper's status and Stop end the bar, and one line of fixed height under it shows the
+   pages it reads, then the newest words, fading in from the left once they fill the line. */
+.sel-ask-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.sel-ask-btn.is-stop {
+  padding: 0 10px 0 9px;
+}
+.sel-ask-preview {
+  display: flex;
+  justify-content: flex-end;
+  height: 21px;
+  margin: 0 6px 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 21px;
+}
+/* At least the line's width, so the first words start on the left; longer, its start leaves on the left. */
+.sel-ask-preview > span {
+  flex: none;
+  min-width: 100%;
+}
+.sel-ask-preview[data-overflow] {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 96px);
+  mask-image: linear-gradient(90deg, transparent 0, #000 96px);
+}
+.sel-ask-preview.is-pages,
+.sel-ask-preview.is-waiting {
+  justify-content: flex-start;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+}
+.sel-ask-preview.is-pages > span {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sel-ask-preview .web-ask-caret {
+  background: var(--text-secondary);
+}
 /* A turn's selection, as a quote (the rail, the card, the phone sheet's pin). */
 .web-ask-quote {
   display: flex;

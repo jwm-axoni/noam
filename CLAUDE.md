@@ -822,7 +822,14 @@ outside click (`SHARED_TURN_ACTIONS`). Try again rejects it and re-asks about th
 (`retrySelectionRequest` over `SelectionAskSession.currentQuote`), so a teammate's edit inside it never leaves
 every retry on a `selection_not_in_note`; a deleted range asks for a new selection. A no-edit answer is text in
 the box with the "Used" source chips (`CitedChips`). Read-only: answers only, never Keep nor the rail's Apply
-(`AskPanel` passes `canApply` from the editor), with a plain note. Below 700 px the toolbar is Copy
+(`AskPanel` passes `canApply` from the editor), with a plain note. While the answer is read and written
+(picked option C, #266, mockups + parity list in `docs/design/selection-streaming/`) the box's bar ends in the
+helper's status, the rail's `askLine` ("Peekaboo · reading 3 pages", then "· writing"), and a Stop that is the
+conversation's own `stop` (one request, whichever Stop is pressed), and ONE line of fixed height under it shows
+the pages being read, then the newest words as plain text (`selectionStreamView` + `selectionPreviewWords`: the
+`draftText` rule, then no Markdown marker), so the box never grows while it writes and draws nothing in the page
+before `done`. A stopped turn is its own quiet outcome (`stopped`), an error drops the line for today's failure
+words, and this Mac's own route keeps "Thinking…". Below 700 px the toolbar is Copy
 | Comment | Ask (kept 16 px in from the edges, `comments.ts phoneTooltipSpace`) and Ask opens the page card's bottom sheet with the selection pinned as a quote above the
 box (`PageAsk` `quote`), the selection chips, and the shared diff with Apply/Reject; inline tracked changes are
 desktop only. Every decision is in the pure `selectionAskModel.ts`. Browser proof:

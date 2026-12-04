@@ -15,6 +15,9 @@ import {
   selectionChips,
   selectionExcerpt,
   selectionOutcome,
+  selectionPreviewWords,
+  selectionStreamView,
+  SELECTION_PREVIEW_CHARS,
   stoppedMessage,
   selectionBusyMessage,
   selectionPending,
@@ -167,10 +170,12 @@ describe("what an answer becomes in the box", () => {
   });
 
   it("stopped (Stop pressed in the rail or the card while it was written): nothing to keep, said plainly", () => {
+    // Its own kind: the box says it as a quiet line, not as an error (option C's stopped state, #266).
     expect(selectionOutcome({ ...base, turn: { id: 1, question: "q", state: "stopped", stream: { pages: [], readsOpen: true, text: "Half" } }, ops: null })).toEqual({
-      kind: "failed",
+      kind: "stopped",
       message: "Stopped before Peekaboo finished. Nothing was changed.",
     });
+    expect(selectionPending({ kind: "stopped", message: "x" })).toBe(false);
   });
 
   it("a stale change names the helper as a word, whatever the name is (#263 review D)", () => {
@@ -305,5 +310,96 @@ describe("Keep, Discard, Try again and closing", () => {
       const r = selectionTypedRequest("Who pays?", sel);
       expect(retrySelectionRequest(r, "x".repeat(SELECTION_MAX_CHARS + 1))).toEqual({ kind: "reselect", message: SELECTION_TOO_LONG_MESSAGE });
     });
+  });
+});
+
+describe("while the answer is read and written (picked option C, #266)", () => {
+  const asking = (extra: Partial<AskTurn> = {}): AskTurn => ({ id: 3, question: "q", state: "asking", ...extra });
+  const stream = (pages: string[], text = "", readsOpen = true) => ({ pages, readsOpen, text });
+
+  it("before the pages are known: the helper's line with Stop, and the line waits", () => {
+    expect(selectionStreamView(asking(), "Remote work")).toEqual({ status: null, title: null, stop: true, preview: { kind: "waiting" } });
+  });
+
+  it("reading: 'reading N pages', and the preview line names them", () => {
+    expect(selectionStreamView(asking({ stream: stream(["Expense reimbursement", "Travel policy", "Equipment"]) }), "Remote work")).toEqual({
+      status: "reading 3 pages",
+      title: "Expense reimbursement, Travel policy, Equipment",
+      stop: true,
+      preview: { kind: "pages", text: "Expense reimbursement · Travel policy · Equipment" },
+    });
+  });
+
+  it("reading only the open page: it is named by the page's own name", () => {
+    expect(selectionStreamView(asking({ stream: stream([]) }), "Remote work")).toEqual({
+      status: "reading this page",
+      title: null,
+      stop: true,
+      preview: { kind: "pages", text: "Remote work" },
+    });
+    // Nothing read yet that the client knows of: the line still waits.
+    expect(selectionStreamView(asking({ stream: stream([], "", false) }), "Remote work")?.preview).toEqual({ kind: "waiting" });
+  });
+
+  it("writing: 'writing', with Stop, and the preview line holds the newest words as plain text", () => {
+    const v = selectionStreamView(asking({ stream: stream(["Expense reimbursement"], "Here's a **clearer** version. See [[Expense reimbursement]] and [[Trav") }), "Remote work");
+    expect(v).toEqual({
+      status: "writing",
+      title: "Expense reimbursement",
+      stop: true,
+      preview: { kind: "words", text: "Here's a clearer version. See Expense reimbursement and" },
+    });
+  });
+
+  it("settled while its final look is worked out: the newest words of the answer, no Stop, so the box does not jump", () => {
+    const t: AskTurn = { id: 3, question: "q", state: "answered", reply: { answer: "Your manager approves it.", model: "m", citations: [] } };
+    expect(selectionStreamView(t, "Remote work")).toEqual({ status: null, title: null, stop: false, preview: { kind: "words", text: "Your manager approves it." } });
+  });
+
+  it("nothing of it on this Mac's own route, a failed or a stopped turn: the box looks as it did", () => {
+    expect(selectionStreamView(asking({ local: true, who: "Claude Code" }), "Remote work")).toBeNull();
+    expect(selectionStreamView({ id: 3, question: "q", state: "answered", local: true, who: "Claude Code", reply: { answer: "A.", model: "m", citations: [] } }, "x")).toBeNull();
+    expect(selectionStreamView({ id: 3, question: "q", state: "failed", error: "No." }, "x")).toBeNull();
+    expect(selectionStreamView({ id: 3, question: "q", state: "stopped", stream: stream([], "Half") }, "x")).toBeNull();
+    expect(selectionStreamView(undefined, "x")).toBeNull();
+  });
+});
+
+describe("the preview line's words (option C, #266)", () => {
+  it("plain text: no bold markers, links as their names, one line", () => {
+    expect(selectionPreviewWords("First **bold** line.\n\nThen [[Travel policy|travel]] and [[Equipment]].")).toBe("First bold line. Then travel and Equipment.");
+  });
+
+  it("never a half-closed link or an open bold marker", () => {
+    expect(selectionPreviewWords("See [[Expense reimb")).toBe("See");
+    expect(selectionPreviewWords("See [")).toBe("See");
+    expect(selectionPreviewWords("It is **very")).toBe("It is very");
+    expect(selectionPreviewWords("It is *")).toBe("It is");
+  });
+
+  it("no Markdown marker of a line still being started, and no stray code ticks", () => {
+    expect(selectionPreviewWords("Intro.\n\n## Ste")).toBe("Intro. Ste");
+    expect(selectionPreviewWords("Intro.\n\n##")).toBe("Intro.");
+    expect(selectionPreviewWords("Steps:\n- one\n-")).toBe("Steps: one");
+    expect(selectionPreviewWords("Use the `expense")).toBe("Use the expense");
+    expect(selectionPreviewWords("> quoted")).toBe("quoted");
+  });
+
+  it("markup is text, never HTML", () => {
+    expect(selectionPreviewWords("A <b>bold</b> word")).toBe("A bold word");
+  });
+
+  it("only the newest words, starting on a whole word", () => {
+    const long = Array.from({ length: 80 }, (_, i) => `word${i}`).join(" ");
+    const out = selectionPreviewWords(long);
+    expect(out.length).toBeLessThanOrEqual(SELECTION_PREVIEW_CHARS);
+    expect(out.endsWith("word79")).toBe(true);
+    expect(long.split(" ")).toContain(out.split(" ")[0]);
+  });
+
+  it("nothing written yet, or only markers: an empty line", () => {
+    expect(selectionPreviewWords("")).toBe("");
+    expect(selectionPreviewWords("**")).toBe("");
+    expect(selectionPreviewWords("# ")).toBe("");
   });
 });

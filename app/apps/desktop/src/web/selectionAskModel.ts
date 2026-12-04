@@ -15,7 +15,7 @@
 import { ChangeSet } from "@codemirror/state";
 import { quoteDisplayText } from "./commentsModel";
 import { ASK_MAX_QUESTION_CHARS, applyRefusal, applyRefusalText, type AskStatus, type AskSuggestion, type AskTurn, type TextOp } from "./askModel";
-import { turnErrorText } from "./askStreamModel";
+import { askLine, draftText, turnErrorText } from "./askStreamModel";
 
 /** The server's cap on a selection (`ASK_MAX_QUESTION_CHARS`, `selection_too_long`). */
 export const SELECTION_MAX_CHARS = ASK_MAX_QUESTION_CHARS;
@@ -196,6 +196,8 @@ export const READ_ONLY_MESSAGE = "You can read this page but not edit it, so no 
 export type SelectionOutcome =
   | { kind: "asking" }
   | { kind: "failed"; message: string }
+  /** Stop pressed while it was written (here, the rail or the card): a quiet line, nothing to keep. */
+  | { kind: "stopped"; message: string }
   /** Text in the box (no edits, or a note you can't edit). `note` is a plain line under it. */
   | { kind: "answer"; note: string | null }
   /** Tracked changes in the page, with Keep / Discard / Try again. */
@@ -228,7 +230,7 @@ export function selectionOutcome(input: {
   const t = input.turn;
   if (!t || t.state === "asking") return { kind: "asking" };
   if (t.state === "failed") return { kind: "failed", message: turnErrorText(t, input.name) || "Something went wrong. Try again." };
-  if (t.state === "stopped") return { kind: "failed", message: stoppedMessage(input.name) };
+  if (t.state === "stopped") return { kind: "stopped", message: stoppedMessage(input.name) };
   if (t.changes === "applied" || t.changes === "rejected") return { kind: "settled", changes: t.changes };
   const suggestions: readonly AskSuggestion[] = t.reply?.suggestions ?? [];
   if (suggestions.length === 0) return { kind: "answer", note: null };
@@ -293,3 +295,73 @@ export function selectionPending(outcome: SelectionOutcome): boolean {
 
 /** The notice when another question in this page's conversation is still being answered. */
 export const selectionBusyMessage = (name: string) => `${name} is still answering another question on this page. Try again in a moment.`;
+
+/**
+ * The box while its answer is read and written (picked option C, #266, mockups
+ * + parity list in `docs/design/selection-streaming/`): the request's bar ends
+ * in the helper's status ("· reading 3 pages", "· writing", exactly the rail's
+ * `askLine`) and Stop, and ONE line of fixed height under it shows the pages it
+ * reads, then the newest words of the answer. Whether the answer ends as text
+ * or as tracked changes is only known at `done`, so nothing else is drawn
+ * until then, and nothing of it reaches the page.
+ */
+export interface SelectionStreamView {
+  /** The status after the helper's name; null before the pages are known (just the name). */
+  status: string | null;
+  /** The pages' names, the status's tooltip. */
+  title: string | null;
+  stop: boolean;
+  preview: { kind: "waiting" } | { kind: "pages"; text: string } | { kind: "words"; text: string };
+}
+
+/**
+ * Null when the box looks as it did: this Mac's own route (it does not stream
+ * and cannot be stopped), and any settled turn but one that has just been
+ * answered. That one keeps the frame, with its final words and no Stop, for
+ * the moment its final look (text or tracked changes) is worked out, so the
+ * box does not jump in between.
+ */
+export function selectionStreamView(turn: AskTurn | undefined, pageName: string): SelectionStreamView | null {
+  if (!turn || turn.local) return null;
+  if (turn.state === "answered") {
+    return { status: null, title: null, stop: false, preview: { kind: "words", text: selectionPreviewWords(turn.reply?.answer ?? "") } };
+  }
+  const line = askLine(turn);
+  if (!line) return null;
+  const s = turn.stream;
+  const preview: SelectionStreamView["preview"] = s?.text
+    ? { kind: "words", text: selectionPreviewWords(s.text) }
+    : s?.pages.length
+      ? { kind: "pages", text: s.pages.join(" · ") }
+      : s?.readsOpen && pageName.trim()
+        ? { kind: "pages", text: pageName.trim() }
+        : { kind: "waiting" };
+  return { status: line.status, title: line.title, stop: line.stop, preview };
+}
+
+/** At most this much of the answer is kept for the preview line, which shows its end. */
+export const SELECTION_PREVIEW_CHARS = 200;
+
+/**
+ * The newest words of the answer so far, as the preview line shows them: plain
+ * text on one line. A `[[link` or `**bold` still open is not drawn (the rail's
+ * `draftText` rule), closed ones become their words, and a line's Markdown
+ * marker still being typed (`##`, `-`, a lone `` ` ``) is never drawn. Cut to
+ * the last `SELECTION_PREVIEW_CHARS`, starting on a whole word.
+ */
+export function selectionPreviewWords(text: string): string {
+  const draft = draftText(text);
+  if (!draft.trim()) return "";
+  let plain = quoteDisplayText(draft)
+    .replace(/`/g, "")
+    .replace(/(^|\s)[#>*_~=+-]+(?=\s|$)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!/[\p{L}\p{N}]/u.test(plain)) return "";
+  if (plain.length > SELECTION_PREVIEW_CHARS) {
+    const tail = plain.slice(-SELECTION_PREVIEW_CHARS);
+    const space = tail.indexOf(" ");
+    plain = space === -1 ? tail : tail.slice(space + 1);
+  }
+  return plain;
+}

@@ -10,10 +10,12 @@
 // An answer that proposes edits is drawn as tracked changes inside the page
 // (never written) with Keep, Discard and Try again under it. Keep is the
 // rail's Apply (`applyAskTurn`: ONE editor transaction, refused in plain words
-// when the text moved on). Every decision is in the pure
-// `./selectionAskModel`.
+// when the text moved on). While the answer is read and written the box shows
+// the helper's status with Stop and one fixed line of the newest words
+// (picked option C, #266, `docs/design/selection-streaming/`). Every decision
+// is in the pure `./selectionAskModel`.
 
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { sha256Text } from "../lib/workflows/packages/bytes";
 import { ASK_MAX_QUESTION_CHARS, planAskEdits, statusMessage } from "./askModel";
@@ -35,11 +37,13 @@ import {
   selectionChips,
   selectionOutcome,
   selectionPending,
+  selectionStreamView,
   selectionTooLong,
   selectionTypedRequest,
   type SelectionBoxAction,
   type SelectionOutcome,
   type SelectionRequest,
+  type SelectionStreamView,
 } from "./selectionAskModel";
 import type { WebTreeNote } from "./tree";
 import { ICON } from "./WebChrome";
@@ -291,7 +295,9 @@ export function SelectionAsk({
   const label = request?.label ?? turn?.label ?? "";
   const cited = turn?.reply?.citations ?? [];
   const asking = !!turn && (turn.state === "asking" || outcome === null || outcome.kind === "asking");
-  const showCompose = ready && !tooLong && !gone && (!turn || outcome?.kind === "answer" || outcome?.kind === "failed");
+  const showCompose = ready && !tooLong && !gone && (!turn || outcome?.kind === "answer" || outcome?.kind === "failed" || outcome?.kind === "stopped");
+  // Option C: while the answer is read and written (never on this Mac's own route).
+  const live = asking ? selectionStreamView(turn, pageName) : null;
 
   const quiet = useQuietAsk();
   const bar = (actions: SelectionBoxAction[]) => (
@@ -381,6 +387,41 @@ export function SelectionAsk({
         )}
       </>
     );
+  } else if (live) {
+    const liveBar = (
+      <div className="sel-ask-bar">
+        {!quiet && (
+          <span className="sel-ask-label">
+            {ICON.sparkle}
+            <span className="sel-ask-label-text">{label}</span>
+          </span>
+        )}
+        <span className="sel-ask-actions">
+          <span
+            className="sel-ask-status"
+            role="status"
+            title={live.title ?? undefined}
+            data-ask-status={live.status ? (live.status.startsWith("reading") ? "reading" : "writing") : "waiting"}
+          >
+            {live.status ? `${name} · ${live.status}` : name}
+            {live.status?.startsWith("reading") && <span className="web-ask-dots" aria-hidden="true" />}
+          </span>
+          {live.stop && turn && (
+            <button type="button" className="sel-ask-btn is-ghost is-stop" aria-label="Stop the answer" onClick={() => asks.stop(key, turn.id)}>
+              <span className="web-ask-stop-square" aria-hidden="true" />
+              Stop
+            </button>
+          )}
+        </span>
+      </div>
+    );
+    body = (
+      <>
+        {asked}
+        {liveBar}
+        <SelectionPreview preview={live.preview} writing={live.stop} />
+      </>
+    );
   } else if (asking) {
     body = quiet ? (
       <>
@@ -396,6 +437,8 @@ export function SelectionAsk({
         <span className="muted sel-ask-thinking">Thinking…</span>
       </div>
     );
+  } else if (outcome?.kind === "stopped") {
+    body = framed(["retry", "close"], <p className="sel-ask-note muted">{outcome.message}</p>);
   } else if (outcome?.kind === "failed") {
     body = framed(
       ["retry", "close"],
@@ -463,5 +506,31 @@ export function SelectionAsk({
       )}
     </section>,
     session.host,
+  );
+}
+
+/**
+ * Option C's one line under the status: the pages being read, then the newest
+ * words of the answer (plain text, `selectionPreviewWords`) with the caret. Its
+ * height is fixed, so the box never grows while it writes; words past its width
+ * leave on the left under a soft fade, which only shows once they do.
+ */
+function SelectionPreview({ preview, writing }: { preview: SelectionStreamView["preview"]; writing: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const text = preview.kind === "waiting" ? "Thinking…" : preview.text;
+  useLayoutEffect(() => {
+    const el = box.current;
+    const line = el?.firstElementChild as HTMLElement | null;
+    if (!el || !line) return;
+    if (preview.kind === "words" && line.offsetWidth > el.clientWidth + 1) el.dataset.overflow = "";
+    else delete el.dataset.overflow;
+  }, [preview.kind, text]);
+  return (
+    <div ref={box} className={`sel-ask-preview is-${preview.kind}`} data-preview={preview.kind} title={preview.kind === "pages" ? preview.text : undefined}>
+      <span>
+        {text}
+        {preview.kind === "words" && writing && <span className="web-ask-caret" aria-hidden="true" />}
+      </span>
+    </div>
   );
 }
