@@ -1,6 +1,7 @@
-// Browser proof for the quiet list column in the Serenity refresh (PR 3b: the
-// desktop is option 2 "Quiet column", phones are option 3 "Peek sheet"; the
-// picked boards and the parity list are in docs/design/serenity-refresh/).
+// Browser proof for the quiet list column in the Serenity refresh (PR 3b, the
+// desktop's: option 2 "Quiet column", wider than 700 px; phones are unchanged
+// from main here, and the Inbox sheet, option 3, is the next PR. The picked
+// boards and the parity list are in docs/design/serenity-refresh/).
 //
 //   pnpm --filter desktop build:web && node scripts/web-e2e-list-serenity.mjs
 //
@@ -11,7 +12,8 @@
 // 2. Starts the real server with WEB_APP_DIR = ./dist-web. With
 //    WEB_E2E_MAIN_WEB set to a web build of main (a `pnpm build:web` of main,
 //    copied out), starts a second server on the same database serving it, to
-//    prove that Graphite and Paper & Ink are unchanged from main.
+//    prove that Graphite and Paper & Ink, and Serenity at 700 px and under,
+//    are unchanged from main.
 // 3. Drives headless Chromium as the demo owner, in Serenity:
 //    - the Inbox: three text tabs with counts (a tablist, the chosen tab
 //      selected, one Tab stop, arrows walk them), each row its name, time and
@@ -33,30 +35,23 @@
 //    - text at 4.5:1 and icons at 3:1 against what is really drawn behind
 //      them (hovered and selected rows included), light and dark, at the
 //      default glass and at Clear;
-//    - 390 px with touch: the Inbox fills the screen on /review with every
-//      row's actions shown and every target 40 px or more; over an open page
-//      the sidebar's Inbox is a bottom sheet (a dialog, the page behind
-//      inert), which a pick closes and opens that page, as do Escape, the
-//      handle and a tap on the page; a row's Change, Choose type and Snooze
-//      are main's menu, unchanged (review round 7), placed as main places it:
-//      lined up with its button's right edge, 4 px under it, never over it,
-//      for the first, a middle and the last row; a double tap on each button
-//      at 50 to 450 ms sends nothing; a quick tap on the row above's button
-//      sends nothing and opens that menu; a tap on an item acts at once; with
-//      a mouse at 390 px a pick acts and the menu stays put under the
-//      pointer; the keyboard, Escape and a tap outside work as on main; in the
-//      Inbox sheet every item of the last row's menu can be reached and
-//      tapped; toasts show over the Inbox sheet; Back and a route change close
-//      an open menu, and Forward leaves nothing over the page; Ctrl/⌘ K closes
-//      the Inbox sheet and opens Search; nothing is left inert; focus stays in
-//      the Inbox sheet; nothing scrolls sideways;
 //    - the chosen tab's underline paints 2 px, read off the screenshot's
-//      pixels (desktop light and dark, the phone's /review and sheet);
+//      pixels (light and dark);
+//    - the 700 px line: 701, 1024 and 1280 draw the quiet column, 700 and
+//      699 main's (700 is the app's phone width), nothing past the right edge;
+//      resizing across it both ways with a page open, a row hovered or a
+//      row's menu open leaves no stray menu, no row showing its actions and
+//      nothing inert;
 //    - Graphite and Paper & Ink: the Inbox and All notes, at 1280 and at 390,
 //      are element for element what main draws (computed styles and boxes),
 //      and the phone's sidebar Inbox still goes to the full-screen list;
-//    - whole-screen 2x screenshots, and the side by sides with the picked
-//      boards.
+//    - Serenity at 390 with touch and at 699 with a mouse, light and dark: the
+//      Inbox on /review and the whole screen, the Inbox once a row is tapped
+//      and again from the sidebar, All notes, a type's list and the knowledge
+//      base list are element for element what main draws; Escape in a row's
+//      menu, a pick from a menu and File it send and say what main's do;
+//    - whole-screen 2x screenshots, the side by side with the picked board,
+//      and Serenity at 390 beside main's.
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
 // Fails on any uncaught page error or console error.
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-list-serenity).
@@ -94,7 +89,6 @@ const MAIN_WEB = process.env.WEB_E2E_MAIN_WEB || "";
 const SHOTS = process.env.WEB_E2E_SHOTS || join(tmpdir(), "noam-web-e2e-list-serenity");
 const WEB_APP_DIR = join(desktopDir, "dist-web");
 const BOARD = join(repoDir, "docs", "design", "serenity-refresh", "list-panel-option2-light.png");
-const PHONE_BOARD = join(repoDir, "docs", "design", "serenity-refresh", "list-panel-phone-light.png");
 const OWNER = { email: "demo-owner@example.invalid", password: "demopass1234" };
 
 if (!existsSync(join(WEB_APP_DIR, "index.html"))) {
@@ -330,7 +324,6 @@ const contrast = (page, selector) =>
     let icons = 0;
     let minText = Infinity;
     let minIcon = Infinity;
-    let handle = null;
     for (const root of document.querySelectorAll(sel)) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       const seen = new Set();
@@ -360,42 +353,17 @@ const contrast = (page, selector) =>
         minIcon = Math.min(minIcon, k);
         if (k < 3) out.push(`${k.toFixed(2)}:1 icon in ${svg.parentElement?.className || svg.parentElement?.tagName}`);
       }
-      // Controls drawn as a shape, not words or an icon (the sheet's grab handle): its fill on what is behind it, 3:1.
-      for (const shape of root.querySelectorAll(".web-inbox-handle > span")) {
-        if (!shown(shape)) continue;
-        const fill = parse(getComputedStyle(shape).backgroundColor);
-        if (!fill) continue;
-        const bg = bgOf(shape.parentElement);
-        const k = ratio(over(fill, bg), bg);
-        icons++;
-        minIcon = Math.min(minIcon, k);
-        handle = k.toFixed(2);
-        if (k < 3) out.push(`${k.toFixed(2)}:1 the sheet's handle`);
-      }
     }
-    return { out, texts, icons, handle, minText: Number.isFinite(minText) ? minText.toFixed(2) : null, minIcon: Number.isFinite(minIcon) ? minIcon.toFixed(2) : null };
+    return { out, texts, icons, minText: Number.isFinite(minText) ? minText.toFixed(2) : null, minIcon: Number.isFinite(minIcon) ? minIcon.toFixed(2) : null };
   }, selector);
 const says = (r) =>
-  r.out.join(" | ") || `text ${r.minText}:1 lowest over ${r.texts} runs, icons ${r.minIcon}:1 over ${r.icons}${r.handle ? `; handle ${r.handle}:1` : ""}`;
+  r.out.join(" | ") || `text ${r.minText}:1 lowest over ${r.texts} runs, icons ${r.minIcon}:1 over ${r.icons}`;
 /** The lowest ratios the run measured, by mode, for the parity notes. */
 const lowest = { light: { text: Infinity, icon: Infinity }, dark: { text: Infinity, icon: Infinity } };
 const note = (mode, r) => {
   if (r.minText) lowest[mode].text = Math.min(lowest[mode].text, Number(r.minText));
   if (r.minIcon) lowest[mode].icon = Math.min(lowest[mode].icon, Number(r.minIcon));
 };
-
-/** Every visible control under `sel` smaller than 40 × 40 px. */
-const smallTargets = (page, sel) =>
-  page.evaluate((s) => {
-    const out = [];
-    for (const el of document.querySelectorAll(`${s} button, ${s} a[href], ${s} input, ${s} [role="tab"]`)) {
-      const r = el.getBoundingClientRect();
-      const cs = getComputedStyle(el);
-      if (r.width === 0 || r.height === 0 || cs.visibility === "hidden") continue;
-      if (r.width < 40 || r.height < 40) out.push(`${Math.round(r.width)}x${Math.round(r.height)} "${(el.getAttribute("aria-label") || el.innerText || el.tagName).trim().slice(0, 30)}"`);
-    }
-    return out;
-  }, sel);
 
 /**
  * The column as drawn, element by element: tag, the ARIA a person's tools read,
@@ -690,11 +658,182 @@ try {
         await ctx.main.close();
       }
     }
+    // ── Serenity at 700 px and under is what main draws (this PR is the desktop's; phones are the next) ──
+    // 390 × 844 with touch, and 699 px with a mouse (a narrow desktop window), light and dark: the Inbox on
+    // /review and the whole screen, the Inbox once a row is tapped and again from the sidebar, All notes, a
+    // type's list and the knowledge base list, element for element. Then a row menu's Escape, a menu pick
+    // and File it, each sending what main sends and saying what main says; the browser answers their writes,
+    // so the data stays as the rest of the run needs it.
+    let comparedBelow = 0;
+    for (const width of [390, 699]) {
+      for (const mode of ["light", "dark"]) {
+        const touch = width === 390;
+        const tag = `Serenity ${mode} at ${width} (${touch ? "touch" : "mouse"})`;
+        const ctx = {};
+        const pages = {};
+        for (const [who, origin] of [["branch", ORIGIN], ["main", MAIN_ORIGIN]]) {
+          ctx[who] = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 2, colorScheme: mode, ...(touch ? { hasTouch: true, isMobile: true } : {}) });
+          await ctx[who].clock.setFixedTime(frozen);
+          await ctx[who].addInitScript((m) => {
+            localStorage.setItem("noam-theme-preset", "serenity");
+            localStorage.setItem("cbk-theme", m);
+          }, mode);
+          pages[who] = await signIn(ctx[who], `serenity-${mode}-${who}-${width}`, origin);
+        }
+        const press = (loc) => (touch ? loc.tap() : loc.click());
+        const same = async (label, sel) => {
+          const got = {};
+          for (const who of ["branch", "main"]) {
+            // A real move onto the parking spot, so hover is worked out on the layout as it is now on both sides
+            // (after a tap, the browser updates it on a timer, and one side's capture could beat it).
+            await pages[who].mouse.move(2, 2);
+            await park(pages[who]);
+            await frames(pages[who]);
+            got[who] = await drawn(pages[who], sel);
+          }
+          let diff = !got.branch && !got.main ? null : firstDiff(got.branch, got.main);
+          if (diff) {
+            // What each side has under the pointer, for a difference that is a hover.
+            const under = async (p) =>
+              p.evaluate(() => {
+                const name = (el) => (el ? `${el.tagName.toLowerCase()}.${[...el.classList].join(".")}` : "none");
+                const hov = [...document.querySelectorAll(":hover")].at(-1);
+                return `hover ${name(hov)}; at the spot ${name(document.elementFromPoint(window.innerWidth - 60, window.innerHeight - 40))}`;
+              });
+            diff += ` [branch ${await under(pages.branch)} | main ${await under(pages.main)}]`;
+          }
+          comparedBelow += got.branch?.length ?? 0;
+          check(`${tag}: ${label} is what main draws`, !diff && (!got.branch || got.branch.length > 20), diff ?? (got.branch ? `${got.branch.length} elements` : "neither draws it"));
+        };
+        for (const who of ["branch", "main"]) {
+          await pages[who].goto(`${who === "branch" ? ORIGIN : MAIN_ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
+          await inboxReady(pages[who]);
+          await pages[who].locator(".web-sections .web-side-nav-row .web-sec-count").first().waitFor({ state: "attached", timeout: 15000 });
+        }
+        const themes = {};
+        for (const who of ["branch", "main"]) themes[who] = await pages[who].evaluate(() => `${document.documentElement.getAttribute("data-theme-preset")} ${document.documentElement.getAttribute("data-theme")}`);
+        check(`${tag}: the theme is Serenity ${mode} on both`, themes.branch === `serenity ${mode}` && themes.main === themes.branch, `${themes.branch} | main: ${themes.main}`);
+        await same("the Inbox on /review", ".web-inbox-col");
+        await same("the whole screen on /review (sidebar, Inbox, page column)", ".web-workspace");
+        if (touch && mode === "light") {
+          for (const who of ["branch", "main"]) await pages[who].screenshot({ path: join(SHOTS, `serenity-inbox-390-light-${who}.png`) });
+        }
+        // A row tapped opens its page, which covers the Inbox, as on main.
+        const second = await text(rows(pages.branch).nth(1).locator(".web-inbox-name"));
+        const opened = {};
+        for (const who of ["branch", "main"]) {
+          await press(row(pages[who], second).locator(".web-inbox-name"));
+          await pages[who].waitForURL(/\/n\//, { timeout: 15000 });
+          await pages[who].locator(".web-inbox-row.is-selected").waitFor({ state: "attached", timeout: 10000 }).catch(() => undefined);
+          opened[who] = `${new URL(pages[who].url()).pathname}; Inbox shown: ${await inbox(pages[who]).isVisible()}`;
+        }
+        check(`${tag}: a row tapped opens its page, as on main`, opened.branch === opened.main, `${opened.branch} | main: ${opened.main}`);
+        await same("the Inbox with that page open", ".web-inbox-col");
+        // The sidebar's Inbox over the page is the full-screen list again (no sheet in this PR).
+        for (const who of ["branch", "main"]) {
+          await openSidebar(pages[who], false);
+          await sideRow(pages[who], "Inbox").click();
+          await pages[who].waitForURL(/\/review$/, { timeout: 15000 });
+          await inboxReady(pages[who]);
+        }
+        check(`${tag}: the sidebar's Inbox over a page goes to the full-screen list, as on main`, (await pages.branch.locator(".web-inbox-col.is-sheet, .web-inbox-handle, .web-inbox-scrim").count()) === 0 && new URL(pages.branch.url()).pathname.endsWith("/review"));
+        await same("the Inbox from the sidebar after it", ".web-inbox-col");
+        // The page lists, opened from the sidebar as a person opens them there.
+        for (const who of ["branch", "main"]) {
+          await openSidebar(pages[who], false);
+          await openList(pages[who], () => sideRow(pages[who], "All notes").click(), ALL_NOTES);
+        }
+        await same("All notes", ".web-list-col:not(.web-inbox-col)");
+        for (const who of ["branch", "main"]) {
+          await openSidebar(pages[who], false);
+          await openPolicies(pages[who]);
+        }
+        await same("a type's list (Policies)", ".web-list-col:not(.web-inbox-col)");
+        for (const who of ["branch", "main"]) {
+          await openSidebar(pages[who], false);
+          await openKbList(pages[who], false);
+        }
+        await same("the knowledge base list", ".web-list-col:not(.web-inbox-col)");
+        // What the Inbox does, as main: Escape in a row's menu, a pick from a menu, File it. Their writes are
+        // answered here with a 200, so the server's pages stay as they are. On a clock that runs: the frozen one
+        // above holds every animation still, and a dismissed toast would never leave.
+        for (const who of ["branch", "main"]) {
+          await ctx[who].close();
+          ctx[who] = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 2, colorScheme: mode, ...(touch ? { hasTouch: true, isMobile: true } : {}) });
+          await ctx[who].addInitScript((m) => {
+            localStorage.setItem("noam-theme-preset", "serenity");
+            localStorage.setItem("cbk-theme", m);
+          }, mode);
+          pages[who] = await signIn(ctx[who], `serenity-${mode}-${who}-${width}-acts`, who === "branch" ? ORIGIN : MAIN_ORIGIN);
+        }
+        const sent = { branch: [], main: [] };
+        for (const who of ["branch", "main"]) {
+          const p = pages[who];
+          await p.route(/\/api\/notes\/[^/]+\/property$/, (route) =>
+            route.request().method() === "PUT" ? route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ revision: "0".repeat(64), changed: true }) }) : route.continue(),
+          );
+          p.on("request", (r) => {
+            if (r.method() !== "GET" && /\/api\/notes\//.test(r.url()) && !/\/(reads|view)$/.test(new URL(r.url()).pathname)) sent[who].push(`${r.method()} ${new URL(r.url()).pathname} ${r.postData() ?? ""}`);
+          });
+          await p.goto(`${who === "branch" ? ORIGIN : MAIN_ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
+          await inboxReady(p);
+        }
+        const backOn = {};
+        for (const who of ["branch", "main"]) {
+          const p = pages[who];
+          const b = inbox(p).locator(".web-inbox-row", { hasText: "Looks like" }).first().getByRole("button", { name: /^Change the type/ });
+          await b.scrollIntoViewIfNeeded();
+          await press(b);
+          const menu = p.getByRole("menu");
+          await menu.waitFor({ timeout: 5000 });
+          await menu.locator('[role^="menuitem"]').first().focus();
+          await p.keyboard.press("Escape");
+          await menu.waitFor({ state: "detached", timeout: 5000 });
+          backOn[who] = await p.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
+        }
+        check(`${tag}: Escape closes a row's menu and gives focus back to its button, as on main`, backOn.branch === backOn.main && /^Change the type/.test(backOn.branch ?? ""), `${backOn.branch} | main: ${backOn.main}`);
+        const said = { branch: [], main: [] };
+        for (const [label, act] of [
+          [
+            "a pick from Choose type's menu",
+            async (p) => {
+              const b = inbox(p).locator(".web-inbox-row", { hasText: "No type yet" }).first().getByRole("button", { name: /^Choose a type/ });
+              await b.scrollIntoViewIfNeeded();
+              await press(b);
+              await press(p.getByRole("menu").locator('[role="menuitem"]').first());
+            },
+          ],
+          [
+            "File it",
+            async (p) => {
+              const b = inbox(p).locator(".web-inbox-row", { hasText: "Looks like" }).first().getByRole("button", { name: "File it" });
+              await b.scrollIntoViewIfNeeded();
+              await press(b);
+            },
+          ],
+        ]) {
+          for (const who of ["branch", "main"]) {
+            const p = pages[who];
+            const before = sent[who].length;
+            await act(p);
+            const t = p.locator(".toast").first();
+            await t.waitFor({ timeout: 5000 });
+            said[who] = `${sent[who].slice(before).join(", ")} → "${await text(t)}"`;
+            await press(p.locator(".toast .toast-close").first());
+            await t.waitFor({ state: "detached", timeout: 5000 });
+          }
+          check(`${tag}: ${label} sends what main sends and says what it says`, said.branch === said.main && /^PUT \/api\/notes\/[^/]+\/property \{"key":"type"/.test(said.branch), `${said.branch} | main: ${said.main}`);
+        }
+        await ctx.branch.close();
+        await ctx.main.close();
+      }
+    }
+    console.log(`Serenity at 700 px and under: ${comparedBelow} elements compared with main`);
     // Its comparison done, main's server goes: the rest of the run holds one server's connections.
     await stopServers([mainServer]);
     console.log(`connections with main's server stopped: ${await connections()}`);
   } else {
-    console.log("SKIP  Graphite and Paper & Ink against main (set WEB_E2E_MAIN_WEB to a web build of main)");
+    console.log("SKIP  Graphite, Paper & Ink and Serenity at 700 px and under against main (set WEB_E2E_MAIN_WEB to a web build of main)");
   }
 
   // ── Serenity at 1280: the Inbox ───────────────────────────────────────────
@@ -1012,7 +1151,7 @@ try {
 
   // Every action still does what it did, from the words the hovered row shows. The checks after this
   // leave Call notes, Expense reimbursement and Call prep in the Inbox; Acceptable use of AI tools is
-  // published last, once the phone has drawn its sheet over that page while it still waits.
+  // published last.
   const owner = await one(`SELECT id FROM "user" WHERE email = $1`, [OWNER.email]);
   const docOf = async (name) => (await one(`SELECT id FROM notes WHERE vault_id = $1 AND deleted_at IS NULL AND rel_path LIKE $2`, [vault.id, `%/${name}.md`]))?.id;
   const textOf = async (name) => (await one(`SELECT ni.content FROM notes n JOIN note_index ni ON ni.doc_id = n.id WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.rel_path LIKE $2`, [vault.id, `%/${name}.md`]))?.content ?? "";
@@ -1042,8 +1181,7 @@ try {
   });
   check("Change opens its menu inside the column", menuBox.inside && menuBox.items.at(-1) === "Leave it without a type", JSON.stringify(menuBox));
   await page.screenshot({ path: join(SHOTS, "list-inbox-change-menu-1280-light.png") });
-  // On the desktop a row's menu is not modal, as before: Tab closes it and nothing is made inert (only a
-  // phone's sheet keeps Tab).
+  // On the desktop a row's menu is not modal, as before: Tab closes it and nothing is made inert.
   await page.keyboard.press("Tab");
   await changeMenu.waitFor({ state: "detached", timeout: 5000 });
   check("on the desktop, Tab still closes a row's menu and leaves the page as it was", (await page.locator("[inert]").count()) === 0);
@@ -1242,567 +1380,104 @@ try {
   await page.evaluate(() => localStorage.removeItem("noam.glass"));
   await page.emulateMedia({ colorScheme: "light" });
 
-  // ── 390 px with touch ─────────────────────────────────────────────────────
-  /**
-   * Layout containers left `inert` or `aria-hidden` (the page under an open Inbox sheet is meant to be
-   * inert, nothing else ever is): checked after every way a phone menu or the sheet closes.
-   */
-  const leftovers = (p) =>
-    p.evaluate(() => {
-      const sheetOpen = !!document.querySelector(".web-inbox-col.is-sheet");
-      const inert = [...document.querySelectorAll("[inert]")].filter((el) => !(sheetOpen && el.matches(".web-main")));
-      const hidden = [...document.querySelectorAll("body > *, .web-workspace, .web-main, .web-sidebar, .web-inbox-col, .web-list-col")].filter((el) => el.getAttribute("aria-hidden") === "true");
-      return [...inert, ...hidden].map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join(".")}${el.hasAttribute("inert") ? " inert" : " aria-hidden"}`);
+  // ── The 700 px line ───────────────────────────────────────────────────────
+  // The quiet column is wider than a phone only: 701 px and up. At 700 and under it is main's (the app's
+  // phone width, where main's own Inbox and lists change layout). Every width draws the right one with
+  // nothing past the right edge; resizing across the line both ways, with a page open, a row hovered or a
+  // row's menu open, leaves nothing stuck: no stray menu, no row showing actions it should not, nothing inert.
+  const look = () =>
+    page.evaluate(() => {
+      const col = document.querySelector(".web-inbox-col");
+      const menus = [...document.querySelectorAll('[role="menu"]')];
+      return {
+        quiet: !!col?.querySelector('[role="tablist"]') && col.querySelectorAll(".web-inbox-reason").length > 0,
+        mains: !!col?.querySelector(".web-inbox-chips") && !col.querySelector(".web-inbox-reason"),
+        width: Math.round(col?.getBoundingClientRect().width ?? 0),
+        menus: menus.length,
+        menuShown: menus.every((m) => m.getBoundingClientRect().height > 0),
+        expanded: document.querySelectorAll('[aria-haspopup="menu"][aria-expanded="true"]').length,
+        inert: document.querySelectorAll("[inert]").length,
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+        // Nothing in the Inbox column wider than the column, nothing of it past the window's edge.
+        fits: !col || col.getBoundingClientRect().width === 0 || (col.scrollWidth <= col.clientWidth && col.getBoundingClientRect().right <= window.innerWidth),
+      };
     });
-  /**
-   * A row's menus (Change, Choose type, Snooze) on a phone are main's menu, unchanged (review round 7: after six
-   * rounds of menus built for the phone, they are out of this PR; keeping them inside the window and their items at
-   * 44 px is a follow-up). For the first, a middle and the last row of each, the menu is placed as main places it:
-   * lined up with its button's right edge, 4 px under it, inside the window's width, no item over the button (it
-   * may run past the window's bottom, as main's does), and Escape closes it and gives focus back. A double tap on
-   * each button at 50, 150, 250, 350 and 450 ms between taps sends nothing: the second tap lands on the button
-   * again, as on main. A quick tap on the row above's button sends nothing and opens that menu. A tap on an item
-   * chooses it at once. The keyboard is main's: Enter or Space on the button opens it on its first item, the
-   * arrows move, Escape and Tab close it. A tap outside closes it, as on main. In the Inbox sheet a failed write's
-   * toast shows above the sheet, Back closes an open menu with nothing pressed first, a route change takes it away;
-   * and a resize across 700 px leaves nothing inert.
-   */
-  const phoneMenus = async (p, where, scope, inSheet, reopen) => {
-    const kinds = [
-      { label: "Change", rowsOf: scope.locator(".web-inbox-row", { hasText: "Looks like" }), button: /^Change the type/ },
-      { label: "Choose type", rowsOf: scope.locator(".web-inbox-row", { hasText: "No type yet" }), button: /^Choose a type/ },
-      { label: "Snooze", rowsOf: scope.locator(".web-inbox-row", { has: p.locator("[data-strip='check']") }), button: /^Snooze / },
-    ];
-    const menu = p.getByRole("menu");
-    const writes = [];
-    // Any write but the open page's own read tracking (a view is recorded on its own clock).
-    const onRequest = (r) => r.method() !== "GET" && /\/api\//.test(r.url()) && !/\/(reads|view)$/.test(new URL(r.url()).pathname) && writes.push(`${r.method()} ${new URL(r.url()).pathname}`);
-    p.on("request", onRequest);
-    const lists = async () => `${(await api(p, `/api/vaults/${vault.id}/to-sort`)).total}/${(await api(p, `/api/orgs/${org.id}/needs-review`)).counts.total}`;
-    const centre = (el) => {
-      const r = el.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    };
-    const stillOpen = async () => !inSheet || (await p.locator(".web-inbox-col.is-sheet").count()) === 1;
-    const focusNow = () => p.evaluate(() => (document.activeElement?.closest('[role="menu"]') ? document.activeElement.textContent.trim() : `OUTSIDE ${document.activeElement?.getAttribute("aria-label") || document.activeElement?.tagName}`));
-    const closedClean = async (label) => {
-      const left = await leftovers(p);
-      check(`phone ${where}: ${label}, and leaves nothing inert or hidden`, (await menu.count()) === 0 && left.length === 0, left.join(", ") || "none");
-    };
-    const openAt = async (button) => {
-      await button.scrollIntoViewIfNeeded();
-      await button.tap();
-      await menu.waitFor({ timeout: 5000 });
-    };
-    /** Escape from the open menu (main's menu takes it from its own items). */
-    const escapeMenu = async () => {
-      await menu.locator('[role^="menuitem"]').first().focus();
-      await p.keyboard.press("Escape");
-      await menu.waitFor({ state: "detached", timeout: 5000 });
-    };
-    const holdOnce = async (pattern) => {
-      let release;
-      // A write that never comes fails the run in 10 s rather than leave it waiting.
-      const held = Promise.race([new Promise((r) => (release = r)), new Promise((_, no) => setTimeout(() => no(new Error(`no write to ${pattern} within 10 s`)), 10000))]);
-      await p.route(pattern, (route) => release(route));
-      return { held, done: () => p.unroute(pattern) };
-    };
-    const unavailable = { status: 503, contentType: "application/json", body: JSON.stringify({ error: "unavailable" }) };
-    const dismissToast = async () => {
-      await p.locator(".toast").first().waitFor({ timeout: 5000 });
-      await p.locator(".toast .toast-close").first().tap();
-      await p.locator(".toast").first().waitFor({ state: "detached", timeout: 5000 });
-    };
-    for (const k of kinds) {
-      const n = await k.rowsOf.count();
-      check(`phone ${where}: some row offers ${k.label}`, n > 0, String(n));
-      for (const i of [...new Set([0, Math.floor((n - 1) / 2), n - 1])]) {
-        const button = k.rowsOf.nth(i).getByRole("button", { name: k.button });
-        await openAt(button);
-        const g = await p.evaluate(() => {
-          const el = document.querySelector('[role="menu"]');
-          const m = el.getBoundingClientRect();
-          const b = document.querySelector('[aria-haspopup="menu"][aria-expanded="true"]').getBoundingClientRect();
-          const items = [...el.querySelectorAll('[role^="menuitem"]')].map((x) => x.getBoundingClientRect());
-          return {
-            menu: [m.left, m.top, m.right, m.bottom].map(Math.round),
-            button: [b.top, b.bottom, b.right].map(Math.round),
-            over: items.some((r) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top),
-            items: items.map((r) => Math.round(r.height)),
-            placed: getComputedStyle(el).position,
-          };
-        });
-        check(
-          `phone ${where}: ${k.label} on row ${i + 1} of ${n} opens main's menu where main places it: its right edge on its button's, 4 px under it, inside the window's width, never over its button`,
-          Math.abs(g.menu[2] - g.button[2]) <= 1 && Math.abs(g.menu[1] - g.button[1] - 4) <= 1 && g.menu[0] >= 0 && g.menu[2] <= 390 && !g.over && g.items.length > 0 && g.placed === "absolute",
-          JSON.stringify(g),
-        );
-        if (where === "light, the sheet" && k.label === "Choose type" && i === n - 1) {
-          // For the picture only, never a check: the browser's tap highlight on the button fades first.
-          await p.waitForTimeout(600);
-          await p.screenshot({ path: join(SHOTS, "list-sheet-menu-390-light.png") });
-        }
-        await escapeMenu();
-        const backOn = await p.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
-        check(`phone ${where}: …Escape closes it and gives focus back to its button, as on main`, (await stillOpen()) && k.button.test(backOn), backOn);
-      }
-      // A double tap on the button at 50 to 450 ms between taps sends nothing, as on main (review round 6: the
-      // sheet slid an item under the finger; this menu never covers its button, so the second tap closes it).
-      const dbl = k.rowsOf.last().getByRole("button", { name: k.button });
-      await dbl.scrollIntoViewIfNeeded();
-      const taps = [];
-      for (const ms of [50, 150, 250, 350, 450]) {
-        const at = await dbl.evaluate(centre);
-        const [before, l0] = [writes.length, await lists()];
-        await p.touchscreen.tap(at.x, at.y);
-        // The time between the two taps is what is tried here.
-        await p.waitForTimeout(ms);
-        await p.touchscreen.tap(at.x, at.y);
-        await frames(p);
-        taps.push({ ms, writes: writes.length - before, menus: await menu.count(), counts: (await lists()) === l0 });
-        if ((await menu.count()) > 0) await escapeMenu();
-      }
-      check(`phone ${where}: a double tap on ${k.label} at 50, 150, 250, 350 and 450 ms between taps sends nothing and leaves one menu at most, as on main`, taps.every((t) => t.writes === 0 && t.counts && t.menus <= 1), JSON.stringify(taps));
-      await closedClean(`the double taps on ${k.label} leave no menu open`);
-    }
-
-    // A quick tap on another row's button just after the first opens (review round 7: a menu that opened upward took
-    // that tap and snoozed the first row). The row above: main's menu opens down from its button, so the second tap
-    // reaches the row above's button, which opens its own menu, and nothing is sent. (The row below is under the
-    // first menu, on main as here: a named gap shared with main, in the README.)
-    await scope.locator(".web-list").first().evaluate((el) => el.scrollTo(0, 0));
-    await frames(p);
-    const triggers = scope.locator(".web-inbox-row [aria-haspopup='menu']").filter({ visible: true });
-    for (const ms of [60, 100]) {
-      const [lower, upper] = [await triggers.nth(2).evaluate(centre), await triggers.nth(1).evaluate(centre)];
-      const upperName = await triggers.nth(1).getAttribute("aria-label");
-      const [before, l0] = [writes.length, await lists()];
-      await p.touchscreen.tap(lower.x, lower.y);
-      // The time between the two taps is what is tried here.
-      await p.waitForTimeout(ms);
-      await p.touchscreen.tap(upper.x, upper.y);
-      await frames(p);
-      const open = await p.evaluate(() => document.querySelector('[aria-haspopup="menu"][aria-expanded="true"]')?.getAttribute("aria-label") ?? "none");
-      check(
-        `phone ${where}: a tap on the row above's button ${ms} ms after a menu opens sends nothing and opens that row's menu, as on main`,
-        writes.length === before && (await lists()) === l0 && open === upperName && (await menu.count()) === 1,
-        `${writes.slice(before).join(", ") || "no write"}; open: ${open}`,
-      );
-      if ((await menu.count()) > 0) await escapeMenu();
-    }
-    await closedClean("the quick second taps leave no menu open");
-
-    if (inSheet) {
-      // In the Inbox sheet main's menu is not cut off: every item of the last Choose type row's menu, and of the
-      // list's very last row's, can be scrolled to and is the element under its own centre (review round 7).
-      for (const [label, button] of [
-        ["the last Choose type row", kinds[1].rowsOf.last().getByRole("button", { name: kinds[1].button })],
-        ["the list's last row", scope.locator(".web-inbox-row").last().getByRole("button", { name: kinds[2].button })],
-      ]) {
-        await openAt(button);
-        const items = menu.locator('[role^="menuitem"]');
-        const count = await items.count();
-        let reached = 0;
-        for (let i = 0; i < count; i++) {
-          await items.nth(i).scrollIntoViewIfNeeded();
-          const on = await items.nth(i).evaluate((el) => {
-            const r = el.getBoundingClientRect();
-            const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-            return r.top >= 0 && r.bottom <= window.innerHeight + 1 && !!top && (top === el || el.contains(top));
-          });
-          if (on) reached++;
-        }
-        check(`phone ${where}: every item of ${label}'s menu can be scrolled to and tapped in the sheet`, count > 0 && reached === count, `${reached} of ${count}`);
-        await escapeMenu();
-      }
-    }
-
-    // A tap on an item chooses it at once, with no wait. The write is held, then answered 503, so nothing changes;
-    // its toast shows on top (in the Inbox sheet: review round 4, the sheet covered the toasts) and its Dismiss
-    // takes the tap.
-    const chooser = () => kinds[1].rowsOf.last().getByRole("button", { name: kinds[1].button });
-    const pickHold = await holdOnce("**/api/notes/*/property");
-    const pickBefore = writes.length;
-    await openAt(chooser());
-    await menu.locator('[role="menuitem"]').first().tap();
-    const pickRoute = await pickHold.held;
-    check(`phone ${where}: a tap on an item at once sends its one write and closes the menu`, writes.length === pickBefore + 1 && /\/property$/.test(writes.at(-1)) && (await menu.count()) === 0, writes.slice(pickBefore).join(", "));
-    await pickRoute.fulfill(unavailable);
-    await pickHold.done();
-    await p.locator(".toast").first().waitFor({ timeout: 5000 });
-    const toastHit = await p.evaluate(() => {
-      const b = document.querySelector(".toast .toast-close");
-      const r = b.getBoundingClientRect();
-      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-      return { hit: !!top && (b === top || b.contains(top)), at: Math.round(r.top), sheetTop: Math.round(document.querySelector(".web-inbox-col.is-sheet")?.getBoundingClientRect().top ?? -1) };
-    });
-    check(`phone ${where}: the failed write's toast is on top, its Dismiss the element under its own centre`, toastHit.hit, JSON.stringify(toastHit));
-    const dismissAt = writes.length;
-    await p.locator(".toast .toast-close").first().tap();
-    await p.locator(".toast").first().waitFor({ state: "detached", timeout: 5000 });
-    check(`phone ${where}: …a tap on Dismiss closes the toast and nothing else`, writes.length === dismissAt && (await stillOpen()));
-
-    // The keyboard is main's: Enter on the button opens the menu on its first item, ArrowDown moves on, Escape
-    // closes it and gives focus back; Space opens it and Tab closes it; Enter or Space then Enter at once chooses.
-    const kbBefore = writes.length;
-    await chooser().focus();
-    await p.keyboard.press("Enter");
-    await menu.waitFor({ timeout: 5000 });
-    const firstItem = await focusNow();
-    await p.keyboard.press("ArrowDown");
-    const secondItem = await focusNow();
-    await p.keyboard.press("Escape");
-    await menu.waitFor({ state: "detached", timeout: 5000 });
-    const kbBack = await p.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
-    await p.keyboard.press("Space");
-    await menu.waitFor({ timeout: 5000 });
-    await p.keyboard.press("Tab");
-    await menu.waitFor({ state: "detached", timeout: 5000 });
-    check(
-      `phone ${where}: the keyboard is main's: Enter opens on the first item, ArrowDown moves, Escape closes and gives focus back, Space opens, Tab closes`,
-      !firstItem.startsWith("OUTSIDE") && !secondItem.startsWith("OUTSIDE") && firstItem !== secondItem && kinds[1].button.test(kbBack) && writes.length === kbBefore && (await stillOpen()),
-      `${firstItem} > ${secondItem}; back on ${kbBack}`,
-    );
-    for (const key of ["Enter", "Space"]) {
-      const hold = await holdOnce("**/api/notes/*/property");
-      const before = writes.length;
-      await chooser().focus();
-      await p.keyboard.press(key);
-      await menu.waitFor({ timeout: 5000 });
-      await p.keyboard.press("Enter");
-      const route = await hold.held;
-      check(`phone ${where}: ${key} on the button, then Enter at once on its first item, sends that one write`, writes.length === before + 1 && /\/property$/.test(writes.at(-1)) && (await menu.count()) === 0, writes.slice(before).join(", "));
-      await route.fulfill(unavailable);
-      await hold.done();
-      await dismissToast();
-    }
-
-    // A tap outside, on a spot that is no control and no row (a row opens its page), closes it and does nothing
-    // else, as on main.
-    await openAt(kinds[0].rowsOf.first().getByRole("button", { name: kinds[0].button }));
-    const spot = await p.evaluate(() => {
-      for (let y = 20; y < 830; y += 6) {
-        const el = document.elementFromPoint(372, y);
-        if (el && !el.closest('[role="menu"], button, a, [role="tab"], input, .web-inbox-row, .web-inbox-scrim, .web-inbox-handle') && el.closest(".web-inbox-col")) return { x: 372, y, on: el.className };
-      }
-      return null;
-    });
-    check(`phone ${where}: there is a spot outside the menu that is no control`, !!spot, JSON.stringify(spot));
-    const [outBefore, outUrl] = [writes.length, p.url()];
-    await p.touchscreen.tap(spot.x, spot.y);
-    await menu.waitFor({ state: "detached", timeout: 5000 });
-    check(`phone ${where}: a tap outside closes it and does nothing else, as on main`, writes.length === outBefore && p.url() === outUrl && (await stillOpen()), `${JSON.stringify(spot)}; writes ${writes.slice(outBefore).join(", ") || "none"}; ${p.url() === outUrl ? "same page" : `went to ${p.url()}`}`);
-    await closedClean("a tap outside closes the menu");
-
-    // A resize across the 700 px line and back with a menu open: main's menu closes on a pick, Escape, Tab or a
-    // press outside, never on a resize, so it stays open on its button (review round 7: the phone's menus are
-    // main's); nothing is left inert, and Escape then closes it.
-    await openAt(chooser());
-    await p.setViewportSize({ width: 820, height: 844 });
-    await frames(p);
-    await p.setViewportSize({ width: 390, height: 844 });
-    await frames(p);
-    const resized = await p.evaluate(() => {
-      const m = document.querySelector('[role="menu"]');
-      const b = document.querySelector('[aria-haspopup="menu"][aria-expanded="true"]');
-      return m && b ? Math.round(m.getBoundingClientRect().right - b.getBoundingClientRect().right) : null;
-    });
-    if (inSheet) {
-      // Widening puts the Inbox sheet away (it is a phone's), and its menu goes with it.
-      await closedClean("across 700 px and back the sheet's menu goes with the sheet");
-    } else {
-      check(`phone ${where}: across 700 px and back an open menu stays open on its button, as main's does`, resized !== null && Math.abs(resized) <= 1, String(resized));
-      await escapeMenu();
-      await closedClean("…Escape then closes it");
-    }
-    if (inSheet) {
-      await reopen();
-      // The browser's back with a menu open: nothing pressed or tapped first (review round 5: an Escape here hid
-      // that Back left the menu open). The menu goes with the sheet, as main's goes with its Inbox.
-      await openAt(chooser());
-      const backFrom = p.url();
-      await p.goBack();
-      await p.waitForURL((u) => u.href !== backFrom, { timeout: 15000 });
-      const backClosed = await menu.waitFor({ state: "detached", timeout: 5000 }).then(
-        () => true,
-        () => false,
-      );
-      check(`phone ${where}: the browser's back alone closes a menu that is open`, backClosed, `${await menu.count()} menu after Back`);
-      await closedClean("the browser's back with a menu open");
-      await p.goForward();
-      await p.waitForURL(backFrom, { timeout: 15000 });
-      await frames(p);
-      // Forward after that leaves nothing over the page that a tap could reach (review round 7).
-      const overPage = await p.evaluate(
-        () =>
-          [...document.querySelectorAll('[role="menu"] [role^="menuitem"]')].filter((el) => {
-            const r = el.getBoundingClientRect();
-            const top = r.width > 0 && r.height > 0 ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
-            return !!top && (top === el || el.contains(top));
-          }).length,
-      );
-      check(`phone ${where}: Forward after it leaves no menu item over the page that a tap could reach`, overPage === 0, `${overPage} item(s) under a tap`);
-      await reopen();
-      // A route change while a menu is open takes the Inbox away, and its menu with it, nothing pressed first.
-      await openAt(kinds[0].rowsOf.first().getByRole("button", { name: kinds[0].button }));
-      const onPage = p.url();
-      await p.evaluate(() => {
-        history.pushState({}, "", "/v/demo-vault/settings/me");
-        window.dispatchEvent(new PopStateEvent("popstate"));
-      });
-      await p.locator(".web-inbox-col").waitFor({ state: "detached", timeout: 10000 });
-      await menu.waitFor({ state: "detached", timeout: 5000 });
-      await closedClean("a route change with a menu open takes the menu with the Inbox");
-      await p.goBack();
-      await p.waitForURL(onPage, { timeout: 15000 });
-      await reopen();
-    }
-    p.off("request", onRequest);
+  /** Rows (not the selected one) drawing their actions while no pointer or focus is on them. */
+  const strayStrips = () =>
+    rows(page).evaluateAll((els) => els.filter((el) => !el.classList.contains("is-selected") && el.querySelector(".web-inbox-strip")?.getBoundingClientRect().height > 0).length);
+  const resize = async (width) => {
+    await page.setViewportSize({ width, height: 800 });
+    await frames(page);
+    await frames(page);
   };
-  for (const mode of ["light", "dark"]) {
-    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: mode, hasTouch: true, isMobile: true, storageState: await context.storageState() });
-    const p = watch(await phone.newPage(), `phone-${mode}`);
-    await p.goto(`${ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
-    await inboxReady(p);
-    await setTheme(p, mode);
-    await frames(p);
-    const full = await inbox(p).evaluate((el) => Math.round(el.getBoundingClientRect().width));
-    check(`phone ${mode}: on /review the Inbox fills the screen`, full === 390 && !(await p.locator(".web-inbox-main").isVisible()) && (await p.locator(".web-inbox-col.is-sheet").count()) === 0, String(full));
-    check(`phone ${mode}: on touch every row shows its actions`, (await shownStrips(p)) === (await rows(p).count()));
-    const reviewLine = await underlinePainted(p, ".web-inbox-col");
-    check(`phone ${mode}: the chosen tab's underline paints 2 px (read off the screenshot)`, reviewLine >= 1.85 && reviewLine <= 2.3, `${reviewLine} px`);
-    const small = await smallTargets(p, ".web-inbox-col");
-    check(`phone ${mode}: every target in the Inbox is 40 px or more`, small.length === 0, small.join(" | "));
-    check(`phone ${mode}: nothing scrolls sideways`, await noOverflowX(p));
-    await p.screenshot({ path: join(SHOTS, `list-inbox-390-${mode}.png`) });
-    c = await contrast(p, ".web-inbox-col");
-    note(mode, c);
-    check(`phone ${mode}: the Inbox is 4.5:1 and 3:1`, c.out.length === 0, says(c));
-    await phoneMenus(p, `${mode}, /review`, inbox(p), false);
-    await p.evaluate(() => document.querySelector(".web-inbox-col .web-list")?.scrollTo(0, 0));
-
-    // A pick opens the page; the Inbox steps behind it. The board's page has no cover, so this one hasn't.
-    const BOARD_LIKE = "Acceptable use of AI tools";
-    await row(p, BOARD_LIKE).locator(".web-inbox-open").tap();
-    await p.waitForURL(/\/n\//, { timeout: 15000 });
-    await p.waitForFunction((t) => document.querySelector(".web-note-title")?.textContent?.includes(t), BOARD_LIKE, { timeout: 20000 });
-    check(`phone ${mode}: a page picked from it covers the Inbox`, !(await inbox(p).isVisible()));
-    // Over the open page, the sidebar's Inbox is the peek sheet.
-    const openSheet = async () => {
-      await openSidebar(p);
-      await sideRow(p, "Inbox").tap();
-      await p.locator(".web-inbox-col.is-sheet").waitFor({ timeout: 5000 });
-      await p.waitForFunction(() => document.activeElement?.getAttribute("aria-selected") === "true", null, { timeout: 5000 });
-    };
-    const sheetGone = () => p.locator(".web-inbox-col.is-sheet").waitFor({ state: "detached", timeout: 5000 });
-    const pageUrl = p.url();
-    await openSheet();
-    const sheet = await p.locator(".web-inbox-col.is-sheet").evaluate((el) => {
-      const r = el.getBoundingClientRect();
-      const title = document.querySelector(".web-note-title")?.getBoundingClientRect();
-      const byline = document.querySelector(".web-verify-byline")?.getBoundingClientRect() ?? null;
-      return {
-        role: el.getAttribute("role"),
-        modal: el.getAttribute("aria-modal"),
-        top: Math.round(r.top),
-        bottom: Math.round(r.bottom),
-        width: Math.round(r.width),
-        position: getComputedStyle(el).position,
-        focusIn: el.contains(document.activeElement) && document.activeElement.getAttribute("aria-selected") === "true",
-        inert: document.querySelector(".web-main")?.inert === true,
-        scrim: !!document.querySelector(".web-inbox-scrim"),
-        titleAbove: !!title && title.bottom <= r.top,
-        bylineAbove: !byline || byline.bottom <= r.top,
-      };
-    });
-    check(`phone ${mode}: over an open page the sidebar's Inbox is a bottom sheet, the board's 72% of the screen`, sheet.role === "dialog" && sheet.modal === "true" && sheet.position === "fixed" && sheet.bottom === 844 && sheet.width === 390 && sheet.top >= 230 && sheet.top <= 242, JSON.stringify(sheet));
-    check(`phone ${mode}: …the page stays in place above it, its name and byline in view, dimmed and out of reach`, p.url() === pageUrl && sheet.inert && sheet.scrim && sheet.titleAbove && sheet.bylineAbove, JSON.stringify(sheet));
-    check(`phone ${mode}: …focus starts on its chosen tab`, sheet.focusIn);
-    const sheetSmall = await smallTargets(p, ".web-inbox-col.is-sheet");
-    check(`phone ${mode}: …every target in the sheet is 40 px or more`, sheetSmall.length === 0, sheetSmall.join(" | "));
-    // Where the board draws them, measured off its pixels (review round 2): the handle's bar 38 × 5, 8 px
-    // under the sheet's edge; the tabs' first word 32 px in and 18 px between a count and the next tab, the
-    // underline under the chosen one's words only; the first row 5 px further under the tabs than on the
-    // desktop; the open page's row a fill 8 px in from either side, rounded, with no ink edge, its words 18 px in.
-    const fit = await p.locator(".web-inbox-col.is-sheet").evaluate((el) => {
-      const top = el.getBoundingClientRect().top;
-      const bar = el.querySelector(".web-inbox-handle > span").getBoundingClientRect();
-      const words = (node) => {
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        return range.getBoundingClientRect();
-      };
-      const tabEls = [...el.querySelectorAll('[role="tab"]')];
-      const tabs = tabEls.map(words);
-      const chosen = tabEls.findIndex((t) => t.getAttribute("aria-selected") === "true");
-      const chosenBox = tabEls[chosen].getBoundingClientRect();
-      const sel = el.querySelector(".web-inbox-row.is-selected");
-      const sr = sel?.getBoundingClientRect();
-      const cs = sel && getComputedStyle(sel);
-      return {
-        bar: `${Math.round(bar.width)}x${Math.round(bar.height)} at ${Math.round(bar.top - top)}`,
-        firstTab: Math.round(tabs[0].left),
-        gaps: tabs.slice(1).map((t, i) => Math.round(t.left - tabs[i].right)),
-        // The underline's width, drawn as the tab's background, against its words'.
-        underline: `${Math.round(chosenBox.width - 8)} under ${Math.round(tabs[chosen].width)}`,
-        underlineSize: getComputedStyle(tabEls[chosen]).backgroundSize,
-        firstRow: Math.round(el.querySelector(".web-inbox-row").getBoundingClientRect().top - el.querySelector(".web-inbox-tabs").getBoundingClientRect().bottom),
-        row: sel ? { left: Math.round(sr.left), right: Math.round(390 - sr.right), radius: cs.borderTopLeftRadius, edge: cs.borderLeftColor === "rgba(0, 0, 0, 0)" ? "none" : cs.borderLeftColor, words: Math.round(words(sel.querySelector(".web-inbox-name")).left) } : null,
-        others: [...el.querySelectorAll(".web-inbox-row:not(.is-selected) .web-inbox-name")].slice(0, 3).map((n) => Math.round(words(n).left)),
-      };
-    });
+  /** A menu still open after a resize must be on screen and close with Escape; then none is left. */
+  const settleMenu = async (where) => {
+    const l = await look();
+    check(`${where}: at most one menu, on screen and on its button`, l.menus <= 1 && l.menuShown && l.expanded === l.menus, JSON.stringify(l));
+    if (l.menus === 1) {
+      await page.getByRole("menu").locator('[role^="menuitem"]').first().focus();
+      await page.keyboard.press("Escape");
+      await page.getByRole("menu").waitFor({ state: "detached", timeout: 5000 });
+    }
+    const after = await look();
+    check(`${where}: …and none is left open, nothing inert`, after.menus === 0 && after.expanded === 0 && after.inert === 0, JSON.stringify(after));
+  };
+  await page.goto(`${ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
+  await inboxReady(page);
+  await openFromInbox(page, "Expense reimbursement");
+  for (const width of [1280, 1024, 701, 700, 699, 701, 1280]) {
+    await resize(width);
+    await park(page);
+    const l = await look();
+    const quiet = width >= 701;
+    // (Not the whole screen's layout check here: from 900 px down, the open page's top bar runs past the right
+    // edge beside the Inbox, on main as on this branch, a known gap the README lists.)
     check(
-      `phone ${mode}: …its handle, tabs and open row sit where the board draws them`,
-      fit.bar === "38x5 at 8" && Math.abs(fit.firstTab - 32) <= 1 && fit.gaps.every((g) => Math.abs(g - 18) <= 1) && /calc\(100% - 8px\) 2px/.test(fit.underlineSize) && Math.abs(Number(fit.underline.split(" under ")[0]) - Number(fit.underline.split(" under ")[1])) <= 1 && fit.firstRow === 5 && fit.row?.left === 8 && fit.row.right === 8 && fit.row.radius === "10px" && fit.row.edge === "none" && fit.row.words === 18 && fit.others.every((x) => x === 18),
-      JSON.stringify(fit),
+      `at ${width} px with a page open, the Inbox is ${quiet ? "the quiet column, 380 px" : "main's"}, and it fits`,
+      (quiet ? l.quiet && l.width === 380 : l.mains) && l.fits && !l.overflow && l.inert === 0 && l.menus === 0,
+      JSON.stringify(l),
     );
-    const sheetLine = await underlinePainted(p, ".web-inbox-col.is-sheet");
-    check(`phone ${mode}: …and the chosen tab's underline paints 2 px (read off the screenshot)`, sheetLine >= 1.85 && sheetLine <= 2.3, `${sheetLine} px`);
-    await p.screenshot({ path: join(SHOTS, `list-sheet-390-${mode}.png`) });
-    c = await contrast(p, ".web-inbox-col.is-sheet");
-    note(mode, c);
-    check(`phone ${mode}: the sheet is 4.5:1 and 3:1, its handle measured`, c.out.length === 0 && c.handle !== null && Number(c.handle) >= 3, says(c));
-    // Its row menus stay in the window too, and Escape in one closes the menu, not the sheet.
-    const reopenSheet = async () => {
-      if ((await p.locator(".web-inbox-col.is-sheet").count()) === 0) await openSheet();
-    };
-    await phoneMenus(p, `${mode}, the sheet`, p.locator(".web-inbox-col.is-sheet"), true, reopenSheet);
-    check(`phone ${mode}: …and the sheet is still open after them`, (await p.locator(".web-inbox-col.is-sheet").count()) === 1);
-    // Ctrl/⌘ K over the Inbox sheet itself: the sheet gives way, as the sidebar's does, and Search keeps the
-    // keyboard (review round 4: the sheet's Tab trap would pull focus back out of Search).
-    await p.keyboard.press("Control+k");
-    await p.locator(".web-quick").waitFor({ timeout: 5000 });
-    const overSheet = { gone: (await p.locator(".web-inbox-col.is-sheet").count()) === 0, focus: await p.evaluate(() => !!document.activeElement?.closest(".web-quick")) };
-    await p.keyboard.press("Tab");
-    overSheet.kept = await p.evaluate(() => !!document.activeElement?.closest(".web-quick"));
-    check(`phone ${mode}: Ctrl+K over the Inbox sheet closes it and opens Search, which keeps the keyboard`, overSheet.gone && overSheet.focus && overSheet.kept, JSON.stringify(overSheet));
-    await p.keyboard.press("Escape");
-    await p.locator(".web-quick").waitFor({ state: "detached", timeout: 5000 });
-    const afterQuick = await leftovers(p);
-    check(`phone ${mode}: …Escape closes Search and leaves nothing inert or hidden`, afterQuick.length === 0 && p.url() === pageUrl, afterQuick.join(", ") || "none");
-    await reopenSheet();
-    // Focus stays in the sheet both ways round, and Escape closes it wherever focus is.
-    const inSheet = () => p.evaluate(() => !!document.activeElement?.closest(".web-inbox-col.is-sheet"));
-    await p.locator('.web-inbox-col.is-sheet [role="tab"][aria-selected="true"]').focus();
-    const back = [];
-    for (let i = 0; i < 3; i++) {
-      await p.keyboard.press("Shift+Tab");
-      back.push(await inSheet());
-    }
-    const stops = await p.locator(".web-inbox-col.is-sheet").evaluate((el) => [...el.querySelectorAll("button, [href], [tabindex]")].filter((b) => b.tabIndex >= 0 && b.getClientRects().length > 0).length);
-    const ahead = [];
-    for (let i = 0; i < stops + 2; i++) {
-      await p.keyboard.press("Tab");
-      ahead.push(await inSheet());
-    }
-    check(`phone ${mode}: Shift+Tab and Tab go round inside the sheet`, back.every(Boolean) && ahead.every(Boolean), `back ${back.join(",")}; ahead over ${stops} stops ${ahead.every(Boolean)}`);
-    await p.evaluate(() => document.activeElement?.blur());
-    await p.keyboard.press("Escape");
-    await sheetGone();
-    check(`phone ${mode}: Escape closes it even with focus nowhere, focus back on the top bar`, p.url() === pageUrl && !(await p.evaluate(() => document.querySelector(".web-main")?.inert)) && (await p.evaluate(() => document.activeElement?.getAttribute("aria-label"))) === "Open sidebar");
-    await openSheet();
-    await p.keyboard.press("Escape");
-    await sheetGone();
-    check(`phone ${mode}: Escape from its tab puts it away, the page as it was`, p.url() === pageUrl && (await leftovers(p)).length === 0, (await leftovers(p)).join(", ") || "Escape from its tab: nothing left inert or hidden");
-    await openSheet();
-    await p.locator(".web-inbox-scrim").tap({ position: { x: 195, y: 40 } });
-    await sheetGone();
-    check(`phone ${mode}: a tap on the page behind puts it away`, p.url() === pageUrl && (await leftovers(p)).length === 0, (await leftovers(p)).join(", ") || "a tap on the page: nothing left inert or hidden");
-    await openSheet();
-    await p.locator(".web-inbox-handle").tap();
-    await sheetGone();
-    check(`phone ${mode}: so does its handle`, p.url() === pageUrl && (await leftovers(p)).length === 0, (await leftovers(p)).join(", ") || "its handle: nothing left inert or hidden");
-    await openSheet();
-    await row(p, "Call prep - Halden Foods").locator(".web-inbox-open").tap();
-    await p.waitForURL((u) => u.href !== pageUrl, { timeout: 15000 });
-    await sheetGone();
-    await p.waitForFunction(() => document.querySelector(".web-note-title")?.textContent?.includes("Call prep - Halden Foods"), null, { timeout: 20000 });
-    check(`phone ${mode}: picking a row closes the sheet and shows that page`, !(await inbox(p).isVisible()) && !(await p.evaluate(() => document.querySelector(".web-main")?.inert)));
-    check(`phone ${mode}: nothing scrolls sideways with a page open`, await noOverflowX(p));
-
-    // A page list at 390.
-    await openSidebar(p);
-    await openList(p, () => sideRow(p, "All notes").tap(), ALL_NOTES);
-    check(`phone ${mode}: All notes is quiet`, quietRowsOk(await listRowShape(p)));
-    check(`phone ${mode}: …its whole name in the header`, await col(p).locator("h2").evaluate((el) => el.textContent === "All notes" && el.scrollWidth <= el.clientWidth));
-    const listSmall = await smallTargets(p, ".web-list-col");
-    check(`phone ${mode}: …every target in it is 40 px or more`, listSmall.length === 0, listSmall.join(" | "));
-    check(`phone ${mode}: …nothing scrolls sideways`, await noOverflowX(p));
-    await p.screenshot({ path: join(SHOTS, `list-allnotes-390-${mode}.png`) });
-    c = await contrast(p, ".web-list-col");
-    note(mode, c);
-    check(`phone ${mode}: All notes is 4.5:1 and 3:1`, c.out.length === 0, says(c));
-    // The longest list name beside six finger-sized buttons: the knowledge base list.
-    await openSidebar(p);
-    await openKbList(p, true);
-    check(`phone ${mode}: the knowledge base list keeps its whole name`, await col(p).locator("h2").evaluate((el) => el.textContent === "Knowledge base" && el.scrollWidth <= el.clientWidth));
-    const kbSmall = await smallTargets(p, ".web-list-col");
-    check(`phone ${mode}: …every target in it is 40 px or more, its section headings too`, kbSmall.length === 0, kbSmall.join(" | "));
-    check(`phone ${mode}: …and it is quiet`, quietRowsOk(await listRowShape(p)) && (await noOverflowX(p)));
-    await p.screenshot({ path: join(SHOTS, `list-kb-390-${mode}.png`) });
-    await phone.close();
-
-    // A mouse at 390 px (review round 7: a menu placed for the phone moved off the screen when the pointer entered
-    // it, and no pick acted). Main's menu stays where it opened under the pointer, a pick acts, Escape gives focus
-    // back. Every write is answered 503, so nothing changes; each one is counted.
-    const narrow = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: mode, storageState: await context.storageState() });
-    const m = watch(await narrow.newPage(), `mouse-390-${mode}`);
-    const picks = [];
-    m.on("request", (r) => r.method() !== "GET" && /\/api\/notes\/[^/]+\/(property|inbox|review)$/.test(new URL(r.url()).pathname) && picks.push(new URL(r.url()).pathname));
-    await m.route(/\/api\/notes\/[^/]+\/(property|inbox|review)$/, (route) =>
-      route.request().method() === "GET" ? route.continue() : route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "unavailable" }) }),
-    );
-    await m.goto(`${ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
-    await inboxReady(m);
-    await setTheme(m, mode);
-    await frames(m);
-    const mouseMenu = m.getByRole("menu");
-    const tries = [];
-    for (const [rowText, button] of [
-      ["Looks like", /^Change the type/],
-      ["No type yet", /^Choose a type/],
-      [null, /^Snooze /],
-    ]) {
-      const rowsOf = rowText ? inbox(m).locator(".web-inbox-row", { hasText: rowText }) : inbox(m).locator(".web-inbox-row", { has: m.locator("[data-strip='check']") });
-      const n = await rowsOf.count();
-      for (const [i, item] of [
-        [0, 0],
-        [Math.floor((n - 1) / 2), 0],
-        [n - 1, 0],
-        [Math.floor((n - 1) / 2), 1],
-      ]) {
-        const trigger = rowsOf.nth(i).getByRole("button", { name: button });
-        await trigger.scrollIntoViewIfNeeded();
-        await trigger.click();
-        await mouseMenu.waitFor({ timeout: 5000 });
-        const target = mouseMenu.locator('[role^="menuitem"]').nth(item);
-        await target.scrollIntoViewIfNeeded();
-        const before = await mouseMenu.boundingBox();
-        await target.hover();
-        await frames(m);
-        const after = await mouseMenu.boundingBox();
-        const sent = picks.length;
-        await target.click();
-        await m.locator(".toast").first().waitFor({ timeout: 5000 });
-        tries.push({ row: i + 1, item, moved: Math.round(before.x) !== Math.round(after.x) || Math.round(before.y) !== Math.round(after.y), acted: picks.length === sent + 1 });
-        await m.locator(".toast .toast-close").first().click();
-        await m.locator(".toast").first().waitFor({ state: "detached", timeout: 5000 });
-      }
-    }
-    check(`mouse 390 ${mode}: 12 picks in the three menus each send their write, and no menu moves when the pointer enters it, as on main`, tries.length === 12 && tries.every((t) => t.acted && !t.moved), JSON.stringify(tries.filter((t) => !t.acted || t.moved)));
-    const escTrigger = inbox(m).locator(".web-inbox-row", { hasText: "No type yet" }).first().getByRole("button", { name: /^Choose a type/ });
-    await escTrigger.scrollIntoViewIfNeeded();
-    await escTrigger.click();
-    await mouseMenu.waitFor({ timeout: 5000 });
-    await mouseMenu.locator('[role^="menuitem"]').first().hover();
-    await m.keyboard.press("Escape");
-    await mouseMenu.waitFor({ state: "detached", timeout: 5000 });
-    const escBack = await m.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
-    check(`mouse 390 ${mode}: Escape closes the menu and gives focus back to its button, as on main`, /^Choose a type/.test(escBack ?? ""), escBack);
-    await narrow.close();
+    if (quiet) check(`…at ${width} px only the open row shows its actions`, (await strayStrips()) === 0);
   }
+  // With no page open, the whole screen's layout check at the line (on each screenshot): 701 quiet, 700 main's.
+  await page.goto(`${ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
+  await inboxReady(page);
+  for (const width of [701, 700]) {
+    await resize(width);
+    await park(page);
+    const l = await look();
+    check(`at ${width} px on /review, the Inbox is ${width === 701 ? "the quiet column" : "main's"}, and it fits`, (width === 701 ? l.quiet : l.mains) && l.fits && !l.overflow, JSON.stringify(l));
+    await page.screenshot({ path: join(SHOTS, `list-inbox-${width}-light.png`) });
+  }
+  // A hovered row, across the line and back.
+  await resize(1280);
+  const crossing = row(page, "Call notes - Northwind renewal");
+  await crossing.hover();
+  await frames(page);
+  check("at 1280 a hovered row draws its actions over its line", (await crossing.locator(".web-inbox-strip").evaluate((el) => getComputedStyle(el).position)) === "absolute");
+  await resize(699);
+  let l = await look();
+  check("hovered, then 699 px: main's Inbox, nothing past the right edge", l.mains && !l.overflow && l.inert === 0, JSON.stringify(l));
+  await resize(1280);
+  await park(page);
+  await frames(page);
+  l = await look();
+  check("…and back at 1280 with the pointer gone: the quiet column, no row left showing its actions", l.quiet && (await strayStrips()) === 0 && !l.overflow, JSON.stringify(l));
+  // A row's menu open, across the line each way.
+  await crossing.hover();
+  await crossing.locator(".web-inbox-more").click();
+  await page.getByRole("menu").waitFor({ timeout: 5000 });
+  await resize(699);
+  await settleMenu("a menu opened at 1280, then 699 px");
+  await page.locator(".web-inbox-row", { hasText: "Looks like" }).first().getByRole("button", { name: /^Change the type/ }).click();
+  await page.getByRole("menu").waitFor({ timeout: 5000 });
+  await resize(1280);
+  await park(page);
+  await settleMenu("a menu opened at 699 px, then 1280");
+  check("…and no row is left showing its actions", (await strayStrips()) === 0);
+  await resize(1280);
 
-  // Publish, last: the phone drew its sheet over this page while it still waited for approval.
+  // Publish, last.
   await openInbox(page);
   const ai = row(page, "Acceptable use of AI tools");
   await ai.hover();
@@ -1878,18 +1553,17 @@ try {
     ],
   });
   writeFileSync(join(SHOTS, "sxs-list-pr3b-1280-light.png"), Buffer.from(data.split(",")[1], "base64"));
-  data = await compose({
-    title: ["Picked board (option 3, 390)", "Built: the sheet, and /review"],
-    left: [{ url: png(PHONE_BOARD), label: "3 · Peek sheet", box: [1726, 306, 785, 1566] }],
-    right: [
-      { url: png(join(SHOTS, "list-sheet-390-light.png")), label: "Over an open page" },
-      { url: png(join(SHOTS, "list-inbox-390-light.png")), label: "/review, no page open" },
-    ],
-    row: true,
-  });
-  writeFileSync(join(SHOTS, "sxs-inbox-pr3b-390-light.png"), Buffer.from(data.split(",")[1], "base64"));
+  const sxs390 = existsSync(join(SHOTS, "serenity-inbox-390-light-main.png"));
+  if (sxs390) {
+    data = await compose({
+      title: ["main, Serenity at 390", "This PR, Serenity at 390"],
+      left: [{ url: png(join(SHOTS, "serenity-inbox-390-light-main.png")), label: "/review (main's build)" }],
+      right: [{ url: png(join(SHOTS, "serenity-inbox-390-light-branch.png")), label: "/review (this branch): the same" }],
+    });
+    writeFileSync(join(SHOTS, "sxs-serenity-390-main-light.png"), Buffer.from(data.split(",")[1], "base64"));
+  }
   await board.close();
-  check("the side by sides are written", existsSync(join(SHOTS, "sxs-list-pr3b-1280-light.png")) && existsSync(join(SHOTS, "sxs-inbox-pr3b-390-light.png")));
+  check("the side by sides are written", existsSync(join(SHOTS, "sxs-list-pr3b-1280-light.png")) && (!sxs390 || existsSync(join(SHOTS, "sxs-serenity-390-main-light.png"))));
 
   check("no page or console errors, no layout problems", problems.length === 0, problems.join(" | "));
 } catch (e) {
