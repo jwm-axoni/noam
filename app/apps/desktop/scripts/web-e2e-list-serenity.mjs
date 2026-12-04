@@ -1290,9 +1290,32 @@ try {
       check(`phone ${where}: ${label}, and leaves nothing inert or hidden`, (await menu.count()) === 0 && left.length === 0, left.join(", ") || "none");
     };
     let menuTop = 844;
+    const lists = async () => `${(await api(p, `/api/vaults/${vault.id}/to-sort`)).total}/${(await api(p, `/api/orgs/${org.id}/needs-review`)).counts.total}`;
+    const centre = (el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    };
     for (const k of kinds) {
       const n = await k.rowsOf.count();
       check(`phone ${where}: some row offers ${k.label}`, n > 0, String(n));
+      // A double tap on the button opens one menu at most and chooses nothing in it (review round 5: the second
+      // tap fell on the item the sheet had just slid under the finger, and filed the page).
+      const dblButton = k.rowsOf.last().getByRole("button", { name: k.button });
+      await dblButton.scrollIntoViewIfNeeded();
+      const dblAt = await dblButton.evaluate(centre);
+      const [dblBefore, dblLists] = [writes.length, await lists()];
+      await p.touchscreen.tap(dblAt.x, dblAt.y);
+      await p.touchscreen.tap(dblAt.x, dblAt.y);
+      await frames(p);
+      check(
+        `phone ${where}: a double tap on ${k.label} sends nothing and leaves one menu at most`,
+        writes.length === dblBefore && (await menu.count()) <= 1 && (await lists()) === dblLists,
+        `${await menu.count()} menu; writes ${writes.slice(dblBefore).join(", ") || "none"}`,
+      );
+      if ((await menu.count()) === 1) {
+        await p.keyboard.press("Escape");
+        await menu.waitFor({ state: "detached", timeout: 5000 });
+      }
       await openMenu(k);
       const m = await menu.evaluate((el) => {
         const r = el.getBoundingClientRect();
@@ -1371,7 +1394,6 @@ try {
       }, m.top);
       check(`phone ${where}: another row's main action lies under the dim`, !!target, JSON.stringify(target));
       const [before, url] = [writes.length, p.url()];
-      const lists = async () => `${(await api(p, `/api/vaults/${vault.id}/to-sort`)).total}/${(await api(p, `/api/orgs/${org.id}/needs-review`)).counts.total}`;
       const listsBefore = await lists();
       await p.touchscreen.tap(target.x, target.y);
       await menu.waitFor({ state: "detached", timeout: 5000 });
@@ -1396,7 +1418,8 @@ try {
     // round 4: focus had nowhere to go). The write is held, then answered 503, so nothing changes.
     const holdOnce = async (pattern) => {
       let release;
-      const held = new Promise((r) => (release = r));
+      // A write that never comes fails the run in 10 s rather than leave it waiting.
+      const held = Promise.race([new Promise((r) => (release = r)), new Promise((_, no) => setTimeout(() => no(new Error(`no write to ${pattern} within 10 s`)), 10000))]);
       await p.route(pattern, (route) => release(route));
       return { held, done: () => p.unroute(pattern) };
     };
@@ -1431,9 +1454,11 @@ try {
     check(`phone ${where}: …a tap on Dismiss closes the toast and nothing else`, writes.length === dismissAt && (await stillOpen()));
 
     // A pick closes the menu (its write held, then failed); a quick second tap at the same place, where the
-    // closed menu was, reaches nothing under it.
+    // closed menu was, reaches nothing under it. The pick waits out the sheet's first moment, as a person does
+    // (SHEET_TAP_GRACE_MS, 350 ms).
     const snoozeHold = await holdOnce("**/api/notes/*/review");
     await openMenu(kinds[2]);
+    await p.waitForTimeout(450);
     const pickAt = await menu.locator('[role="menuitem"]').first().evaluate((el) => {
       const r = el.getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
@@ -1481,7 +1506,50 @@ try {
       await p.keyboard.press("Escape");
       await menu.waitFor({ state: "detached", timeout: 5000 });
     }
-    await closedClean("after two menus at once");
+    await closedClean("Escape, after two menus tapped at once, closes what opened");
+    // …and with the second button where the first menu comes up: its tap lands on an item the sheet has just
+    // slid there, which takes no tap so soon (review round 5: this wrote a type).
+    const under = inView.find((t) => t !== b && t.y > menuTop + 30) ?? null;
+    check(`phone ${where}: a menu button is in view where the first menu comes up`, !!under, JSON.stringify({ under, menuTop }));
+    const underBefore = writes.length;
+    await p.touchscreen.tap(b.x, b.y);
+    await p.touchscreen.tap(under.x, under.y);
+    await frames(p);
+    check(`phone ${where}: a quick tap on another button under the new menu chooses nothing`, writes.length === underBefore && (await menu.count()) <= 1, `${await menu.count()} menu; writes ${writes.slice(underBefore).join(", ") || "none"}`);
+    if ((await menu.count()) === 1) {
+      await p.keyboard.press("Escape");
+      await menu.waitFor({ state: "detached", timeout: 5000 });
+    }
+    // Once the sheet has been up a moment a tap on an item does choose it, and the keyboard never waits:
+    // Enter or Space on the button, then Enter at once on its first item. Each write is held, then answered
+    // 503, so nothing changes.
+    const pickOnce = async (label, choose) => {
+      const hold = await holdOnce("**/api/notes/*/property");
+      const before = writes.length;
+      await choose();
+      const route = await hold.held;
+      check(`phone ${where}: ${label} sends that one write`, writes.length === before + 1 && /\/property$/.test(writes.at(-1)) && (await menu.count()) === 0, writes.slice(before).join(", "));
+      await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "unavailable" }) });
+      await hold.done();
+      await p.locator(".toast").first().waitFor({ timeout: 5000 });
+      await p.locator(".toast .toast-close").first().tap();
+      await p.locator(".toast").first().waitFor({ state: "detached", timeout: 5000 });
+    };
+    const chooser = () => kinds[1].rowsOf.last().getByRole("button", { name: kinds[1].button });
+    await pickOnce("a tap on an item once the sheet has been up a moment", async () => {
+      await openMenu(kinds[1]);
+      // The guard is a time (SHEET_TAP_GRACE_MS, 350 ms): this wait is the pause a person makes before choosing.
+      await p.waitForTimeout(450);
+      await menu.locator('[role="menuitem"]').first().tap();
+    });
+    for (const key of ["Enter", "Space"]) {
+      await pickOnce(`${key} on the button, then Enter at once on its first item,`, async () => {
+        await chooser().focus();
+        await p.keyboard.press(key);
+        await menu.waitFor({ timeout: 5000 });
+        await p.keyboard.press("Enter");
+      });
+    }
 
     // A wheel over the dim does not scroll the list behind it.
     await openMenu(kinds[1]);
@@ -1524,11 +1592,12 @@ try {
       const backFrom = p.url();
       await p.goBack();
       await p.waitForURL((u) => u.href !== backFrom, { timeout: 15000 });
-      await frames(p);
-      if ((await menu.count()) === 1) {
-        await p.keyboard.press("Escape");
-        await menu.waitFor({ state: "detached", timeout: 5000 });
-      }
+      // Nothing pressed or tapped first (review round 5: an Escape here hid that Back left the menu open).
+      const backClosed = await menu.waitFor({ state: "detached", timeout: 5000 }).then(
+        () => true,
+        () => false,
+      );
+      check(`phone ${where}: the browser's back alone closes a menu that is open`, backClosed, `${await menu.count()} menu after Back`);
       await closedClean("the browser's back with a menu open");
       await p.goForward();
       await p.waitForURL(backFrom, { timeout: 15000 });
