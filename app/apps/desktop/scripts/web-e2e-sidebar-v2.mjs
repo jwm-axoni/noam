@@ -11,7 +11,8 @@
 // 2. Starts the real server with WEB_APP_DIR = ./dist-web.
 // 3. Drives headless Chromium as the demo owner:
 //    - the sidebar: Home, Inbox, Knowledge base, All notes, My notes; no tree,
-//      no Folders, no Views; Types open, Filters then Starred under it; outline icons only;
+//      no Folders, no Views; Types open, Filters then Starred under it, and no
+//      Automations, Agents or Sources (off by default); outline icons only;
 //    - Knowledge base opens the front page: title, counts, search, one card per
 //      section (biggest first) with four pages and "See all N", Recently
 //      verified, "+ New page"; search finds pages by name, text and tag;
@@ -215,11 +216,12 @@ try {
   const topRows = (await page.locator(".web-sec-top .web-side-nav-row").allInnerTexts()).map((t) => t.split("\n")[0].trim());
   check("the top band is Home, Inbox, Knowledge base, All notes, My notes", JSON.stringify(topRows) === JSON.stringify(["Home", "Inbox", "Knowledge base", "All notes", "My notes"]), topRows.join(" | "));
   const heads = (await page.locator(".web-sections .web-sec-head").allInnerTexts()).map((h) => h.trim().toLowerCase());
-  check("the groups are Types, Filters, Starred, then Automations, Agents and Sources", JSON.stringify(heads) === JSON.stringify(["types", "filters", "starred", "automations", "agents", "sources"]), heads.join(" | "));
+  // Automations, Agents and Sources are off until an admin turns them on (issue #249).
+  check("the groups are Types, Filters and Starred: no Automations, Agents or Sources by default", JSON.stringify(heads) === JSON.stringify(["types", "filters", "starred"]), heads.join(" | "));
   check("no Folders, Views, Teams or Archive in the sidebar", !/folders|views|teams|archive/i.test(heads.join(" ")) && (await page.locator(".web-sidebar .web-tree, .web-sec-kb").count()) === 0);
   check("Types is open without a click", (await page.locator(".web-sec-head", { hasText: "Types" }).getAttribute("aria-expanded")) === "true");
   check("…and so is Filters, the person's saved lists", (await page.locator(".web-sec-head", { hasText: "Filters" }).getAttribute("aria-expanded")) === "true");
-  check("…and the other groups start closed", (await page.locator(".web-sec-head[aria-expanded='false']").count()) === 4);
+  check("…and Starred starts closed", (await page.locator(".web-sec-head[aria-expanded='false']").count()) === 1);
   const typeRows = page.locator("#web-sec-types .web-side-nav-row");
   const typeCount = await typeRows.count();
   check("every type row draws an outline icon in a colour", typeCount >= 5 && (await page.locator("#web-sec-types .web-side-nav-row .web-page-icon[style*='--icon-light'] svg").count()) === typeCount, String(typeCount));
@@ -430,6 +432,8 @@ try {
   await home(page).locator(".web-kbhome-card").first().waitFor({ timeout: 20000 });
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS, "kb-home-dark-1280.png") });
+  const darkHeads = (await page.locator(".web-sections .web-sec-head").allInnerTexts()).map((h) => h.trim().toLowerCase());
+  check("dark mode draws no Automations, Agents or Sources either", JSON.stringify(darkHeads) === JSON.stringify(["types", "filters", "starred"]), darkHeads.join(" | "));
   // An icon's colour has a shade for dark surfaces: lighter than the one light surfaces get.
   const cardIcon = home(page).locator(".web-kbhome-card .web-page-icon").first();
   const shade = (el) => {
@@ -490,6 +494,8 @@ try {
   await sideRow(phone, "Knowledge base").waitFor({ timeout: 15000 });
   await phone.waitForTimeout(400);
   await phone.screenshot({ path: join(SHOTS, "sidebar-390.png") });
+  const phoneHeads = (await phone.locator(".web-sections .web-sec-head").allInnerTexts()).map((h) => h.trim().toLowerCase());
+  check("nor does the 390 px sheet", JSON.stringify(phoneHeads) === JSON.stringify(["types", "filters", "starred"]), phoneHeads.join(" | "));
   await sideRow(phone, "Knowledge base").click();
   await home(phone).locator(".web-kbhome-card").first().waitFor({ timeout: 20000 });
   await phone.waitForTimeout(400);

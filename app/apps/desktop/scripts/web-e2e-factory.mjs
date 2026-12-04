@@ -8,7 +8,8 @@
 //    writing to HR with a recipe over four seeded notes and submits three
 //    requests, which the worker turns into real drafts; a fourth is recorded
 //    as failed.
-// 3. Drives headless Chromium as the owner: the Factories row opens the
+// 3. Drives headless Chromium as the owner: no Automations group until the
+//    owner turns it on (Features PUT, then a reload); the Factories row opens the
 //    factory on its newest draft; the sidebar groups To review / In progress
 //    / Done; the page shows the title, status, inputs, the trail and the four
 //    sources with their approval lines; a reject with "Save as eval case" asks
@@ -195,8 +196,20 @@ try {
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
 
-  // ── Opening the factory ───────────────────────────────────────────────────
+  // ── Automations is off by default (issue #249); the owner turns it on ──────
+  // My notes shows once features/me has answered; give the factory list a moment too.
+  await page.locator(".web-sec-top .web-side-nav-row", { hasText: "My notes" }).waitFor({ timeout: 15000 });
+  await page.waitForTimeout(1500);
   const head = page.locator(".web-sec-head", { hasText: "Automations" });
+  check("a new workspace draws no Automations group", (await head.count()) === 0);
+  const cfg = await apiAs(cookie, "GET", `/api/orgs/${seed.orgId}/features`);
+  const on = await apiAs(cookie, "PUT", `/api/orgs/${seed.orgId}/features`, {
+    audiences: [...cfg.body.audiences.filter((a) => a.feature !== "factories_section"), { feature: "factories_section", audience: "everyone" }],
+  });
+  check("Settings > Features turns Automations on for everyone", on.status === 200, JSON.stringify(on.body).slice(0, 200));
+  await page.reload({ waitUntil: "load" });
+
+  // ── Opening the factory ───────────────────────────────────────────────────
   await head.waitFor({ timeout: 15000 });
   if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
   await page.locator(".web-sections .web-side-nav-row", { hasText: "Policy draft" }).click();

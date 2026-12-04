@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/http/app.js";
 import { pool } from "../src/db/pool.js";
-import { FEATURE_IDS, presetFeatureSet } from "../src/features/catalog.js";
+import { FEATURE_IDS, OFF_BY_DEFAULT_IDS, presetFeatureSet } from "../src/features/catalog.js";
 import { resolveFeatures } from "../src/features/store.js";
 import { effectivePermission } from "../src/permissions/resolver.js";
 import { canCreateIn } from "../src/permissions/http-gates.js";
@@ -47,6 +47,10 @@ const STANDARD = [
   "version_history",
 ];
 const SIMPLE = ["properties_editing", "personal_space", "version_history"];
+/** Standard as a member sees it: its Sources section is off by default (issue #249). */
+const STANDARD_SEEN = STANDARD.filter((f) => !OFF_BY_DEFAULT_IDS.includes(f));
+/** Everything but the off-by-default sidebar sections: what owners and admins see by default. */
+const ALL_SEEN = FEATURE_IDS.filter((f) => !OFF_BY_DEFAULT_IDS.includes(f));
 
 let n = 0;
 async function person(orgId: string, role: "owner" | "admin" | "member"): Promise<TestUser> {
@@ -90,7 +94,7 @@ describe("feature resolution", () => {
 
   it("gives people in no group the default preset (Standard)", async () => {
     const m = await person(org, "member");
-    expect(await enabled(org, m.userId)).toEqual([...STANDARD].sort());
+    expect(await enabled(org, m.userId)).toEqual([...STANDARD_SEEN].sort());
     const r = (await resolveFeatures(org, m.userId))!;
     expect(r.presets).toEqual([{ id: "standard", name: "Standard", via: "default", groupIds: [] }]);
     const graph = r.features.find((f) => f.id === "graph_view")!;
@@ -112,6 +116,7 @@ describe("feature resolution", () => {
     const presets = await presetsOf(owner, org);
     const res = await putFeatures(owner, org, {
       presets: [...presets, { id: "agents", name: "Agents only", features: ["agents_section", "graph_view"] }],
+      audiences: [], // every feature "Set by presets", the off-by-default sections too
       assignments: [
         { groupId: sales, presetId: "simple" },
         { groupId: eng, presetId: "agents" },
@@ -134,16 +139,16 @@ describe("feature resolution", () => {
     const m = await person(org, "member");
     const g = await seedGroup(org, "Unassigned");
     await seedGroupMember(g, m.userId);
-    expect(await enabled(org, m.userId)).toEqual([...STANDARD].sort());
+    expect(await enabled(org, m.userId)).toEqual([...STANDARD_SEEN].sort());
   });
 
-  it("gives owners and admins every feature, whatever their groups", async () => {
+  it("gives owners and admins every feature but the off-by-default ones, whatever their groups", async () => {
     const admin = await person(org, "admin");
     const g = await seedGroup(org, "Sales");
     await seedGroupMember(g, admin.userId);
     await putFeatures(owner, org, { assignments: [{ groupId: g, presetId: "simple" }], defaultPresetId: "simple" });
-    expect(await enabled(org, admin.userId)).toEqual([...FEATURE_IDS].sort());
-    expect(await enabled(org, owner.userId)).toEqual([...FEATURE_IDS].sort());
+    expect(await enabled(org, admin.userId)).toEqual([...ALL_SEEN].sort());
+    expect(await enabled(org, owner.userId)).toEqual([...ALL_SEEN].sort());
     expect((await resolveFeatures(org, admin.userId))!.features[0].reason).toEqual({ source: "admin" });
     expect((await resolveFeatures(org, admin.userId))!.presets).toEqual([
       { id: "power", name: "Power", via: "admin", groupIds: [] },
@@ -235,7 +240,7 @@ describe("feature admin routes", () => {
     expect((await req("GET", member, `/api/orgs/${otherOrg}/features/me`)).status).toBe(403);
     const me = await req("GET", member, `/api/orgs/${org}/features/me`);
     expect(me.status).toBe(200);
-    expect(((await me.json()) as { enabled: string[] }).enabled.sort()).toEqual([...STANDARD].sort());
+    expect(((await me.json()) as { enabled: string[] }).enabled.sort()).toEqual([...STANDARD_SEEN].sort());
     const admin = await person(org, "admin");
     const cfg = await req("GET", admin, `/api/orgs/${org}/features`);
     expect(cfg.status).toBe(200);
@@ -283,7 +288,7 @@ describe("feature admin routes", () => {
       (await putFeatures(owner, org, { assignments: [{ groupId: g, presetId: "ghost" }] })).status,
     ).toBe(400);
     // Nothing above changed anything.
-    expect(await enabled(org, member.userId)).toEqual([...STANDARD].sort());
+    expect(await enabled(org, member.userId)).toEqual([...STANDARD_SEEN].sort());
   });
 
   it("creates, renames, duplicates, deletes and resets presets", async () => {
@@ -310,7 +315,7 @@ describe("feature admin routes", () => {
     expect(res.status).toBe(200);
     cfg = (await res.json()) as typeof cfg;
     expect(cfg.assignments).toEqual([]);
-    expect(await enabled(org, member.userId)).toEqual([...STANDARD].sort());
+    expect(await enabled(org, member.userId)).toEqual([...STANDARD_SEEN].sort());
 
     // A preset that is the default cannot be deleted out from under it.
     await putFeatures(owner, org, { presets: [...presets, copy], defaultPresetId: "simple-copy" });
@@ -335,10 +340,10 @@ describe("feature admin routes", () => {
     const swapped = presets.map((p) =>
       p.id === "simple" ? { ...p, name: "Standard" } : p.id === "standard" ? { ...p, name: "Simple" } : p,
     );
-    const b = { id: "b", name: "B", features: ["agents_section"] };
+    const b = { id: "b", name: "B", features: ["graph_view"] };
     const res = await putFeatures(owner, org, { presets: [...swapped, b], defaultPresetId: "b" });
     expect(res.status).toBe(200);
-    expect(await enabled(org, member.userId)).toEqual(["agents_section"]);
+    expect(await enabled(org, member.userId)).toEqual(["graph_view"]);
   });
 
   it("previews what a member sees and why they lack the rest", async () => {
@@ -441,7 +446,7 @@ describe("self-service opt-ins", () => {
   it("refuses an opt-in the admin does not allow, and allows opting out of anything", async () => {
     const res = await choose(a, [
       { feature: "graph_view", enabled: true },
-      { feature: "factories_section", enabled: true },
+      { feature: "public_links", enabled: true },
     ]);
     expect(res.status).toBe(400);
     expect(((await res.json()) as { code: string }).code).toBe("opt_in_not_allowed");
@@ -457,13 +462,13 @@ describe("self-service opt-ins", () => {
 
     // The admin can open a feature to opt-in, and close it again: the stored
     // opt-in is then ignored (reported inactive), not deleted.
-    await putFeatures(owner, org, { optInPolicy: [{ feature: "factories_section", userCanOptIn: true }] });
-    expect((await choose(a, [{ feature: "factories_section", enabled: true }])).status).toBe(200);
-    expect(await enabled(org, a.userId)).toContain("factories_section");
-    await putFeatures(owner, org, { optInPolicy: [{ feature: "factories_section", userCanOptIn: false }] });
-    expect(await enabled(org, a.userId)).not.toContain("factories_section");
+    await putFeatures(owner, org, { optInPolicy: [{ feature: "public_links", userCanOptIn: true }] });
+    expect((await choose(a, [{ feature: "public_links", enabled: true }])).status).toBe(200);
+    expect(await enabled(org, a.userId)).toContain("public_links");
+    await putFeatures(owner, org, { optInPolicy: [{ feature: "public_links", userCanOptIn: false }] });
+    expect(await enabled(org, a.userId)).not.toContain("public_links");
     const list = (await (await req("GET", a, url())).json()) as { optIns: { feature: string; choice: unknown; inactive: boolean }[] };
-    expect(list.optIns.find((o) => o.feature === "factories_section")).toMatchObject({ choice: true, inactive: true });
+    expect(list.optIns.find((o) => o.feature === "public_links")).toMatchObject({ choice: true, inactive: true });
     const cfg = (await (await req("GET", owner, `/api/orgs/${org}/features`)).json()) as {
       optInPolicy: { feature: string; userCanOptIn: boolean }[];
     };
@@ -860,6 +865,118 @@ describe("personal space (My notes)", () => {
     const res = (await (await create(alice)).json()) as { folderId: string; path: string };
     expect(res.folderId).not.toBe("taken");
     expect(res.path).toBe(`My notes - ${name} (${alice.userId.slice(0, 8)})`);
+  });
+});
+
+describe("sidebar sections off by default (issue #249)", () => {
+  const SECTIONS = ["factories_section", "agents_section", "sources_section"];
+  const migration = readFileSync(
+    join(import.meta.dirname, "../migrations/067_sidebar_sections_off_by_default.sql"),
+    "utf8",
+  );
+  let org: string;
+  let owner: TestUser;
+  let admin: TestUser;
+  let member: TestUser;
+  beforeEach(async () => {
+    await resetDb();
+    org = await seedOrg("Acme", `acme-${++n}`);
+    owner = await person(org, "owner");
+    admin = await person(org, "admin");
+    member = await person(org, "member");
+  });
+
+  const audiencesOf = async () =>
+    ((await (await req("GET", owner, `/api/orgs/${org}/features`)).json()) as {
+      audiences: { feature: string; audience: string; groupIds: string[] }[];
+    }).audiences;
+  /** Which of the three a person's own `features/me` turns on. */
+  const shown = async (u: TestUser) => {
+    const me = (await (await req("GET", u, `/api/orgs/${org}/features/me`)).json()) as { enabled: string[] };
+    return me.enabled.filter((f) => SECTIONS.includes(f)).sort();
+  };
+  /** A workspace set up before the update: its features were materialised with no audience rows. */
+  const asBeforeTheUpdate = async () => {
+    await resolveFeatures(org, owner.userId);
+    await pool.query("DELETE FROM feature_audiences WHERE org_id = $1", [org]);
+    expect(await shown(owner)).toEqual([...SECTIONS].sort()); // what it showed until now
+  };
+
+  it("hides all three for everyone in a new workspace, owners and admins included", async () => {
+    for (const u of [owner, admin, member]) expect(await shown(u)).toEqual([]);
+    expect(await audiencesOf()).toEqual(
+      [...SECTIONS].sort().map((feature) => ({ feature, audience: "nobody", groupIds: [] })),
+    );
+    // Preview-as gives the same answer and the reason.
+    const preview = (await (await req("GET", owner, `/api/orgs/${org}/features/preview?userId=${admin.userId}`)).json()) as {
+      enabled: string[];
+      missing: { id: string; reason: unknown }[];
+    };
+    expect(preview.enabled.filter((f) => SECTIONS.includes(f))).toEqual([]);
+    for (const id of SECTIONS) {
+      expect(preview.missing.find((m) => m.id === id)!.reason).toEqual({ source: "audience", audience: "nobody", groupIds: [] });
+    }
+  });
+
+  it("hides them in a workspace set up before the update, once its migration runs (twice is the same)", async () => {
+    await asBeforeTheUpdate();
+    await pool.query(migration);
+    await pool.query(migration);
+    for (const u of [owner, admin, member]) expect(await shown(u)).toEqual([]);
+    expect((await audiencesOf()).map((a) => [a.feature, a.audience])).toEqual(
+      [...SECTIONS].sort().map((f) => [f, "nobody"]),
+    );
+  });
+
+  it("keeps an audience a workspace already chose", async () => {
+    await asBeforeTheUpdate();
+    expect(
+      (
+        await putFeatures(owner, org, {
+          audiences: [
+            { feature: "factories_section", audience: "everyone" },
+            { feature: "graph_view", audience: "admins_only" },
+          ],
+        })
+      ).status,
+    ).toBe(200);
+    await pool.query(migration);
+    expect(await shown(member)).toEqual(["factories_section"]);
+    expect(await shown(owner)).toEqual(["factories_section"]);
+    expect((await audiencesOf()).map((a) => [a.feature, a.audience])).toEqual([
+      ["agents_section", "nobody"],
+      ["factories_section", "everyone"],
+      ["graph_view", "admins_only"],
+      ["sources_section", "nobody"],
+    ]);
+  });
+
+  it("comes on when an admin picks who sees it, and goes off again", async () => {
+    const current = await audiencesOf();
+    const withAudience = (feature: string, audience: string) => [
+      ...current.filter((a) => a.feature !== feature),
+      { feature, audience },
+    ];
+    // Admins only: owners and admins get Automations, members do not.
+    expect((await putFeatures(admin, org, { audiences: withAudience("factories_section", "admins_only") })).status).toBe(200);
+    expect(await shown(owner)).toEqual(["factories_section"]);
+    expect(await shown(admin)).toEqual(["factories_section"]);
+    expect(await shown(member)).toEqual([]);
+    // Everyone: the member too, and their preview agrees with their own view.
+    expect((await putFeatures(admin, org, { audiences: withAudience("factories_section", "everyone") })).status).toBe(200);
+    expect(await shown(member)).toEqual(["factories_section"]);
+    const preview = (await (await req("GET", owner, `/api/orgs/${org}/features/preview?userId=${member.userId}`)).json()) as {
+      enabled: string[];
+    };
+    expect(preview.enabled.filter((f) => SECTIONS.includes(f))).toEqual(["factories_section"]);
+    // "Set by presets" (no row) follows the presets and stays that way on later reads.
+    expect((await putFeatures(admin, org, { audiences: current.filter((a) => a.feature !== "sources_section") })).status).toBe(200);
+    expect(await shown(member)).toEqual(["sources_section"]); // Standard lists it
+    expect(await shown(owner)).toEqual(["sources_section"]); // Power lists everything
+    expect((await audiencesOf()).some((a) => a.feature === "sources_section")).toBe(false);
+    // Nobody again: off for everyone.
+    expect((await putFeatures(admin, org, { audiences: current })).status).toBe(200);
+    for (const u of [owner, admin, member]) expect(await shown(u)).toEqual([]);
   });
 });
 
