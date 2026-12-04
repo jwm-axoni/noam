@@ -88,7 +88,7 @@ import { defaultBrowserHost, useWebHost, WebHostContext, type ShellLocation, typ
 import { INBOX_ICON, useNeedsReview } from "./ReviewPage";
 import { InboxColumn, usePhoneInbox, useToSort } from "./Inbox";
 import { inboxBadge } from "./inboxModel";
-import { inboxOpensAsSheet } from "./inboxPhoneModel";
+import { inboxOpensAsSheet, pressGate } from "./inboxPhoneModel";
 import { HomePage } from "./HomePage";
 import { homeTrailSub } from "./homeModel";
 import { HomeSubPageView, homeSubPageLabel } from "./HomeSections";
@@ -1242,10 +1242,53 @@ function WebWorkspace({
   useEffect(() => {
     if (!phoneInboxOn) setInboxSheet(false);
   }, [phoneInboxOn]);
+  // On a phone the Inbox comes and goes under the finger that tapped: the sheet opens (the sidebar's Inbox) or closes
+  // (the dim, its handle, Escape, a row picked), or a row picked opens its page over the full-screen list. A pointer
+  // press that BEGINS under 400 ms after that does nothing at all: it was aimed at what was there before
+  // (`inboxPhoneModel.ts pressGate`). From 400 ms on, a press acts on its first activation; a key is never held.
+  const pageGate = useMemo(() => pressGate(() => performance.now()), []);
+  useEffect(() => {
+    if (!phoneInboxOn) return;
+    let held = false;
+    const hold = (e: Event) => {
+      if (!held) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const down = (e: PointerEvent) => {
+      pageGate.pressed();
+      held = !pageGate.acts();
+      hold(e);
+    };
+    const click = (e: MouseEvent) => {
+      hold(e);
+      held = false;
+      pageGate.ended();
+    };
+    const cancel = () => {
+      held = false;
+      pageGate.ended();
+    };
+    const passOn = ["pointerup", "mousedown", "mouseup", "touchstart", "touchend", "contextmenu"] as const;
+    const opts = { capture: true, passive: false } as const;
+    window.addEventListener("pointerdown", down, opts);
+    for (const t of passOn) window.addEventListener(t, hold, opts);
+    window.addEventListener("click", click, opts);
+    window.addEventListener("pointercancel", cancel, true);
+    window.addEventListener("keydown", cancel, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, opts);
+      for (const t of passOn) window.removeEventListener(t, hold, opts);
+      window.removeEventListener("click", click, opts);
+      window.removeEventListener("pointercancel", cancel, true);
+      window.removeEventListener("keydown", cancel, true);
+    };
+  }, [phoneInboxOn, pageGate]);
   const closeInboxSheet = useCallback(() => {
+    pageGate.moved();
     setInboxSheet(false);
     setInboxKept(false);
-  }, []);
+  }, [pageGate]);
   // Opening the sheet reads both of its lists again, as opening the Inbox's own page does.
   const reloadReviewFeed = review.reload;
   useEffect(() => {
@@ -1253,49 +1296,6 @@ function WebWorkspace({
     reloadReviewFeed();
     reloadToSort();
   }, [inboxSheetOn, reloadReviewFeed, reloadToSort]);
-  // On a phone the Inbox comes and goes under the finger that tapped (the sidebar's Inbox, the dim above the
-  // sheet, its handle, a row picked). The spot that tap landed on stays covered, so the second tap of a double
-  // tap, and any tap after it there, lands on nothing: never on what just appeared under it (a row's button,
-  // the page). The cover goes with the first tap anywhere else, a key, a resize or Back. A key press leaves
-  // no cover: the keyboard has no spot.
-  const lastTap = useRef<{ x: number; y: number } | null>(null);
-  useEffect(() => {
-    const down = (e: PointerEvent) => {
-      lastTap.current = { x: e.clientX, y: e.clientY };
-    };
-    const key = () => {
-      lastTap.current = null;
-    };
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("keydown", key, true);
-    return () => {
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("keydown", key, true);
-    };
-  }, []);
-  const [tapShield, setTapShield] = useState<{ x: number; y: number } | null>(null);
-  const shieldLastTap = useCallback(() => setTapShield(lastTap.current), []);
-  useEffect(() => {
-    if (!tapShield) return;
-    const off = (e: Event) => {
-      if (e.type === "pointerdown" && e.target instanceof Element && e.target.closest(".web-inbox-shield")) return;
-      setTapShield(null);
-    };
-    window.addEventListener("pointerdown", off, true);
-    window.addEventListener("keydown", off, true);
-    window.addEventListener("resize", off);
-    window.addEventListener("popstate", off);
-    return () => {
-      window.removeEventListener("pointerdown", off, true);
-      window.removeEventListener("keydown", off, true);
-      window.removeEventListener("resize", off);
-      window.removeEventListener("popstate", off);
-    };
-  }, [tapShield]);
-  const closeInboxSheetHere = useCallback(() => {
-    shieldLastTap();
-    closeInboxSheet();
-  }, [shieldLastTap, closeInboxSheet]);
   const rail = railApplies({ collapsed: railCollapsed, phone: railPhone, factory: showFactory });
   const railTips = useRailTips(rail);
   // The Collapse and Expand buttons replace each other: focus follows to the one that is left.
@@ -2146,7 +2146,7 @@ function WebWorkspace({
               onInbox={() => {
                 setSheetOpen(false);
                 setListUp(false);
-                if (phoneInboxOn) shieldLastTap();
+                if (phoneInboxOn) pageGate.moved();
                 if (inboxOpensAsSheet({ phoneInbox: phoneInboxOn, onNote: !isPage && !!wantedDocId })) {
                   setInboxKept(true);
                   setInboxSheet(true);
@@ -2250,11 +2250,10 @@ function WebWorkspace({
         {inboxSheetOn && (
           <div
             className="web-inbox-scrim"
-            onClick={closeInboxSheetHere}
+            onClick={closeInboxSheet}
             aria-hidden="true"
           />
         )}
-        {tapShield && <div className="web-inbox-shield" style={{ left: tapShield.x - 32, top: tapShield.y - 32 }} aria-hidden="true" />}
         {showInbox && (
           <InboxColumn
             api={api}
@@ -2272,14 +2271,14 @@ function WebWorkspace({
               setSheetOpen(false);
               setInboxKept(true);
               // Picking a row closes the phone's sheet, even when it is the page already open; the page comes
-              // up under the finger, so the spot it tapped is covered.
-              if (phoneInboxOn) shieldLastTap();
+              // up under the finger (`pageGate`).
+              if (phoneInboxOn) pageGate.moved();
               setInboxSheet(false);
               navigate(noteHref(vaultKey(v), item.docId));
             }}
             onOpenSidebar={() => setSheetOpen(true)}
             onClose={showReview ? null : () => setInboxKept(false)}
-            sheet={inboxSheetOn ? { onClose: closeInboxSheetHere } : null}
+            sheet={inboxSheetOn ? { onClose: closeInboxSheet } : null}
             resetKey={location.pathname}
             covered={searchOpen}
             // A filed page shows under its type: the sidebar's Types and every list are read again.

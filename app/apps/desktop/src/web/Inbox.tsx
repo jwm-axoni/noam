@@ -41,12 +41,15 @@ import {
   doneReason,
   doneWord,
   inHand,
+  movesLayout,
   NOTHING_IN_HAND,
   phoneActions,
   phoneInbox,
   pickedWrite,
   placeSettled,
+  pressGate,
   rowWrites,
+  settlesHere,
   type Done,
   type InHandEvent,
   type RowsInHand,
@@ -234,23 +237,23 @@ export function InboxColumn({
   const loading = sort.status === "loading" || feed.status === "loading";
   const loadError = loadErrorText(tab, { sort: sort.status === "error", approve: feed.status === "error" });
 
-  // ---- The phone Inbox (Serenity, 700 px and under): the row in hand, the taps, the rows written ----
+  // ---- The phone Inbox (Serenity, 700 px and under): the row in hand, the 400 ms rule, the rows written ----
   // `inboxPhoneModel.ts` says why each of these exists: no stray tap may write.
   const rootRef = useRef<HTMLElement | null>(null);
   const [hand, setHand] = useState<RowsInHand>(NOTHING_IN_HAND);
   const handRef = useRef(hand);
   handRef.current = hand;
-  const go = (ev: InHandEvent) => setHand((h) => inHand(h, ev));
-  /** Taps and key presses inside the Inbox, counted before anything they land on runs. */
-  const taps = useRef(0);
-  const [tapsSeen, setTapsSeen] = useState(0);
-  const countTap = () => {
-    taps.current += 1;
-    setTapsSeen(taps.current);
+  /** A press that begins under 400 ms after the rows moved writes nothing (`pressGate`). One clock: `performance.now`. */
+  const gate = useMemo(() => pressGate(() => performance.now()), []);
+  const go = (ev: InHandEvent) => {
+    if (movesLayout(handRef.current, ev)) gate.moved();
+    setHand((h) => inHand(h, ev));
   };
-  /** Whether a row's write button acts on the tap being handled. */
-  const writes = (key: string) => rowWrites(handRef.current, key, taps.current);
+  /** Whether a row's write button acts on the activation being handled. */
+  const writes = (key: string) => rowWrites(handRef.current, key) && gate.acts();
   const [settled, setSettled] = useState<Settled[]>([]);
+  /** Counts the times the list was drawn anew, so a write that finishes later knows its list is gone. */
+  const view = useRef(0);
   const liveByKey = useMemo(() => new Map(rows.map((r) => [r.key, r])), [rows]);
   const settledByKey = useMemo(() => new Map(settled.map((s) => [s.key, s])), [settled]);
   const shownKeys = useMemo(() => (phone ? placeSettled([...liveByKey.keys()], settled) : []), [phone, liveByKey, settled]);
@@ -258,34 +261,44 @@ export function InboxColumn({
   shownRef.current = shownKeys;
   /** The row focus was last in, so a row that leaves the list with focus in it hands focus on. */
   const focusedRow = useRef<string | null>(null);
-  // Another tab, page or width, or the sheet opening or closing, draws the list anew: nothing stays open or written.
+  // Another tab, page or width, or the sheet opening or closing, draws the list anew under the finger: nothing stays
+  // open or written, and a press that begins in the next 400 ms writes nothing.
   useLayoutEffect(() => {
+    view.current += 1;
+    gate.moved();
     setHand(NOTHING_IN_HAND);
     setSettled([]);
-  }, [tab, phone, resetKey, !!sheet]);
-  // Search over the list: an open row closes in place, as Escape closes it (the tap after it writes nothing), and
-  // the written rows stay, so the list is where it was when Search goes.
+  }, [tab, phone, resetKey, !!sheet, gate]);
+  // Search over the list: an open row closes in place, as Escape closes it, and the written rows stay, so the list is
+  // where it was when Search goes.
   useLayoutEffect(() => {
-    if (covered) setHand((h) => inHand(h, { type: "close", tap: taps.current }));
+    if (covered) go({ type: "close" });
+    // `go` is a fresh closure each render; only `covered` decides.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [covered]);
   // The open row left the list (filed elsewhere, a re-read): its choices close in place, as Escape closes them.
   const openGone = phone && hand.open !== null && !shownKeys.includes(hand.open.key);
   useLayoutEffect(() => {
     if (!openGone || !hand.open) return;
     const key = hand.open.key;
-    go({ type: "close", tap: taps.current });
+    go({ type: "close" });
     if (focusedRow.current === key && (!document.activeElement || document.activeElement === document.body)) {
       rootRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openGone, hand.open]);
-  /** A row was written: it stays where it is, drawn as done, at the height it has now. */
-  const settle = (row: InboxRow, done: Done) => {
-    if (!phone) return;
+  /**
+   * A row was written: it stays where it is, drawn as done, at the height it has now; but only in the list it was
+   * written from, while that list is still on screen (`settlesHere`).
+   */
+  const settle = (row: InboxRow, done: Done, startedIn: number) => {
+    if (!phone || !settlesHere(startedIn, view.current)) return;
     const keys = shownRef.current;
     const i = keys.indexOf(row.key);
+    if (i < 0) return;
     const open = handRef.current.open;
     const pick = open?.key === row.key ? open.pick : null;
-    setSettled((s) => [...s.filter((x) => x.key !== row.key), { key: row.key, after: i > 0 ? keys[i - 1] : null, index: Math.max(0, i), row, done, pick }]);
+    setSettled((s) => [...s.filter((x) => x.key !== row.key), { key: row.key, after: i > 0 ? keys[i - 1] : null, index: i, row, done, pick }]);
     go({ type: "settle", key: row.key });
   };
   // Choices opened near the bottom of the list scroll into view.
@@ -299,16 +312,17 @@ export function InboxColumn({
     const open = handRef.current.open;
     if (e.key !== "Escape" || !open) return;
     e.preventDefault();
-    go({ type: "close", tap: taps.current });
+    go({ type: "close" });
     rootRef.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(open.key)}"] .web-inbox-act.is-trigger`)?.focus();
   };
 
-  const run = async (docId: string, work: () => Promise<void>) => {
+  /** One write at a time. `work` is told which drawing of the list it started in (for `settle`). */
+  const run = async (docId: string, work: (startedIn: number) => Promise<void>) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(docId);
     try {
-      await work();
+      await work(view.current);
     } finally {
       inFlight.current = false;
       setBusy(null);
@@ -316,35 +330,35 @@ export function InboxColumn({
   };
 
   const file = (item: ToSortItem, type: string) =>
-    run(item.docId, async () => {
+    run(item.docId, async (startedIn) => {
       try {
         await api.setNoteProperty(item.docId, "type", type);
       } catch (e) {
         toast(fileErrorText(e), "error");
         return;
       }
-      settle({ kind: "sort", key: `s:${item.docId}`, item }, { kind: "file", type });
+      settle({ kind: "sort", key: `s:${item.docId}`, item }, { kind: "file", type }, startedIn);
       hideSorted(item.docId, (l) => withType(l, type));
       toast(`Filed “${rowTitle({ kind: "sort", key: "", item })}” under ${typeShown(type)}.`, "success");
       onFiled(item.docId);
     });
 
   const leave = (item: ToSortItem) =>
-    run(item.docId, async () => {
+    run(item.docId, async (startedIn) => {
       try {
         await api.setInboxDismissed(item.docId, true);
       } catch (e) {
         toast(fileErrorText(e), "error");
         return;
       }
-      settle({ kind: "sort", key: `s:${item.docId}`, item }, { kind: "leave" });
+      settle({ kind: "sort", key: `s:${item.docId}`, item }, { kind: "leave" }, startedIn);
       hideSorted(item.docId);
       toast(`Left “${rowTitle({ kind: "sort", key: "", item })}” without a type.`, "success");
       reloadSort();
     });
 
   const approve = (item: NeedsReviewItem) =>
-    run(item.docId, async () => {
+    run(item.docId, async (startedIn) => {
       try {
         const status = await api.getNoteApproval(item.docId);
         if (!status.liveRevision) throw Object.assign(new Error("not on server"), { status: 409, body: { code: "content_not_on_server" } });
@@ -355,7 +369,7 @@ export function InboxColumn({
       } finally {
         setConfirming(null);
       }
-      settle({ kind: "review", key: `r:${item.docId}`, item }, { kind: "published" });
+      settle({ kind: "review", key: `r:${item.docId}`, item }, { kind: "published" }, startedIn);
       removeFromFeed(item.docId);
       toast(`Approved and published “${rowTitle({ kind: "review", key: "", item })}”.`, "success");
       onApproved(item.docId);
@@ -363,14 +377,14 @@ export function InboxColumn({
     });
 
   const check = (item: NeedsReviewItem, action: { action: "still_accurate" } | { action: "snooze"; days: number }) =>
-    run(item.docId, async () => {
+    run(item.docId, async (startedIn) => {
       try {
         await api.reviewNote(item.docId, action);
       } catch (e) {
         toast(reviewErrorText(e), "error");
         return;
       }
-      settle({ kind: "review", key: `r:${item.docId}`, item }, action.action === "snooze" ? { kind: "snooze", days: action.days } : { kind: "still_accurate" });
+      settle({ kind: "review", key: `r:${item.docId}`, item }, action.action === "snooze" ? { kind: "snooze", days: action.days } : { kind: "still_accurate" }, startedIn);
       removeFromFeed(item.docId);
       const name = rowTitle({ kind: "review", key: "", item });
       toast(action.action === "still_accurate" ? `Marked “${name}” as still accurate.` : `Snoozed “${name}” for ${action.days} days.`, "success");
@@ -580,10 +594,11 @@ export function InboxColumn({
     const on = selectedDocId === id;
     const off = busy !== null;
     // Drawn as the next tap will find it: grey while another row is open, or just after one closed.
-    const muted = !rowWrites(hand, key, tapsSeen + 1);
+    const muted = !rowWrites(hand, key);
     const asking = !done && confirming === id;
     const choicesId = `${panelId}-${id}-choices`;
-    const reason = done ? doneReason(done.done) : open ? [{ text: acts.heading }] : quietReason(r, now);
+    // As the phone board draws a row sent for approval: who sent it, not what they said.
+    const reason = done ? doneReason(done.done) : open ? [{ text: acts.heading }] : quietReason(r, now, { said: false });
     const writeBtn = (label: string, onWrite: () => void, extra: { autoFocus?: boolean; onKeyDown?: (e: KeyboardEvent) => void } = {}) => (
       <button
         type="button"
@@ -661,7 +676,7 @@ export function InboxColumn({
                       aria-controls={open ? choicesId : undefined}
                       onClick={() => {
                         setConfirming(null);
-                        go({ type: "toggle", key, tap: taps.current });
+                        go({ type: "toggle", key });
                       }}
                     >
                       {acts.trigger}
@@ -849,8 +864,11 @@ export function InboxColumn({
       className={`web-list-col web-inbox-col${phone ? " is-phone" : ""}${sheet ? " is-sheet" : ""}`}
       aria-label="Inbox"
       {...(sheet ? { role: "dialog", "aria-modal": true } : {})}
-      onClickCapture={phone ? countTap : undefined}
-      onKeyDownCapture={phone ? countTap : undefined}
+      // The 400 ms rule's inputs: when a pointer press begins, and that a key or a finished click leaves none under way.
+      onPointerDownCapture={phone ? () => gate.pressed() : undefined}
+      onPointerCancelCapture={phone ? () => gate.ended() : undefined}
+      onKeyDownCapture={phone ? () => gate.ended() : undefined}
+      onClick={phone ? () => gate.ended() : undefined}
       onKeyDown={phone ? onPhoneKey : undefined}
       onFocusCapture={
         phone

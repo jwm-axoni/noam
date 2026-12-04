@@ -7,12 +7,17 @@ import {
   doneWord,
   inboxOpensAsSheet,
   inHand,
+  LAYOUT_SETTLE_MS,
+  movesLayout,
   NOTHING_IN_HAND,
   phoneActions,
   phoneInbox,
   pickedWrite,
   placeSettled,
+  pressActs,
+  pressGate,
   rowWrites,
+  settlesHere,
   type RowsInHand,
 } from "../inboxPhoneModel";
 
@@ -103,22 +108,21 @@ describe("a picked chip and its confirm", () => {
 });
 
 describe("the row in hand", () => {
-  const open = (key: string, pick: string | null = null, closedAt: number | null = null): RowsInHand => ({ open: { key, pick }, closedAt });
+  const open = (key: string, pick: string | null = null): RowsInHand => ({ open: { key, pick } });
 
   it("a trigger opens its row; a chip only selects; the same trigger closes it", () => {
-    let s = inHand(NOTHING_IN_HAND, { type: "toggle", key: "a", tap: 1 });
+    let s = inHand(NOTHING_IN_HAND, { type: "toggle", key: "a" });
     expect(s).toEqual(open("a"));
     s = inHand(s, { type: "pick", key: "a", value: "type:doc" });
     expect(s).toEqual(open("a", "type:doc"));
     s = inHand(s, { type: "pick", key: "a", value: "type:doc" });
     expect(s).toEqual(open("a", "type:doc"));
-    s = inHand(s, { type: "toggle", key: "a", tap: 4 });
-    expect(s).toEqual({ open: null, closedAt: 4 });
+    s = inHand(s, { type: "toggle", key: "a" });
+    expect(s).toEqual(NOTHING_IN_HAND);
   });
 
   it("one row at a time: another trigger moves the choices to its row, with nothing picked", () => {
-    const s = inHand(open("a", "type:doc"), { type: "toggle", key: "b", tap: 3 });
-    expect(s).toEqual(open("b"));
+    expect(inHand(open("a", "type:doc"), { type: "toggle", key: "b" })).toEqual(open("b"));
   });
 
   it("a chip of a row that is not open changes nothing", () => {
@@ -126,28 +130,97 @@ describe("the row in hand", () => {
     expect(inHand(NOTHING_IN_HAND, { type: "pick", key: "b", value: "leave" })).toEqual(NOTHING_IN_HAND);
   });
 
-  it("a written row settles without a close (it keeps its height); a reset forgets everything", () => {
-    expect(inHand(open("a", "leave", 2), { type: "settle", key: "a" })).toEqual({ open: null, closedAt: 2 });
+  it("a written row settles; Escape or a row gone closes; a reset forgets everything", () => {
+    expect(inHand(open("a", "leave"), { type: "settle", key: "a" })).toEqual(NOTHING_IN_HAND);
     expect(inHand(open("a"), { type: "settle", key: "b" })).toEqual(open("a"));
-    expect(inHand(open("a", "leave", 2), { type: "reset" })).toEqual(NOTHING_IN_HAND);
+    expect(inHand(open("a"), { type: "close" })).toEqual(NOTHING_IN_HAND);
+    expect(inHand(NOTHING_IN_HAND, { type: "close" })).toEqual(NOTHING_IN_HAND);
+    expect(inHand(open("a", "leave"), { type: "reset" })).toEqual(NOTHING_IN_HAND);
   });
 
-  it("Escape or a row gone closes in place; with nothing open it changes nothing", () => {
-    expect(inHand(open("a"), { type: "close", tap: 7 })).toEqual({ open: null, closedAt: 7 });
-    expect(inHand(NOTHING_IN_HAND, { type: "close", tap: 7 })).toEqual(NOTHING_IN_HAND);
+  it("while a row is open, only its own write button acts; with none open, every row's does", () => {
+    expect(rowWrites(open("a"), "a")).toBe(true);
+    expect(rowWrites(open("a"), "b")).toBe(false);
+    expect(rowWrites(NOTHING_IN_HAND, "b")).toBe(true);
   });
 
-  it("while a row is open, only its own write button acts", () => {
-    expect(rowWrites(open("a"), "a", 5)).toBe(true);
-    expect(rowWrites(open("a"), "b", 5)).toBe(false);
-    expect(rowWrites(NOTHING_IN_HAND, "b", 5)).toBe(true);
+  it("opening, closing and moving the choices move the layout; a chip and a written row settling do not", () => {
+    expect(movesLayout(NOTHING_IN_HAND, { type: "toggle", key: "a" })).toBe(true);
+    expect(movesLayout(open("a"), { type: "toggle", key: "a" })).toBe(true);
+    expect(movesLayout(open("a"), { type: "toggle", key: "b" })).toBe(true);
+    expect(movesLayout(open("a"), { type: "close" })).toBe(true);
+    expect(movesLayout(open("a"), { type: "pick", key: "a", value: "leave" })).toBe(false);
+    expect(movesLayout(open("a", "leave"), { type: "settle", key: "a" })).toBe(false);
+    expect(movesLayout(NOTHING_IN_HAND, { type: "close" })).toBe(false);
+  });
+});
+
+describe("a press that began on a layout that has since moved (400 ms)", () => {
+  it("is held when it begins under 400 ms after the move, and acts from 400 ms on", () => {
+    expect(LAYOUT_SETTLE_MS).toBe(400);
+    for (const after of [0, 60, 150, 250, 350, 399]) expect(pressActs(1000, 1000 + after)).toBe(false);
+    for (const after of [400, 450, 1500, 5000]) expect(pressActs(1000, 1000 + after)).toBe(true);
   });
 
-  it("the one tap right after choices close in place writes nothing; the one after it does", () => {
-    const s: RowsInHand = { open: null, closedAt: 4 };
-    expect(rowWrites(s, "b", 5)).toBe(false);
-    expect(rowWrites(s, "a", 5)).toBe(false);
-    expect(rowWrites(s, "b", 6)).toBe(true);
+  it("a key, a click with no press under way, or nothing moved yet: always acts", () => {
+    expect(pressActs(1000, null)).toBe(true);
+    expect(pressActs(null, 1001)).toBe(true);
+  });
+
+  it("is measured when the press begins: one that began at 350 and is released at 500 is still held", () => {
+    let t = 0;
+    const gate = pressGate(() => t);
+    gate.moved();
+    t = 350;
+    gate.pressed();
+    t = 500;
+    expect(gate.acts()).toBe(false);
+    gate.ended();
+    t = 450;
+    gate.pressed();
+    expect(gate.acts()).toBe(true);
+  });
+
+  it("acts on the first activation once 400 ms have passed, at 450 ms, 1.5 s and 5 s", () => {
+    for (const after of [450, 1500, 5000]) {
+      let t = 10_000;
+      const gate = pressGate(() => t);
+      gate.moved();
+      t += after;
+      gate.pressed();
+      expect(gate.acts()).toBe(true);
+    }
+  });
+
+  it("a key press is never held, however soon after the move", () => {
+    let t = 0;
+    const gate = pressGate(() => t);
+    gate.pressed();
+    gate.moved();
+    t = 10;
+    gate.ended();
+    expect(gate.acts()).toBe(true);
+  });
+
+  it("each move starts the 400 ms again", () => {
+    let t = 0;
+    const gate = pressGate(() => t);
+    gate.moved();
+    t = 600;
+    gate.moved();
+    t = 900;
+    gate.pressed();
+    expect(gate.acts()).toBe(false);
+    t = 1000;
+    gate.pressed();
+    expect(gate.acts()).toBe(true);
+  });
+});
+
+describe("a written row's done marker", () => {
+  it("is kept only in the view it was written from", () => {
+    expect(settlesHere(3, 3)).toBe(true);
+    expect(settlesHere(3, 4)).toBe(false);
   });
 });
 

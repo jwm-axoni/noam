@@ -9,10 +9,12 @@
 //   line to the right of the trigger: never where the trigger or a chip is, and above every row below,
 //   so a tap aimed at a lower row can't reach it.
 // - While a row's choices are open, every other row's write buttons do nothing (the open row moved them).
-// - When open choices close in place (the trigger again, Escape, the row gone), the rows under them move
-//   up, so for the one tap after it no row's write button acts.
 // - A row that was written settles in place at the height it had (it is not taken out of the list), so
 //   the second tap of a double tap lands on it, never on the row that would have moved up.
+// - A pointer press that BEGINS less than 400 ms after the layout moved under it (a row's choices opened or
+//   closed, the sheet came or went) writes nothing, and once the sheet went, does not reach the page under
+//   it (`pressGate`). Such a press was aimed at a layout that is gone: nobody reads a new layout and aims
+//   again that fast. A press that begins later acts on its first activation; a key press is never held.
 
 import { reviewStrip, typeChoices, typeShown, type InboxRow, type ReasonPart } from "./inboxModel";
 import { SNOOZE_DAYS } from "./reviewModel";
@@ -100,23 +102,17 @@ export function confirmLabel(value: string): string {
 export interface RowsInHand {
   /** The row whose choices are open, and the chip picked in it. One at a time. */
   open: { key: string; pick: string | null } | null;
-  /** The tap during which open choices last closed in place; the tap after it writes nothing. */
-  closedAt: number | null;
 }
 
-export const NOTHING_IN_HAND: RowsInHand = { open: null, closedAt: null };
+export const NOTHING_IN_HAND: RowsInHand = { open: null };
 
-/**
- * `tap` counts the person's taps and key presses inside the Inbox; each event carries the count of the
- * one that caused it (or, for a row that went away by itself, the last one).
- */
 export type InHandEvent =
   /** A row's trigger: opens its choices (closing another's), or closes them when they are open. */
-  | { type: "toggle"; key: string; tap: number }
+  | { type: "toggle"; key: string }
   /** A chip: selects it, nothing else. */
   | { type: "pick"; key: string; value: string }
-  /** Escape, or the open row left the list: its choices close in place. */
-  | { type: "close"; tap: number }
+  /** Escape, Search over the list, or the open row left the list: its choices close in place. */
+  | { type: "close" }
   /** The open row's confirm wrote: the row settles at the height it has, so nothing moves. */
   | { type: "settle"; key: string }
   /** The list is drawn anew (another tab, page or width, the sheet opened or closed). */
@@ -125,27 +121,88 @@ export type InHandEvent =
 export function inHand(state: RowsInHand, ev: InHandEvent): RowsInHand {
   switch (ev.type) {
     case "toggle":
-      if (state.open?.key === ev.key) return { open: null, closedAt: ev.tap };
       // Another row's choices take the place of these: the new row is in hand, so every other row still waits.
-      return { open: { key: ev.key, pick: null }, closedAt: state.closedAt };
+      return { open: state.open?.key === ev.key ? null : { key: ev.key, pick: null } };
     case "pick":
-      return state.open?.key === ev.key ? { ...state, open: { key: ev.key, pick: ev.value } } : state;
+      return state.open?.key === ev.key ? { open: { key: ev.key, pick: ev.value } } : state;
     case "close":
-      return state.open ? { open: null, closedAt: ev.tap } : state;
+      return state.open ? NOTHING_IN_HAND : state;
     case "settle":
-      return state.open?.key === ev.key ? { ...state, open: null } : state;
+      return state.open?.key === ev.key ? NOTHING_IN_HAND : state;
     case "reset":
       return NOTHING_IN_HAND;
   }
 }
 
-/** Whether a write button of row `key` acts on tap number `tap`. */
-export function rowWrites(state: RowsInHand, key: string, tap: number): boolean {
-  if (state.open && state.open.key !== key) return false;
-  return state.closedAt === null || tap !== state.closedAt + 1;
+/** Whether the open row (if any) leaves row `key`'s write buttons working: its own do, every other row's wait. */
+export function rowWrites(state: RowsInHand, key: string): boolean {
+  return !state.open || state.open.key === key;
+}
+
+/**
+ * Whether the layout moved, in the sense of the 400 ms rule: the rows under the finger are no longer where they
+ * were. Opening or closing a row's choices, or another row's taking their place, moves them; a chip, a written
+ * row settling in place and the publish question do not.
+ */
+export function movesLayout(state: RowsInHand, ev: InHandEvent): boolean {
+  const next = inHand(state, ev);
+  return (state.open?.key ?? null) !== (next.open?.key ?? null) && ev.type !== "settle";
+}
+
+// ---- The press that began on a layout that has since moved ----
+
+/** How long after the layout moved a pointer press that begins is taken as aimed at the old layout. */
+export const LAYOUT_SETTLE_MS = 400;
+
+/**
+ * Whether the pointer press under way may act. Measured when the press BEGINS (pointerdown), never at its
+ * release: a press that began 350 ms after the move and released at 500 was still aimed at what was there before.
+ * `pressAt` null: no pointer press is under way (a key, or a click with no press, such as assistive technology),
+ * which is never held. `movedAt` null: nothing moved yet.
+ */
+export function pressActs(movedAt: number | null, pressAt: number | null): boolean {
+  return pressAt === null || movedAt === null || pressAt - movedAt >= LAYOUT_SETTLE_MS;
+}
+
+export interface PressGate {
+  /** The layout moved under the pointer: a row's choices opened or closed, the list or the sheet came or went. */
+  moved(): void;
+  /** A pointer press began (pointerdown). */
+  pressed(): void;
+  /** No pointer press is under way any more: it ended in an activation or was cancelled, or a key was pressed. */
+  ended(): void;
+  /** Whether the activation being handled may act (`pressActs`). */
+  acts(): boolean;
+}
+
+/** The 400 ms rule over one clock (`now`, injected: `performance.now` in the app, a counter in the tests). */
+export function pressGate(now: () => number): PressGate {
+  let movedAt: number | null = null;
+  let pressAt: number | null = null;
+  return {
+    moved: () => {
+      movedAt = now();
+    },
+    pressed: () => {
+      pressAt = now();
+    },
+    ended: () => {
+      pressAt = null;
+    },
+    acts: () => pressActs(movedAt, pressAt),
+  };
 }
 
 // ---- Rows that were written stay where they were ----
+
+/**
+ * Whether a finished write leaves its row drawn as done. Only in the list it was written from, while that list is
+ * still the one on screen: `view` counts the times the list was drawn anew (another tab, page or width, the sheet
+ * opened or closed). A write that lands after its list is gone draws nothing anywhere.
+ */
+export function settlesHere(writtenInView: number, viewNow: number): boolean {
+  return writtenInView === viewNow;
+}
 
 /** Where a written row was: right after `after` (null: first), else at `index`. */
 export interface SettledPlace {

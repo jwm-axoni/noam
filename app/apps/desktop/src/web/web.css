@@ -19356,7 +19356,7 @@ form.web-kbhome-card.is-add {
   font-weight: 600;
   text-overflow: ellipsis;
 }
-/* While another row is open, or for the one tap after open choices close: grey, and a tap does nothing. */
+/* While another row is open: grey, and a tap does nothing. */
 :root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-act.is-muted {
   color: var(--list-quiet-ink);
   font-weight: 500;
@@ -19478,7 +19478,7 @@ form.web-kbhome-card.is-add {
 /* Over an open page the Inbox is a bottom sheet (option 3): the page stays in view above it, dimmed, and a tap
    there, the handle or Escape puts it away. Its height is the board's: about 72% of the screen, so the page's
    name and byline stay in view above it. Layers from the bottom: the page, the dim and the sheet (72), toasts
-   while it is open (73), the cover left on a tapped spot (74), Search (80). */
+   while it is open (73), Search (80). */
 :root[data-theme-preset="serenity"] .web-workspace.inbox-sheet .web-inbox-col.is-sheet {
   display: flex;
   position: fixed;
@@ -19522,12 +19522,6 @@ form.web-kbhome-card.is-add {
 }
 :root[data-theme-preset="serenity"]:has(.web-inbox-col.is-sheet) .toast-viewport {
   z-index: 73;
-}
-.web-inbox-shield {
-  position: fixed;
-  z-index: 74;
-  width: 64px;
-  height: 64px;
 }
 /* The handle's bar sits where the board draws it, 8 px under the sheet's top edge; its 44 px target reaches 20 px
    above the sheet, over the dim, where a tap closes the sheet just the same. */
