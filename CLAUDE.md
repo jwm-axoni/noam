@@ -361,13 +361,19 @@ on you". The actions are words (the main one `--verified-ink`), shown on the sel
 while it confirms (CSS `:hover, :focus-within`), always on touch; Tab from a row's name goes into them. The selected
 row draws them under its line; any other row draws them over the right end of its reason line on its own opaque fill,
 at its own height, so a hover never moves the list under the pointer (review round 1: a collapsing row once slid
-another row's File it under a click). The chips are a tablist (`inboxTabStep`: arrows, Home, End). Below 700 px, the
-sidebar's Inbox over an open page opens the column as a modal bottom sheet (`inboxOpensAsSheet`; `WebApp`
-`inboxSheet`, the page `inert` under a scrim; Tab trapped with `drawer.ts tabStops` + `trapTabTarget`; Escape from
-anywhere) that a pick, Escape, its handle or a tap on the page closes; `/review` still fills the screen. A row's
-menus are a sheet from the bottom there, and every phone control is 40 px or more.
+another row's File it under a click), and only its main action plus a "⋯" holding the one beside it (the same menu
+or button; `is-secondary` / `is-more` in `Inbox.tsx`; "Open" is left out since the row opens the page), so the reason
+keeps 194 px of a 380 px column and 154 of a 340 (review round 2). The chips are a tablist (`inboxTabStep`: arrows,
+Home, End). Below 700 px, the sidebar's Inbox over an open page opens the column as a modal bottom sheet
+(`inboxOpensAsSheet`; `WebApp` `inboxSheet`, the page `inert` under a scrim; Tab trapped with `drawer.ts tabStops` +
+`trapTabTarget`; Escape from anywhere) that a pick, Escape, its handle or a tap on the page closes; `/review` still
+fills the screen. There a row's menus are `MenuButton sheet`: a sheet from the bottom over the row menu's backdrop
+(`web-rowmenu-backdrop`, portalled), whose tap closes the menu alone and reaches nothing under it (review round 2: a
+tap on a mere shadow filed the page beneath). Every phone control is 40 px or more; the sheet's handle, tabs and open
+row are placed as the board measures (a test pins them).
 Browser proof: `scripts/web-e2e-list-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it also proves Graphite and
-Paper & Ink match a build of `main`).
+Paper & Ink match a build of `main`; it waits for room on the shared Postgres before it starts and waits for its
+servers to exit on every way out).
 **Home** (`/v/:vault`; its look is the Serenity refresh's PR 2: option A "Morning Briefing" on the desktop,
 option B "Reading Room" below 700 px, mockups + parity list in `docs/design/serenity-refresh/README.md`; the
 content model came from option B "Portal" and homepage option A "Featured + News", `docs/design/home-featured/`;
