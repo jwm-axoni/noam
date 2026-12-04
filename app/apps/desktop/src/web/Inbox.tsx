@@ -175,6 +175,9 @@ export function InboxColumn({
   /** The row whose "Approve and publish" is asking to be confirmed. */
   const [confirming, setConfirming] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // The quiet row and the plain row are different markup, so crossing 700 px redraws the list. An open
+  // "Publish this version?" would come back with Publish focused, so the crossing closes it instead.
+  useEffect(() => setConfirming(null), [quiet]);
   const inFlight = useRef(false);
   const now = Date.now();
 

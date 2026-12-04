@@ -1147,6 +1147,22 @@ try {
   await exp.getByRole("button", { name: "Cancel" }).click();
   const waitingAgain = await exp.locator("[data-strip='waiting']").count();
   check("…Cancel publishes nothing", waitingAgain === 1 && (await approvals()) === approvedBefore, `${waitingAgain} waiting strip, ${approvedBefore} → ${await approvals()} approvals`);
+  // Crossing 700 px redraws the list as main's rows. An open "Publish this version?" must not come back
+  // with Publish focused: with Cancel focused, a resize to 700 and Enter publishes nothing (review round 9).
+  {
+    const size = page.viewportSize();
+    await exp.getByRole("button", { name: "Approve and publish" }).click();
+    await exp.locator("[data-strip='confirm']").waitFor({ timeout: 5000 });
+    await exp.getByRole("button", { name: "Cancel" }).focus();
+    await page.setViewportSize({ width: 700, height: size.height });
+    await page.waitForFunction(() => !document.querySelector("[data-strip='confirm']"), null, { timeout: 5000 });
+    const focused = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? "");
+    await page.keyboard.press("Enter");
+    await page.setViewportSize(size);
+    await exp.locator("[data-strip='waiting']").waitFor({ timeout: 5000 });
+    check("a resize across 700 px closes the publish question; Enter then publishes nothing", focused !== "Publish" && (await approvals()) === approvedBefore, `focus on "${focused}", ${approvedBefore} → ${await approvals()} approvals`);
+    await park(page);
+  }
   check("at 1280 nothing scrolls sideways", await noOverflowX(page));
 
   // Every action still does what it did, from the words the hovered row shows. The checks after this
