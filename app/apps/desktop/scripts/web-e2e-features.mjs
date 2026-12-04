@@ -171,7 +171,7 @@ try {
     JSON.stringify(cardText),
   );
   check("Standard is for people in no group (Lena, until Sales gets a preset)", /1 person \+ everyone else/.test(cardText[1]), cardText[1]);
-  check("…and says owners and admins see every feature unless it is set to Nobody or they turned it off", (await page.locator(".web-features-default").innerText()).includes("Owners and admins see every feature, unless it is set to Nobody or they turned it off for themselves"));
+  check("…and says presets do not limit owners and admins, while audiences, overrides and their own choices do", (await page.locator(".web-features-default").innerText()).includes("Presets do not limit owners and admins. Who sees a feature, personal overrides and their own choices still do."));
 
   // Edit Simple: one switch, one PUT, stored, and back.
   await page.locator(".web-features-card", { hasText: "Simple" }).click();
