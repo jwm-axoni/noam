@@ -24,6 +24,9 @@ import {
   serverSort,
   spacePending,
   parseListView,
+  QUIET_LIST_VIEW,
+  quietList,
+  rowMeta,
   sortShort,
 } from "../listViewModel";
 
@@ -66,6 +69,31 @@ describe("parseListView", () => {
     expect(parseListView({ props: ["a", "b", "c", "d", "e", "f", "g"] }).props).toEqual(["a", "b", "c", "d", "e", "f"]);
     expect(parseListView({ props: "due" }).props).toEqual([]);
     expect(parseListView({ props: ["due"] }, "kb").props).toEqual([]);
+  });
+
+  it("starts a quiet list (Serenity) on name, preview and time, and keeps what the person chose", () => {
+    expect(quietList("serenity", false)).toBe(true);
+    // At the phone's width (700 px and under, a narrow desktop window too) the column is main's.
+    expect(quietList("serenity", true)).toBe(false);
+    for (const p of ["graphite", "noam", "paper-ink", null]) for (const phone of [false, true]) expect(quietList(p, phone)).toBe(false);
+    expect(parseListView(null, "all", true)).toEqual(QUIET_LIST_VIEW);
+    expect(QUIET_LIST_VIEW.show).toEqual({ tags: false, status: false, preview: true, owner: false });
+    expect(defaultListView("type", false)).toEqual(DEFAULT_LIST_VIEW);
+    // The knowledge base list was already calm, and keeps its sections.
+    expect(defaultListView("kb", true)).toEqual(KB_LIST_VIEW);
+    // A view the person changed keeps every switch they saved, whatever the theme.
+    const saved = { group: "none", sort: "updated", show: { tags: true, status: true, preview: true, owner: true }, props: ["due"] };
+    expect(parseListView(saved, "all", true)).toEqual(saved);
+    // A switch the saved view never named takes the quiet default.
+    expect(parseListView({ show: { tags: true } }, "all", true).show).toEqual({ tags: true, status: false, preview: true, owner: false });
+  });
+
+  it("puts the time beside the name in a quiet row, and keeps the owner under it", () => {
+    expect(rowMeta("2h ago", "Priya Nair", true)).toEqual({ top: "2h ago", foot: "Priya Nair" });
+    expect(rowMeta("2h ago", null, true)).toEqual({ top: "2h ago", foot: "" });
+    expect(rowMeta("", null, true)).toEqual({ top: null, foot: "" });
+    expect(rowMeta("2h ago", "Priya Nair", false)).toEqual({ top: null, foot: "2h ago · Priya Nair" });
+    expect(rowMeta("2h ago", null, false)).toEqual({ top: null, foot: "2h ago" });
   });
 
   it("names its storage key per workspace and list, and its sort", () => {
@@ -278,6 +306,9 @@ describe("the knowledge base list", () => {
     expect(longTitle("Meeting notes")).toBe(true);
     expect(longTitle("All notes")).toBe(false);
     expect(longTitle("  Policies  ")).toBe(false);
+    // Serenity's wider face: "All notes" takes the room too, "Policies" still fits beside its sort.
+    expect(longTitle("All notes", true)).toBe(true);
+    expect(longTitle("Policies", true)).toBe(false);
   });
 
   it("says how the list is arranged", () => {

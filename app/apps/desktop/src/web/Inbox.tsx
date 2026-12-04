@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { ApiClient } from "../lib/api";
 import type { NeedsReviewItem, ToSortItem, ToSortList } from "../lib/reviewTypes";
 import { toast } from "../lib/toast";
@@ -11,7 +11,10 @@ import {
   INBOX_TABS,
   inboxCounts,
   inboxRows,
+  inboxTabStep,
   loadErrorText,
+  quietReason,
+  quietRowTitle,
   reviewByLine,
   reviewStrip,
   reviewSummary,
@@ -29,11 +32,17 @@ import {
 } from "./inboxModel";
 import { reviewErrorText, SNOOZE_DAYS } from "./reviewModel";
 import { inboxRenamed } from "./renameReviewModel";
+import { useQuietList } from "./NoteListColumn";
 
 // The Inbox (picked option A): one list in the middle column with three chips.
 // "To sort" is this person's new pages with no type, each with a suggested
 // type and one click to file it. "To approve" is what waits on their approval
 // or their check. The page itself opens beside the list.
+
+/** Publish takes the focus when its question opens, so an Enter still held from opening it must not confirm it. */
+function ignoreHeldEnter(e: KeyboardEvent) {
+  if (e.repeat && e.key === "Enter") e.preventDefault();
+}
 
 function withoutHidden(list: ToSortList, hidden: Map<string, number>): ToSortList {
   const now = Date.now();
@@ -128,6 +137,8 @@ const HIDE_MS = 15_000;
 const EMPTY_SORT: ToSortItem[] = [];
 const EMPTY_REVIEW: NeedsReviewItem[] = [];
 
+type RowMenuProps = { label: string; className: string; wrapClassName?: string; content: ReactNode; items: readonly MenuEntry[] };
+
 export function InboxColumn({
   api,
   sort,
@@ -163,10 +174,15 @@ export function InboxColumn({
   onFiled: (docId: string) => void;
   onApproved: (docId: string) => void;
 }) {
+  const quiet = useQuietList();
+  const panelId = useId();
   const [tab, setTab] = useState<InboxTab>("all");
   /** The row whose "Approve and publish" is asking to be confirmed. */
   const [confirming, setConfirming] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // The quiet row and the plain row are different markup, so crossing 700 px redraws the list. An open
+  // "Publish this version?" would come back with Publish focused, so the crossing closes it instead.
+  useEffect(() => setConfirming(null), [quiet]);
   const inFlight = useRef(false);
   const now = Date.now();
 
@@ -251,9 +267,27 @@ export function InboxColumn({
       reloadFeed();
     });
 
+  // The quiet column (Serenity) says on the row's one reason line what the strip's words said, so
+  // its strip is the actions alone (the "Publish this version?" question excepted).
+  const stripWords = (words: ReactNode) => (quiet ? null : words);
+  // A hovered row's actions are drawn over the end of its reason line, so they take as little of it as
+  // they can (review round 2): its main action, and a "⋯" standing for the action beside it (the same
+  // menu). "Open" goes there, since the whole row opens the page. The selected row and touch keep every word.
+  const secondary = quiet ? "is-secondary" : "";
+  // The quiet row's main action is sapphire. Off the quiet column every button is main's.
+  const isMain = quiet ? " is-main" : "";
+  // A row's menus are main's `MenuButton`; off the quiet column, main's call exactly (no `wrapClassName`, which
+  // only the quiet column's hover overlay uses, and no "⋯").
+  const rowMenu = (menu: RowMenuProps) => (
+    <MenuButton {...menu} wrapClassName={quiet ? menu.wrapClassName : undefined} menuClassName="web-inbox-menu" />
+  );
+  const more = (label: string, items: readonly MenuEntry[]) =>
+    quiet && rowMenu({ label, wrapClassName: "is-more", className: "web-btn web-inbox-btn web-inbox-more", content: ICON.more, items });
+
   const sortStrip = (item: ToSortItem) => {
     const words = suggestionWords(item.suggestion);
     const off = busy !== null;
+    const name = rowTitle({ kind: "sort", key: "", item });
     const menu: MenuEntry[] = [
       ...typeChoices(types, item.suggestion?.type ?? null).map((t) => ({
         key: `type:${t}`,
@@ -266,26 +300,29 @@ export function InboxColumn({
     ];
     return (
       <div className="web-inbox-strip" data-strip="sort">
-        {words ? (
-          <span className="web-inbox-strip-text" title={suggestionWhy(item.suggestion!)}>
-            {words.lead} <strong>{words.type}</strong>
-          </span>
-        ) : (
-          <span className="web-inbox-strip-text is-quiet">No type yet</span>
+        {stripWords(
+          words ? (
+            <span className="web-inbox-strip-text" title={suggestionWhy(item.suggestion!)}>
+              {words.lead} <strong>{words.type}</strong>
+            </span>
+          ) : (
+            <span className="web-inbox-strip-text is-quiet">No type yet</span>
+          ),
         )}
         <span className="web-inbox-strip-actions">
-          <MenuButton
-            label={words ? `Change the type for ${rowTitle({ kind: "sort", key: "", item })}` : `Choose a type for ${rowTitle({ kind: "sort", key: "", item })}`}
-            className="web-btn web-inbox-btn"
-            menuClassName="web-inbox-menu"
-            content={words ? "Change" : "Choose type"}
-            items={menu}
-          />
+          {rowMenu({
+            label: words ? `Change the type for ${name}` : `Choose a type for ${name}`,
+            className: `web-btn web-inbox-btn${words ? "" : isMain}`,
+            wrapClassName: words ? secondary : "",
+            content: words ? "Change" : "Choose type",
+            items: menu,
+          })}
           {words && (
-            <button type="button" className="web-btn primary-soft web-inbox-btn" disabled={off} onClick={() => void file(item, item.suggestion!.type)}>
+            <button type="button" className={`web-btn primary-soft web-inbox-btn${isMain}`} disabled={off} onClick={() => void file(item, item.suggestion!.type)}>
               File it
             </button>
           )}
+          {words && more(`Change the type for ${name}`, menu)}
         </span>
       </div>
     );
@@ -308,7 +345,7 @@ export function InboxColumn({
               <button type="button" className="web-btn web-inbox-btn" disabled={off} onClick={() => setConfirming(null)}>
                 Cancel
               </button>
-              <button type="button" className="web-btn primary-soft web-inbox-btn" disabled={off} autoFocus onClick={() => void approve(item)}>
+              <button type="button" className={`web-btn primary-soft web-inbox-btn${isMain}`} disabled={off} autoFocus onKeyDown={ignoreHeldEnter} onClick={() => void approve(item)}>
                 Publish
               </button>
             </span>
@@ -317,18 +354,26 @@ export function InboxColumn({
       }
       return (
         <div className="web-inbox-strip is-waiting" data-strip="waiting">
-          <span className="web-inbox-strip-text">
-            <span className="web-inbox-dot" aria-hidden="true" />
-            Waiting on you
-          </span>
+          {stripWords(
+            <span className="web-inbox-strip-text">
+              <span className="web-inbox-dot" aria-hidden="true" />
+              Waiting on you
+            </span>,
+          )}
           <span className="web-inbox-strip-actions">
-            {open}
+            {quiet ? (
+              <button type="button" className="web-btn web-inbox-btn is-secondary" onClick={() => onOpen(item)}>
+                Open
+              </button>
+            ) : (
+              open
+            )}
             {strip.stillAccurate ? (
-              <button type="button" className="web-btn primary-soft web-inbox-btn" disabled={off} onClick={() => void check(item, { action: "still_accurate" })}>
+              <button type="button" className={`web-btn primary-soft web-inbox-btn${isMain}`} disabled={off} onClick={() => void check(item, { action: "still_accurate" })}>
                 Still accurate
               </button>
             ) : (
-              <button type="button" className="web-btn primary-soft web-inbox-btn" disabled={off} onClick={() => setConfirming(item.docId)}>
+              <button type="button" className={`web-btn primary-soft web-inbox-btn${isMain}`} disabled={off} onClick={() => setConfirming(item.docId)}>
                 Approve and publish
               </button>
             )}
@@ -339,45 +384,77 @@ export function InboxColumn({
     if (strip.kind === "in_review") {
       return (
         <div className="web-inbox-strip" data-strip="in_review">
-          <span className="web-inbox-strip-text">
-            <span className="web-review-pill is-in_review">In review</span>
-          </span>
+          {stripWords(
+            <span className="web-inbox-strip-text">
+              <span className="web-review-pill is-in_review">In review</span>
+            </span>,
+          )}
           <span className="web-inbox-strip-actions">{open}</span>
         </div>
       );
     }
+    const name = rowTitle({ kind: "review", key: "", item });
+    const snoozeItems: MenuEntry[] = SNOOZE_DAYS.map((d) => ({
+      key: `snooze:${d}`,
+      label: `Snooze ${d} days`,
+      disabled: off,
+      onSelect: () => void check(item, { action: "snooze", days: d }),
+    }));
     return (
       <div className="web-inbox-strip" data-strip="check">
-        <span className="web-inbox-strip-text">
-          <span className={`web-review-pill is-${strip.pill.tone}`}>{strip.pill.label}</span>
-        </span>
+        {stripWords(
+          <span className="web-inbox-strip-text">
+            <span className={`web-review-pill is-${strip.pill.tone}`}>{strip.pill.label}</span>
+          </span>,
+        )}
         <span className="web-inbox-strip-actions">
-          <MenuButton
-            label={`Snooze ${rowTitle({ kind: "review", key: "", item })}`}
-            className="web-btn web-inbox-btn"
-            menuClassName="web-inbox-menu"
-            content={
+          {rowMenu({
+            label: `Snooze ${name}`,
+            className: "web-btn web-inbox-btn",
+            wrapClassName: secondary,
+            content: (
               <>
                 Snooze
                 <span className="web-inbox-caret">{ICON.caret}</span>
               </>
-            }
-            items={SNOOZE_DAYS.map((d) => ({
-              key: `snooze:${d}`,
-              label: `Snooze ${d} days`,
-              disabled: off,
-              onSelect: () => void check(item, { action: "snooze", days: d }),
-            }))}
-          />
-          <button type="button" className="web-btn primary-soft web-inbox-btn" disabled={off} onClick={() => void check(item, { action: "still_accurate" })}>
+            ),
+            items: snoozeItems,
+          })}
+          <button type="button" className={`web-btn primary-soft web-inbox-btn${isMain}`} disabled={off} onClick={() => void check(item, { action: "still_accurate" })}>
             Still accurate
           </button>
+          {more(`Snooze ${name}`, snoozeItems)}
         </span>
       </div>
     );
   };
 
+  /** A quiet row: name and time, one reason line, then its actions (shown on the row in hand). */
+  const quietRow = (r: InboxRow) => {
+    const id = rowDocId(r);
+    const on = selectedDocId === id;
+    // The row keeps its actions in view while it asks to confirm or works, wherever the pointer went.
+    const held = confirming === id || busy === id;
+    return (
+      <li key={r.key} className={`web-inbox-row${on ? " is-selected" : ""}${held ? " is-held" : ""}${busy === id ? " is-busy" : ""}`} data-kind={r.kind}>
+        <button type="button" className="web-inbox-open" aria-current={on ? "true" : undefined} title={quietRowTitle(r, now)} onClick={() => onOpen(r.item)}>
+          <span className="web-inbox-top">
+            <span className="web-inbox-name">{rowTitle(r)}</span>
+            <span className="web-inbox-when">{rowWhen(r, now)}</span>
+          </span>
+          <span className="web-inbox-reason">
+            {quietReason(r, now).map((p, i) =>
+              p.strong ? <strong key={i}>{p.text}</strong> : p.struck ? <s key={i}>{p.text}</s> : <span key={i}>{p.text}</span>,
+            )}
+          </span>
+        </button>
+        {r.kind === "sort" ? sortStrip(r.item) : reviewStripOf(r.item)}
+      </li>
+    );
+  };
+
   const row = (r: InboxRow) => {
+    if (quiet) return quietRow(r);
     const on = selectedDocId === rowDocId(r);
     const title = rowTitle(r);
     const summary = r.kind === "sort" ? r.item.excerpt : reviewSummary(r.item, now);
@@ -425,6 +502,72 @@ export function InboxColumn({
 
   const truncated = (sort.status === "ready" && sort.truncated && tab !== "approve") || (feed.status === "ready" && feed.truncated && tab !== "sort");
 
+  const body = loading ? (
+    <p className="web-list-quiet">Loading…</p>
+  ) : rows.length === 0 ? (
+    <p className="web-list-quiet" role={loadError ? "alert" : undefined}>
+      {loadError ?? emptyText(tab, counts)}
+    </p>
+  ) : (
+    <ul className="web-list web-inbox-rows">
+      {rows.map(row)}
+      {loadError && (
+        <li className="web-list-quiet" role="alert">
+          {loadError}
+        </li>
+      )}
+      {truncated && <li className="web-list-quiet">Showing the first {rows.length}. Clear some to see the rest.</li>}
+    </ul>
+  );
+
+  const pickTab = (t: InboxTab) => {
+    setTab(t);
+    setConfirming(null);
+  };
+  // The quiet column's tabs: one stop for Tab, the arrow keys move between them (and show that tab).
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+  const onTabKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const next = inboxTabStep(tab, e.key);
+    if (!next) return;
+    e.preventDefault();
+    pickTab(next);
+    tabsRef.current?.querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus();
+  };
+  const tabs = quiet ? (
+    <div ref={tabsRef} className="web-inbox-tabs" role="tablist" aria-label="Show" onKeyDown={onTabKey}>
+      {INBOX_TABS.map((t) => (
+        <button
+          key={t.tab}
+          type="button"
+          role="tab"
+          id={`${panelId}-${t.tab}`}
+          data-tab={t.tab}
+          aria-selected={tab === t.tab}
+          aria-controls={panelId}
+          tabIndex={tab === t.tab ? 0 : -1}
+          className={`web-review-chip web-inbox-tab${tab === t.tab ? " is-active" : ""}`}
+          onClick={() => pickTab(t.tab)}
+        >
+          {t.label} {!loading && <span className="web-inbox-tab-count">{counts[t.tab]}</span>}
+        </button>
+      ))}
+    </div>
+  ) : (
+    <div className="web-review-chips web-inbox-chips" role="group" aria-label="Show">
+      {INBOX_TABS.map((t) => (
+        <button
+          key={t.tab}
+          type="button"
+          aria-pressed={tab === t.tab}
+          className={`web-review-chip${tab === t.tab ? " is-active" : ""}`}
+          onClick={() => pickTab(t.tab)}
+        >
+          {t.label} {!loading && <span>{counts[t.tab]}</span>}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <section className="web-list-col web-inbox-col" aria-label="Inbox">
       <header className="web-list-head">
@@ -453,38 +596,13 @@ export function InboxColumn({
           </span>
         )}
       </header>
-      <div className="web-review-chips web-inbox-chips" role="group" aria-label="Show">
-        {INBOX_TABS.map((t) => (
-          <button
-            key={t.tab}
-            type="button"
-            aria-pressed={tab === t.tab}
-            className={`web-review-chip${tab === t.tab ? " is-active" : ""}`}
-            onClick={() => {
-              setTab(t.tab);
-              setConfirming(null);
-            }}
-          >
-            {t.label} {!loading && <span>{counts[t.tab]}</span>}
-          </button>
-        ))}
-      </div>
-      {loading ? (
-        <p className="web-list-quiet">Loading…</p>
-      ) : rows.length === 0 ? (
-        <p className="web-list-quiet" role={loadError ? "alert" : undefined}>
-          {loadError ?? emptyText(tab, counts)}
-        </p>
+      {tabs}
+      {quiet ? (
+        <div className="web-inbox-panel" id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${tab}`}>
+          {body}
+        </div>
       ) : (
-        <ul className="web-list web-inbox-rows">
-          {rows.map(row)}
-          {loadError && (
-            <li className="web-list-quiet" role="alert">
-              {loadError}
-            </li>
-          )}
-          {truncated && <li className="web-list-quiet">Showing the first {rows.length}. Clear some to see the rest.</li>}
-        </ul>
+        body
       )}
     </section>
   );

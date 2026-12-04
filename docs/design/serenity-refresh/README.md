@@ -463,6 +463,271 @@ The other states' chips:
 What differs from the board, besides the rows above: the demo's own page (a cover, other headings, other people)
 and the sidebar's demo sections.
 
+## Quiet list (PR 3b)
+
+The owner picked **option 2 "Quiet column"** for the desktop, keeping the row icons (the board is under "Picked
+for later PRs" below). This PR builds the desktop's.
+
+**Phones: the look and layout are `main`'s in this PR; the Inbox sheet (option 3) is the next PR.** The one behaviour that differs from `main` there, and in every other theme, is the held-Enter guard on Publish (see "The one change outside Serenity's desktop column").
+
+The quiet column is drawn in Serenity, wider than 700 px. At 700 px and under, the width the app already treats as a
+phone, the Inbox and every page list are `main`'s, element for element. That includes a narrow desktop window used
+with a mouse: under 701 px it gets `main`'s look too. Every other colour theme draws them as on `main` at every
+width. The browser run proves both against a build of `main` (computed styles and boxes, below).
+
+Where it lives. The switch is one width rule, in one place for each layer. For CSS, the whole quiet look is a single
+`@media (min-width: 701px)` block at the end of `web.css`, scoped to `[data-theme-preset="serenity"]`. For React, it
+is `listViewModel.ts quietList(preset, phone)`, read through `NoteListColumn.tsx useQuietList`, with `phone` from the
+app's own `sidebarRail.ts useRailPhone` (`(max-width: 700px)`, the query `main`'s Inbox and list layout already
+switches on). The decisions are pure and tested, in `inboxModel.ts` (`quietReason`, `quietRowTitle`, `daysAgo`,
+`inboxTabStep`) and `listViewModel.ts` (`quietList`, `QUIET_LIST_VIEW`, `rowMeta`, and `longTitle`'s quiet
+threshold). `Inbox.tsx` draws the quiet row and the tabs, `NoteListColumn.tsx` the quiet page row. Off the quiet
+column both draw `main`'s markup unchanged, with the same `MenuButton` calls and classes.
+
+### Decisions on gaps (the builder's calls, recorded here)
+
+- **The line is 701 px, not 700** (review round 8). The app treats 700 px as a phone (`max-width: 700px`): at 700
+  `main`'s sidebar is already a sheet and its Inbox takes the screen. A quiet column at exactly 700 would sit inside
+  that phone layout, so the quiet column starts at 701 and 700 gets `main`'s look.
+- **Crossing the line redraws the column.** A row menu left open closes when the window crosses 700 px either way,
+  because its row is drawn anew. Nothing stays hovered or inert.
+- **What they said goes on the reason line.** The board shows "Priya Shah sent this for approval" in the row and the
+  message only in the banner above the page, which is not built. So the message follows the sentence on the same
+  line ("…sent this for approval: “Raised the meal limit…”"), cut with an ellipsis, rather than vanish.
+- **A page waiting on someone else says so.** "Waiting on you" and its dot are gone, as drawn: a row whose request
+  waits on you names who sent it, and one waiting on someone else reads "**In review** · Priya Nair sent this for
+  approval", with Open as its only action.
+- **What the old row said is in its tooltip**: a page to sort's first words, and a page due a check's reasons, team
+  and rule ("HR · Approval steps").
+- **Tags, status and owner start off** in Serenity's page lists, so a row is name, preview and time as drawn. View
+  turns each on, and a list whose view was ever changed (on this device) keeps what it saved. The knowledge base
+  list already started this way. Under 701 px a list nobody changed starts as `main`'s does. One line to change
+  back: `QUIET_LIST_VIEW` in `listViewModel.ts`.
+- **The tabs are real tabs**: a tablist, one Tab stop, the arrow keys, Home and End move between them and show that
+  tab (the chips were toggle buttons, and still are in every other theme and under 701 px).
+- **Actions show on the row in hand, and nothing moves under the pointer** (review round 1). The selected row draws
+  them under its line, as the board does; it is taller for as long as its page is open. A hovered row, or one holding
+  keyboard focus (Tab from its name goes into them) or confirming, draws them over the right end of its reason line,
+  on its own opaque fill with a short fade, at its own height. The first build grew a hovered row as the board draws
+  it, and the row collapsing as the pointer left it slid another row's File it under the pointer: a click meant to
+  open a page filed one. The fade lets clicks through to the row; only the words take them. On touch wider than
+  700 px (a tablet: `hover: none` or a coarse pointer) every row shows them, under its line.
+- **A hovered row shows its main action and a "⋯"** (review round 2). Drawn over the reason line, both words cut a
+  304 px approval line to 99 px ("Marcus Reed sent thi…"). Now the overlay is the blue action alone plus a "⋯" that
+  stands for the action beside it (Change's menu, Snooze's menu), and "Open" is left out, since the whole row opens
+  the page. The widest overlay, "Approve and publish", leaves **194 px** of a 341 px reason line clear in the Inbox's
+  380 px column and **154 px** of 301 in a 340 px one (the run fails under 190 and 150). The selected row and touch
+  still draw every word.
+- **The time words are the app's own** ("12m ago", "yesterday", "Nov 2"), not the board's "12m".
+- **A narrower title fits**: Serenity's Inter is wider, and in the 340 px column "All notes" was cut to "All no…" on
+  `main`. A list name of 9 characters or more now gives the sort its icon alone in a narrow column (12 in the other
+  themes). The sort's name stays in its label and tooltip.
+- **A row's menus open into the column** (Change, Choose type, Snooze): leftwards from a hovered row's actions,
+  which end at its right edge, and rightwards from the selected row's, which start at its left. The menus are the
+  shared `MenuButton`, exactly as on `main`; `WebChrome.tsx`, `RowMenu.tsx` and `rowMenuModel.ts` are `main`'s files.
+- **The list's header keeps the app's 44 px**, the height of the page's top bar beside it, so the two hairlines line
+  up. The board draws its top bars at 47 px and its list headers taller still (All notes 55 px), so its list name sits
+  5 to 7 px lower. Matching that would break the line with the top bar on every list, so it is listed, not matched.
+- **The header's name stays 15 px**, the app's size in every theme; the board's measures about 16. At 16 px an
+  8-letter type ("Policies", "Projects", "Meetings") beside the sort's words, search, View, "+" and × in a 340 px
+  column is expected to crowd (worked out from the widths, not tried in a browser).
+- **The Inbox column stays 380 px**, its width on `main` in every theme; the board draws 340. All notes is 340 on
+  both.
+- **The proof pages look like the board's.** The side by side opens "Acceptable use of AI tools" beside the Inbox
+  (no cover, waiting for approval); the checks that follow go back to "Expense reimbursement". The toasts the earlier
+  actions leave are dismissed before the All notes picture.
+- **Two colours were adjusted for contrast**: the quiet words (time, a group heading, an old name) are a grey
+  between the tertiary and secondary text colours, as the Ask pill's placeholder is (the tertiary grey was 4.0:1 in
+  dark on the selected row). The list's Status pills, when switched on, take the palette's state colours (PR 3a's);
+  the shared "Stale" ochre was 4.2:1.
+
+### The one change outside Serenity's desktop column
+
+Everything at 700 px and under, and every other theme, is as on `main`, with one deliberate exception that applies
+in every theme and at every width, because it stops an accidental publish:
+
+- **A held Enter never confirms "Publish this version?".** Publish takes the focus when its question opens, so on
+  `main` holding Enter on "Approve and publish" opens the question and confirms it on the first key repeat. Here the
+  Publish button ignores a repeated Enter (`Inbox.tsx ignoreHeldEnter`): the question opens and waits for a fresh
+  press. Tab, Space, a click and a second Enter after release behave as on `main` (review rounds 10 to 13).
+- In Serenity only, crossing 700 px with the question open closes it (the column is redrawn as the other look), so
+  it never comes back with Publish focused.
+
+### Known gaps (on `main` too, not this PR)
+
+Left for their own fixes, since `main` behaves the same:
+
+- A double click on "Approve and publish" confirms it ("Publish this version?" then Publish) within about 9 ms: the
+  second click lands on Publish.
+- A held Enter repeats into a menu it has just opened and chooses its first item.
+- From 900 px down to 701, with a page open beside the Inbox, the page's top bar runs past the right edge: the access
+  button, page width and ⋯, and at 720 px and under the helpful thumbs too. The shared layout check finds the same
+  buttons on a build of `main`. The quiet column itself fits at every width.
+- At 701 px on `/review` the page column beside the Inbox is 84 px wide, so "Pick a page on the left to read it
+  here." wraps one word to a line, as on `main` (the 701 picture below shows it).
+
+### Parity list
+
+Every element of the board and every spacing between them, gone over twice (review round 2): by eye on the side by
+side, then measured off the pixels of the board and of the built screenshots (all in CSS px; the board is 2x).
+Where a spacing was cheap to match it was matched, and the browser run now pins it ("…sit where the board draws
+them"); the rest is listed with its reason. Under 701 px nothing is drawn from the board: the phone's board (option
+3) is the next PR.
+
+Option 2, the Inbox (a page selected, a row hovered):
+
+| Element of the board | State |
+|---|---|
+| The window, its traffic lights and the sidebar | Not this PR (the sidebar is PR 1's: 236 px wide where the board's is 223, with the space card, Types, Filters, Starred, Automations and Agents). |
+| The list on the page's paper, no cards, no avatars | Built: the strips' dashed boxes and tints are gone, as are the agent chip and the state pills on the rows. |
+| The column, 340 px | Changed: 380 px, the Inbox's width on `main` (see Decisions). |
+| "Inbox 5", its name 20 px in | Built: 20 px. Changed: 15 px type where the board's is about 16, and 5 px higher, since the header is the app's 44 px top bar height (the board's 47); see Decisions. |
+| Sliders icon in the Inbox header | Not built: the Inbox has no View menu, so the icon would open nothing. |
+| (Not on the board) × in the header | Kept: it puts the list back while a page is open beside it, as on `main`. |
+| Tabs "All 5 · To sort 2 · To approve 3", the chosen one underlined | Built: words 20 px in and 18 px apart (the 20 matched this round: a later rule had left them at 18), in the secondary colour, the chosen one ink at weight 600 with a 2 px ink underline under its words, counts in the tertiary grey. The header has no hairline; the tabs do. The underline paints 2 px, read off the screenshot (review round 3: it painted 1, the tabs' scrolling row clipping the half laid over its hairline; it now sits on the hairline, as drawn), 3 px higher than the board's, with the header. |
+| Rows: words 20 px in, the time 18 px from the right | Built (the board's are 19.5 and 18). |
+| A row 62 px tall with its hairline | Built: 63. Its reason line starts 1.5 px further under the name (the app's line height). |
+| Row: name, time on the right | Built (the app's own time words, see Decisions). |
+| "**Priya Shah** sent this for approval" | Built, the name in ink at weight 500. Changed: what they said follows on the line. |
+| "Looks like a **Meeting** · You" | Built. |
+| "No type yet · Docs helper via MCP" | Built, the agent in plain words. |
+| "**Overdue** · last checked 200 days ago" | Built, from the last approval or "Still accurate". A page never checked says its first reason instead ("**Not approved** · it's in a managed space and hasn't been approved yet"). |
+| Hairlines between rows | Built. |
+| Selected row: soft fill, dark left edge, 87 px tall | Built: ink at 6%, a 2 px ink edge (light ink in dark), 87 px (matched this round: its 22 px buttons made it 95; they now overlap the row's padding instead of pushing it). |
+| Its actions, "Open" and "Approve and publish" in blue | Built as words under its line, the main one sapphire (`--verified-ink`), the other ink. |
+| Hovered row (Q4 planning sync): a soft fill, the row grown to 87 px, "Change · File it" under its line | Changed: the soft fill, at the row's own 62 px, and "File it" with a "⋯" for Change over the right end of its reason line. Growing the row moved the list under the pointer (review round 1) and both words hid the reason (review round 2); see Decisions. |
+| The other rows on hover: "Choose type"; "Snooze · Still accurate" | Changed the same way: "Choose type" alone (it is the main action), "Still accurate" with a "⋯" for Snooze's 7, 14 and 30 day menu. The selected row and touch draw "Snooze" with its caret, as the board does. |
+| The opened page's top bar ("HR / Policies / Field Travel…", Share, ⋯), 47 px | Not this PR: the app's 44 px top bar (the path, the star, the helpful thumbs, the people, the access button, page width, ⋯) and its tool rail at the right edge. |
+| Above the opened page: "Priya Shah sent this for approval · View changes · Approve and publish" | **Not built, owner's decision**: no banner on the opened page. |
+| The opened page: title, byline ("By Elena Vance · In review · Last verified…") and text | Not this PR (PR 3a's byline: the author's avatar, In review as a chip with a shield). The side by side opens a page without a cover, as the board's; it shows its type's icon, its properties row and its own text. |
+| (Not on the board) the Ask mascot at the bottom right of the page | Not this PR (PR 2's floating Ask). |
+| (Not on the board) "Publish this version?" | Built as words: the question in ink, Cancel, then Publish in sapphire. It asks first as before. |
+| (Not on the board) Change's, Choose type's and Snooze's menus | Serenity's glass menu, as the View menu and the row menu are (PR 1's Glass setting), so the rows show faintly through it. |
+
+Option 2, All notes:
+
+| Element of the board | State |
+|---|---|
+| The column, 340 px | Built: 340. |
+| "All notes 48", its name 20 px in, a 55 px header | Built: 20 px. Changed: 15 px type, and a 44 px header with its name 7 px higher (see Decisions). |
+| The header's sliders icon | Changed: the header keeps sort (its icon alone, the name being long), search, View, "+" and ×, unchanged. The whole name shows. |
+| Row: name and time on one line, one preview line, 62 px with its hairline | Built: 62 to 63 px. The preview is one line cut with an ellipsis. |
+| No row icons | Changed, owner's pick: the row icons stay, so the name and the preview under it start 24 px further in. |
+| Selected row: soft fill, dark left edge; hairlines | Built, as in the Inbox. |
+| (Not on the board) the blue shield on a verified page | Kept, right after the name. |
+| (Not on the board) tags, status, owner, page properties | Off at first; View shows them (on the line under the preview, the owner on the right). Status in Serenity's state colours. |
+| A type's list, a filter's, My notes, the knowledge base list | Built the same way (the knowledge base list keeps its sections). |
+| The page beside it | Content: the list's second page, "Weekly digest W48" in the demo; the board's is made up. |
+
+### Contrast
+
+Text at 4.5:1 and icons at 3:1, measured against what is drawn behind each (every ancestor's background composited,
+the hovered and selected fills included), light and dark, at the default glass and at Clear (the column is opaque
+paper, so Clear changes only what is around it). The lowest ratios the browser run measured
+(`web-e2e-list-serenity.mjs`):
+
+| Where (lowest text / lowest icon) | Light | Dark |
+|---|---|---|
+| The Inbox beside a page, a selected and a hovered row (the confirm step too; the hovered row's "⋯" is the lowest icon) | 4.72 / 7.72:1 | 4.69 / 8.08:1 |
+| …at Clear glass | 4.72 / 7.72:1 | 4.69 / 8.08:1 |
+| All notes, a selected and a hovered row | 5.53 / 4.20:1 | 4.69 / 4.88:1 |
+| …at Clear glass | 5.53 / 4.33:1 | 4.69 / 5.09:1 |
+| Policies with tags, status and owner switched on | 4.65 / 4.32:1 | 4.69 / 5.06:1 |
+| The knowledge base list and its section headings | 5.53 / 4.21:1 | 4.69 / 4.85:1 |
+
+Lowest over the whole run: **text 4.65:1 light, 4.69:1 dark; icons 4.20:1 light, 4.85:1 dark**, the rows' own type
+colours (the outline icons), which this PR does not change.
+
+### Proof (built, demo workspace, headless Chromium at 2x)
+
+`app/apps/desktop/scripts/web-e2e-list-serenity.mjs` (175 checks, the layout check clean before every
+screenshot). With `WEB_E2E_MAIN_WEB` pointing at a web build of `main`, it serves that build from a second server on
+the same database and compares, element by element (tag, ARIA, words, box and the computed styles that make a look),
+both windows on one frozen clock so a relative time reads the same in each:
+
+- Graphite and Paper & Ink, light, each at 1280 and 390: the Inbox on `/review`, the whole `/review` screen and All
+  notes, plus at 1280 the Inbox beside an open page and at 390 the Inbox after the sidebar's Inbox over a page.
+- **Serenity at 390 × 844 with touch and at 699 px with a mouse, light and dark**: the Inbox on `/review`, the whole
+  `/review` screen, the Inbox once a row is tapped (its page covers it) and again from the sidebar, All notes, a
+  type's list (Policies) and the knowledge base list. All 13,556 elements match. Then, on a running clock, the same
+  steps on both builds: Escape in a row's menu gives focus back to its button; a pick from Choose type's menu and
+  File it each send the same request and show the same toast (the browser answers those writes, so the data stays
+  as the rest of the run needs it).
+
+The desktop checks, at 1280 (and a 340 px column where it says): the rows' shape and words; no row shows its actions
+until it is in hand; the pointer moved down the rows (at each row's name, middle and the right end of its line) with
+every row's top held, then a click on the next row's name opening it and filing nothing; the overlay's place, its
+main action and "⋯" only, and how much of the reason a hover leaves clear (floors of 190 and 150 px); Tab from a
+row's name into its actions; the tabs walked with the arrow keys; the open row's fill and edge, and where the board
+draws each thing; the chosen tab's underline read off the screenshot's pixels, 2 px, light and dark; "Approve and
+publish" asking first and Cancel publishing nothing; File it, Change, Leave it without a type, Snooze, Still accurate
+and Publish doing what they did, checked in the database; a row's menu closing on Tab and leaving nothing inert; each
+list's header naming that list; the page lists quiet with View still switching tags, status, owner and properties
+on; contrast as above.
+
+**The 700 px line** (review round 8): with a page open the Inbox is the 380 px quiet column at 1280, 1024 and 701 and
+`main`'s at 700 and 699, going down and back up, with the column fitting and only the open row showing its actions;
+on `/review` the whole screen passes the layout check at 701 (quiet) and 700 (`main`'s). A row hovered at 1280, the
+window narrowed to 699 and widened again: `main`'s Inbox, then the quiet one with no row left showing its actions. A
+row's menu opened at 1280 then narrowed to 699, and one opened at 699 then widened to 1280: at most one menu, on
+screen, and none left open; nothing inert.
+
+Every wait is on state (the list's own read and its first row, a tab's rows, the marked row), not on time. Before it
+starts, the run waits until the shared Postgres has room for it (about 60 connections with main's build compared, 35
+without) and refuses to run against a server already on its ports; it stops main's server once that comparison is
+done, and on every way out, a pass, a failure or a signal, it waits for its servers to exit and ends its own pool.
+Review rounds 2 to 7 also checked a phone layout built for this PR (the Inbox sheet and phone row menus). In round 8
+the phone work left this PR for its own (the remote branch `feat/serenity-quiet-list-phone` keeps it), and its checks
+went with it. `web-e2e-inbox.mjs` and `web-e2e-review.mjs` run in Graphite, since they prove option A's look (soft
+chips, the strips and their words, buttons always shown), which every theme but Serenity draws; this run repeats their
+actions in Serenity. `web-e2e-list-header.mjs` and `web-e2e-sidebar-v2.mjs` set the row switches they read instead of
+assuming they start on.
+
+Side by side with the picked board, whole screen:
+
+![Option 2 beside the built Inbox and All notes, 1280 light](./proof/sxs-list-pr3b-1280-light.png)
+
+| | Light | Dark |
+|---|---|---|
+| Inbox, 1280 | ![](./proof/list-inbox-1280-light.png) | ![](./proof/list-inbox-1280-dark.png) |
+| All notes, 1280 | ![](./proof/list-allnotes-1280-light.png) | ![](./proof/list-allnotes-1280-dark.png) |
+| View switched on, 1280 | ![](./proof/list-view-on-1280-light.png) | ![](./proof/list-view-on-1280-dark.png) |
+
+The confirm step, and Change's menu opening into the column:
+
+| Publish this version? | Change |
+|---|---|
+| ![](./proof/list-inbox-confirm-1280-light.png) | ![](./proof/list-inbox-change-menu-1280-light.png) |
+
+A type's list and the knowledge base list:
+
+| A type | The knowledge base |
+|---|---|
+| ![](./proof/list-type-1280-light.png) | ![](./proof/list-kb-1280-light.png) |
+
+At the line: 701 px draws the quiet column, 700 px `main`'s Inbox:
+
+| 701 px | 700 px |
+|---|---|
+| ![](./proof/list-inbox-701-light.png) | ![](./proof/list-inbox-700-light.png) |
+
+Serenity at 390, `main`'s build beside this branch's (the run finds them element for element the same):
+
+![Serenity at 390, main and this branch](./proof/sxs-serenity-390-main-light.png)
+
+Graphite and Paper & Ink, unchanged. At 390 their All notes header cuts the list's name to "A." beside "50 of 6,098
+pages": that is `main`'s drawing in every theme but Serenity (the run finds it element for element the same), left
+for its own fix, since this PR draws nothing differently outside Serenity (its one behaviour change there is the
+held-Enter guard on Publish, named above).
+
+| Graphite, All notes | Graphite, Inbox at 390 | Graphite, All notes at 390 |
+|---|---|---|
+| ![](./proof/list-graphite-allnotes-1280-light.png) | ![](./proof/list-graphite-inbox-390-light.png) | ![](./proof/list-graphite-allnotes-390-light.png) |
+
+| Paper & Ink, All notes | Paper & Ink, Inbox at 390 | Paper & Ink, All notes at 390 |
+|---|---|---|
+| ![](./proof/list-paper-ink-allnotes-1280-light.png) | ![](./proof/list-paper-ink-inbox-390-light.png) | ![](./proof/list-paper-ink-allnotes-390-light.png) |
+
 ## Picked for later PRs
 
 The owner's other picks, kept here so the later PRs have their approval on file:

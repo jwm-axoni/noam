@@ -18923,3 +18923,291 @@ form.web-kbhome-card.is-add {
 .web-ask-chip .web-ask-chip-verified svg {
   color: var(--verified-ink);
 }
+
+/* ---- Serenity (PR 3b, picked option 2 "Quiet column"), wider than a phone ----
+   docs/design/serenity-refresh/. The Inbox and every page list sit on the page's paper: no cards and
+   no strips, hairlines between rows, the row in hand a soft fill with an ink edge (never violet: violet
+   is for Ask and links). A row is its name and time, then ONE line: the reason (Inbox) or the start of
+   the page (lists). The Inbox's actions are words, the main one sapphire, shown on the selected,
+   hovered or focused row and always on touch. Every other colour theme keeps the column as it was.
+   This one query is the whole switch: at 700 px and under (a phone, or a narrow desktop window with a
+   mouse) the column is main's. It is the app's phone width (`sidebarRail.ts RAIL_PHONE_QUERY`), which
+   React's `useQuietList` reads for the rows it draws. */
+@media (min-width: 701px) {
+  /* The quiet words on a row (its time, an old name, a group's heading): between the tertiary and
+     secondary greys, as the Ask pill's placeholder (PR 3a). The tertiary grey alone is 4.0:1 in dark on
+     the selected row's fill. */
+  :root[data-theme-preset="serenity"] {
+    --list-quiet-ink: color-mix(in srgb, var(--text-tertiary) 55%, var(--text-secondary));
+    /* The hovered and selected rows' fills, opaque, so a hovered row's actions can be drawn over its
+       line on exactly its own colour. */
+    --list-hover-fill: color-mix(in srgb, var(--text-primary) 4.5%, var(--bg-surface));
+    --list-selected-fill: color-mix(in srgb, var(--text-primary) 6%, var(--bg-surface));
+  }
+  :root[data-theme-preset="serenity"] .web-list-when,
+  :root[data-theme-preset="serenity"] .web-inbox-when,
+  :root[data-theme-preset="serenity"] .web-inbox-reason s,
+  :root[data-theme-preset="serenity"] .web-list-group-head {
+    color: var(--list-quiet-ink);
+  }
+  /* The board sets a row's words, the list's name and the tabs 20 px in from the column's edge. */
+  :root[data-theme-preset="serenity"] .web-list-item,
+  :root[data-theme-preset="serenity"] .web-inbox-row {
+    gap: 3px;
+    padding: 11px 18px;
+    border-left: 2px solid transparent;
+  }
+  :root[data-theme-preset="serenity"] .web-list-col .web-list-head {
+    padding-left: 20px;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-row:hover,
+  :root[data-theme-preset="serenity"] .web-inbox-row:focus-within,
+  :root[data-theme-preset="serenity"] .web-list-item:hover {
+    background: var(--list-hover-fill);
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-row.is-selected,
+  :root[data-theme-preset="serenity"] .web-list-item.is-selected {
+    border-left-color: var(--text-primary);
+    background: var(--list-selected-fill);
+  }
+
+  /* Page lists: icon, name, the shield and the time on the first line; the page's first words under it. */
+  :root[data-theme-preset="serenity"] .web-list-title {
+    font-size: 13.5px;
+  }
+  :root[data-theme-preset="serenity"] .web-list-col .web-list-shield {
+    margin-left: 0;
+  }
+  :root[data-theme-preset="serenity"] .web-list-when.is-top {
+    flex: none;
+    margin-left: auto;
+    padding-left: 8px;
+    font-weight: 400;
+  }
+  :root[data-theme-preset="serenity"] .web-list-excerpt,
+  :root[data-theme-preset="serenity"] .web-list-foot {
+    padding-left: 24px;
+  }
+  :root[data-theme-preset="serenity"] .web-list-excerpt {
+    display: block;
+    overflow: hidden;
+    font-size: 12.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :root[data-theme-preset="serenity"] .web-list-foot {
+    margin-top: 3px;
+  }
+  /* Status, when View switches it on, in the palette's own state colours (as the byline's chips, PR 3a):
+     the shared pills' ochre on cream is 4.2:1 here. */
+  :root[data-theme-preset="serenity"] .web-list-pill.is-review,
+  :root[data-theme-preset="serenity"] .web-list-pill.is-draft {
+    background: var(--state-review-bg);
+    color: var(--text-secondary);
+  }
+  :root[data-theme-preset="serenity"] .web-list-pill.is-stale {
+    background: var(--state-waiting-bg);
+    color: var(--state-waiting-ink);
+  }
+
+  /* The Inbox: its tabs belong to its header, and the hairline is under them. */
+  :root[data-theme-preset="serenity"] .web-inbox-col .web-list-head {
+    border-bottom: 0;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-open:hover .web-inbox-name {
+    text-decoration: none;
+  }
+  /* The tabs' words 20 px in, as the board's. */
+  :root[data-theme-preset="serenity"] .web-inbox-tabs {
+    display: flex;
+    flex: none;
+    gap: 18px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  /* The underline is the tab's bottom 2 px, sitting on the tabs' hairline as the board draws it. Laid 1 px
+     over the hairline, the scrolling row clipped half of it away (review round 3: 1 px painted). */
+  :root[data-theme-preset="serenity"] .web-inbox-col .web-review-chip.web-inbox-tab {
+    height: 34px;
+    margin-bottom: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    box-shadow: inset 0 -2px 0 transparent;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-col .web-review-chip.web-inbox-tab:hover {
+    color: var(--text-primary);
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-col .web-review-chip.web-inbox-tab.is-active {
+    color: var(--text-primary);
+    font-weight: 600;
+    box-shadow: inset 0 -2px 0 var(--text-primary);
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-tab .web-inbox-tab-count {
+    margin-left: 2px;
+    color: var(--text-tertiary);
+    font-weight: 400;
+    opacity: 1;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-panel {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-open {
+    gap: 3px;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-name {
+    font-size: 13.5px;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-reason {
+    display: block;
+    overflow: hidden;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    line-height: 1.45;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-reason strong {
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+  /* The actions: words on the row in hand, nothing on the others. The selected row draws them under
+     its line, as the board does (it is taller for as long as it is open). */
+  :root[data-theme-preset="serenity"] .web-inbox-row {
+    position: relative;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-strip {
+    display: none;
+    min-height: 0;
+    margin-top: 5px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    font-size: 12.5px;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-row.is-selected .web-inbox-strip {
+    display: flex;
+  }
+  /* Any other row, hovered, focused or working, draws them over the end of its reason line, on its own
+     fill, so a hover never changes a row's height and nothing moves under the pointer. The fade lets
+     clicks through to the row; only the words take them. */
+  @media (hover: hover) and (pointer: fine) {
+    :root[data-theme-preset="serenity"] .web-inbox-row:is(:hover, :focus-within, .is-held):not(.is-selected) .web-inbox-strip {
+      display: flex;
+      position: absolute;
+      right: 18px;
+      bottom: 9px;
+      margin: 0;
+      padding-left: 22px;
+      background: linear-gradient(to right, transparent, var(--list-hover-fill) 18px);
+      pointer-events: none;
+    }
+    :root[data-theme-preset="serenity"] .web-inbox-row .web-inbox-strip :is(button, .web-menu) {
+      pointer-events: auto;
+    }
+    /* …and as few as can do: the main action, and "⋯" for the one beside it (review round 2: with both
+       words, a 304 px reason line kept 99 px). "Open" is not drawn there; the row opens the page. */
+    :root[data-theme-preset="serenity"] .web-inbox-row:is(:hover, :focus-within, .is-held):not(.is-selected) .web-inbox-strip .is-secondary {
+      display: none;
+    }
+    :root[data-theme-preset="serenity"] .web-inbox-row:is(:hover, :focus-within, .is-held):not(.is-selected) .web-inbox-strip .is-more {
+      display: inline-flex;
+    }
+    /* The selected row's line of actions is as tall as its words, as the board draws it (86 px for the
+       row, where 22 px buttons made it 94): each button keeps its 22 px box for the pointer, overlapping
+       the row's padding by 3 px above and below. */
+    :root[data-theme-preset="serenity"] .web-inbox-row.is-selected .web-btn.web-inbox-btn {
+      margin-block: -3px;
+    }
+  }
+  /* "⋯" is only for the overlay; the selected row and touch draw the action it stands for. */
+  :root[data-theme-preset="serenity"] .web-inbox-strip .is-more {
+    display: none;
+  }
+  :root[data-theme-preset="serenity"] .web-btn.web-inbox-btn.web-inbox-more {
+    justify-content: center;
+    width: 24px;
+    color: var(--text-secondary);
+  }
+  :root[data-theme-preset="serenity"] .web-btn.web-inbox-btn.web-inbox-more svg {
+    width: 16px;
+    height: 16px;
+  }
+  /* A row's menus (Change, Choose type, Snooze) open from its actions into the column: leftwards from a
+     hovered row's, which end at its right edge (the menu's own default), rightwards from the selected
+     row's and from touch rows', which start at its left edge. */
+  :root[data-theme-preset="serenity"] .web-inbox-row.is-selected .web-menu.web-inbox-menu {
+    right: auto;
+    left: 0;
+  }
+  @media (hover: none), (pointer: coarse) {
+    :root[data-theme-preset="serenity"] .web-inbox-row .web-menu.web-inbox-menu {
+      right: auto;
+      left: 0;
+    }
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-strip.is-confirming .web-inbox-strip-text {
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-strip-actions {
+    gap: 16px;
+    margin-left: 0;
+  }
+  :root[data-theme-preset="serenity"] .web-inbox-strip.is-confirming .web-inbox-strip-actions {
+    margin-left: 6px;
+  }
+  :root[data-theme-preset="serenity"] .web-btn.web-inbox-btn {
+    gap: 3px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--text-primary);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  :root[data-theme-preset="serenity"] .web-btn.web-inbox-btn:hover:not(:disabled) {
+    background: none;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  :root[data-theme-preset="serenity"] .web-btn.web-inbox-btn.is-main {
+    color: var(--verified-ink);
+    font-weight: 600;
+  }
+  :root[data-theme-preset="serenity"] .web-btn.web-inbox-btn:focus-visible {
+    outline-offset: 2px;
+  }
+  /* Touch has no hover (a tablet wider than a phone): every row's actions are always there, under its
+     line, each 40 px or more. */
+  @media (hover: none), (pointer: coarse) {
+    :root[data-theme-preset="serenity"] .web-inbox-strip {
+      display: flex;
+      margin-top: 2px;
+    }
+    :root[data-theme-preset="serenity"] .web-inbox-strip-actions {
+      gap: 6px;
+      margin-left: -8px;
+    }
+    :root[data-theme-preset="serenity"] .web-btn.web-inbox-btn {
+      justify-content: center;
+      min-width: 40px;
+      height: 40px;
+      padding: 0 8px;
+    }
+  }
+}

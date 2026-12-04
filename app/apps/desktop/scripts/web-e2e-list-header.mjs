@@ -149,6 +149,18 @@ async function pick(page, role, name) {
   await menu.getByRole(role, { name, exact: true }).click();
   await page.waitForTimeout(350);
 }
+/**
+ * Set one of "Show on each row" to on or off, whatever it starts as: the quiet column (Serenity, the
+ * default theme) starts with only Preview text on, every other theme with all four on.
+ */
+async function setSwitch(page, name, on) {
+  const menu = await openMenu(page);
+  const sw = menu.getByRole("menuitemcheckbox", { name, exact: true });
+  if ((await sw.getAttribute("aria-checked")) !== String(on)) {
+    await sw.click();
+    await page.waitForTimeout(350);
+  }
+}
 
 async function openPolicies(page) {
   await expand(page, "Types");
@@ -204,8 +216,9 @@ try {
   // Group by tag, sorted by title, tags and preview text off (the mockup's second state).
   await pick(page, "menuitemradio", "Tag");
   await pick(page, "menuitemradio", "Title A to Z");
-  await pick(page, "menuitemcheckbox", "Tags");
-  await pick(page, "menuitemcheckbox", "Preview text");
+  await setSwitch(page, "Tags", false);
+  await setSwitch(page, "Preview text", false);
+  await setSwitch(page, "Status", true);
   await closeMenu(page);
   const tagGroups = await groupNames(page);
   check("grouping by tag draws a heading per tag", tagGroups.includes("# hr") && tagGroups.includes("# finance") && tagGroups.includes("# legal"), tagGroups.join(" | "));
@@ -250,9 +263,9 @@ try {
   check("grouping by owner names people", (await groupNames(page)).length >= 2);
   await pick(page, "menuitemradio", "None");
   await pick(page, "menuitemradio", "Date created");
-  await pick(page, "menuitemcheckbox", "Tags");
-  await pick(page, "menuitemcheckbox", "Preview text");
-  await pick(page, "menuitemcheckbox", "Owner");
+  await setSwitch(page, "Tags", true);
+  await setSwitch(page, "Preview text", true);
+  await setSwitch(page, "Owner", false);
   await closeMenu(page);
   const created = await titles(page);
   const expected = (await db.query(
@@ -336,6 +349,8 @@ try {
   await col(page).locator("h2", { hasText: "Projects" }).waitFor({ timeout: 15000 });
   await col(page).locator(".web-list-item").first().waitFor({ timeout: 15000 });
   const propSwitch = (name) => col(page).getByRole("menuitemcheckbox", { name: `Property ${name}`, exact: true });
+  // The team and tags are what fold behind +N below: they are on, whatever the theme starts with.
+  await setSwitch(page, "Tags", true);
   const pm = await openMenu(page);
   await propSwitch("due").waitFor({ timeout: 10000 });
   const offered = (await pm.locator(".web-list-viewmenu-key").allInnerTexts()).map((t) => t.trim());
@@ -427,8 +442,8 @@ try {
   // The mockup's second state: grouped by tag, sorted by title, tags and preview text off.
   await pick(phone, "menuitemradio", "Tag");
   await pick(phone, "menuitemradio", "Title A to Z");
-  await pick(phone, "menuitemcheckbox", "Tags");
-  await pick(phone, "menuitemcheckbox", "Preview text");
+  await setSwitch(phone, "Tags", false);
+  await setSwitch(phone, "Preview text", false);
   await phone.keyboard.press("Escape");
   await phone.waitForTimeout(300);
   await phone.screenshot({ path: join(SHOTS, "list-grouped-by-tag-390.png") });

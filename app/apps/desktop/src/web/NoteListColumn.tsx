@@ -1,5 +1,5 @@
 import { SHIELD_FILLED } from "./VerifiedShield";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiClient } from "../lib/api";
 import type { FilterRule, NoteListItem } from "../lib/sidebarTypes";
 import { agoFromIso } from "../components/versionFormat";
@@ -10,13 +10,14 @@ import { ICON } from "./WebChrome";
 import { shownIcon } from "./iconModel";
 import { sortKbRows } from "./kbHomeModel";
 import { PageIcon } from "./PageIcon";
+import { useMascotTheme } from "./HelperPrefs";
+import { useRailPhone } from "./sidebarRail";
 import { scopedListQuery, type Space } from "./spacesModel";
 import { colorSlot, itemTitle, listKey, listQuery, listTitle, type ListSelection } from "./sidebarModel";
 import { commonFolder, newPageProps } from "./viewsModel";
 import { LONG_PRESS_MS, LONG_PRESS_SLOP_PX } from "./rowMenuModel";
 import {
   arrangedBy,
-  defaultListView,
   filterRows,
   groupOptions,
   groupRows,
@@ -26,6 +27,8 @@ import {
   rowsFolderIn,
   pagesLine,
   parseListView,
+  quietList,
+  rowMeta,
   menuStep,
   ROW_FIELDS,
   rowChips,
@@ -66,12 +69,21 @@ const SORT_ICON = (
   </svg>
 );
 
-function readView(key: string, listKind: string): ListViewPrefs {
+/** What this device saved for a list's view (null when nothing, or storage is blocked); parsed where it is used. */
+function readSavedView(key: string): unknown {
   try {
-    return parseListView(JSON.parse(localStorage.getItem(key) ?? "null"), listKind);
+    return JSON.parse(localStorage.getItem(key) ?? "null");
   } catch {
-    return defaultListView(listKind);
+    return null;
   }
+}
+
+/**
+ * Whether the quiet column is drawn: Serenity, wider than a phone (`quietList`). Kept current as the person
+ * changes theme or the window crosses 700 px. The one React switch for it; web.css uses the same width.
+ */
+export function useQuietList(): boolean {
+  return quietList(useMascotTheme().preset, useRailPhone());
 }
 
 /** The knowledge base list's rows, read by the page that owns the knowledge base (not by this column). */
@@ -171,7 +183,10 @@ export function NoteListColumn({
   const lk = listKey(list);
   // "All notes" in the company and in a team are different lists: each keeps its own view.
   const viewKey = listViewKey(vaultId, scoped ? `${space!.key}/${lk}` : lk);
-  const [view, setViewState] = useState<ListViewPrefs>(() => readView(viewKey, list.kind));
+  const quiet = useQuietList();
+  // Parsed here, so a list nobody changed starts as its theme draws it (quiet or not).
+  const [saved, setSaved] = useState<unknown>(() => readSavedView(viewKey));
+  const view = useMemo(() => parseListView(saved, list.kind, quiet), [saved, list.kind, quiet]);
   const [viewFor, setViewFor] = useState(viewKey);
   // The rows' properties are asked for once the View menu has been opened in this list (it offers
   // them), or while one is switched on. Never for handed rows: the knowledge base read has none.
@@ -179,10 +194,10 @@ export function NoteListColumn({
   if (viewFor !== viewKey) {
     setViewFor(viewKey);
     setPropsSeen(false);
-    setViewState(readView(viewKey, list.kind));
+    setSaved(readSavedView(viewKey));
   }
   const setView = (next: ListViewPrefs) => {
-    setViewState(next);
+    setSaved(next);
     try {
       localStorage.setItem(viewKey, JSON.stringify(next));
     } catch {
@@ -355,7 +370,8 @@ export function NoteListColumn({
     const selected = item.docId === selectedDocId;
     // Date groups are by last update, so their rows say when that was.
     const when = view.sort === "created" && view.group !== "date" ? item.createdAt : item.updatedAt;
-    const meta = [when ? agoFromIso(when, now) : "", view.show.owner ? (item.ownerName ?? "") : ""].filter(Boolean).join(" · ");
+    // The quiet row says when beside the name; the owner, when switched on, stays on the line under it.
+    const { top, foot: meta } = rowMeta(when ? agoFromIso(when, now) : "", view.show.owner ? item.ownerName || null : null, quiet);
     return (
       <li key={key}>
         <button
@@ -421,6 +437,7 @@ export function NoteListColumn({
                 {SHIELD_FILLED}
               </span>
             )}
+            {top && <span className="web-list-when is-top">{top}</span>}
           </span>
           {view.show.preview && item.excerpt && <span className="web-list-excerpt">{item.excerpt}</span>}
           {(pill || chips.shown.length > 0 || meta) && (
@@ -514,7 +531,7 @@ export function NoteListColumn({
 
   return (
     <section className="web-list-col" aria-label={title} ref={colRef}>
-      <header className={`web-list-head${longTitle(title) ? " is-long" : ""}`}>
+      <header className={`web-list-head${longTitle(title, quiet) ? " is-long" : ""}`}>
         {onOpenSidebar && (
           <button type="button" className="web-icon-btn web-list-menu" aria-label="Open sidebar" onClick={onOpenSidebar}>
             {ICON.menu}
@@ -531,7 +548,7 @@ export function NoteListColumn({
         ) : (
           <>
             {/* A long name (a filter's can run to 60 characters) is cut in a narrow column: hover reads it whole. */}
-            <h2 title={longTitle(title) ? title : undefined}>{title}</h2>
+            <h2 title={longTitle(title, quiet) ? title : undefined}>{title}</h2>
             {state.status === "ready" && (
               <span className="web-list-count" title={count}>
                 <span className="web-list-count-long">{count}</span>

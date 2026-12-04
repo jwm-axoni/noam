@@ -48,12 +48,50 @@ export function rowPill(item: NoteListItem): ReturnType<typeof itemPill> {
 
 /** A list name this long gets the header's room: in a narrow column the sort shows as its icon alone. */
 export const LONG_TITLE_CHARS = 12;
-export function longTitle(title: string): boolean {
-  return title.trim().length >= LONG_TITLE_CHARS;
+/**
+ * The quiet column (Serenity) is set in Inter, which is wider: at 9 characters ("All notes") the
+ * name, its count and the sort's label no longer fit the 340 px column, and main cut it to "All no…".
+ */
+export const LONG_TITLE_CHARS_QUIET = 9;
+export function longTitle(title: string, quiet = false): boolean {
+  return title.trim().length >= (quiet ? LONG_TITLE_CHARS_QUIET : LONG_TITLE_CHARS);
 }
 
-export function defaultListView(listKind: string): ListViewPrefs {
-  return listKind === "kb" ? KB_LIST_VIEW : DEFAULT_LIST_VIEW;
+/**
+ * The quiet column (Serenity refresh PR 3b, picked option 2, "Quiet column"): the Inbox and every
+ * page list sit on the page's paper, a row is its name, one line and the time, and actions show on
+ * the row in hand. Serenity only, and wider than a phone only: at the app's phone width (`phone`,
+ * `sidebarRail.ts RAIL_PHONE_QUERY`, 700 px and under, a narrow desktop window included) the column is
+ * main's, as is every other colour theme's. web.css draws it under the same rule, `(min-width: 701px)`.
+ */
+export function quietList(preset: string | null, phone: boolean): boolean {
+  return preset === "serenity" && !phone;
+}
+
+/**
+ * A page list in the quiet column starts as drawn: name, one preview line and the time. Tags,
+ * status and owner are one click away in View, and a list whose view was ever changed keeps it.
+ */
+export const QUIET_LIST_VIEW: ListViewPrefs = {
+  group: "none",
+  sort: "updated",
+  show: { tags: false, status: false, preview: true, owner: false },
+  props: [],
+};
+
+export function defaultListView(listKind: string, quiet = false): ListViewPrefs {
+  if (listKind === "kb") return KB_LIST_VIEW;
+  return quiet ? QUIET_LIST_VIEW : DEFAULT_LIST_VIEW;
+}
+
+/**
+ * Where a row says when it changed and who owns it. The quiet row puts the time beside the name
+ * (as drawn) and keeps the owner, when it is switched on, on the line under it; off the quiet column
+ * (every other theme, and Serenity at 700 px and under) both stay on the row's last line ("2h ago · Priya Nair").
+ */
+export function rowMeta(when: string, owner: string | null, quiet: boolean): { top: string | null; foot: string } {
+  if (quiet) return { top: when || null, foot: owner ?? "" };
+  return { top: null, foot: [when, owner ?? ""].filter(Boolean).join(" · ") };
 }
 
 /** "Section" is only offered where pages have one: the knowledge base list. */
@@ -132,8 +170,8 @@ const GROUPS = new Set<string>([...GROUP_OPTIONS.map((o) => o.value), "section"]
 const SORTS = new Set<string>(SORT_OPTIONS.map((o) => o.value));
 
 /** Whatever localStorage held, as a valid choice (anything unknown falls back to the default). */
-export function parseListView(raw: unknown, listKind = "all"): ListViewPrefs {
-  const base = defaultListView(listKind);
+export function parseListView(raw: unknown, listKind = "all", quiet = false): ListViewPrefs {
+  const base = defaultListView(listKind, quiet);
   if (!raw || typeof raw !== "object") return base;
   const r = raw as Record<string, unknown>;
   const show = { ...base.show };
