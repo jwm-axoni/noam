@@ -18,10 +18,14 @@
 //    choices in the row, a chip only selects, its confirm writes; contrast read off the screenshot's pixels.
 // 5. The stray-tap probe: in the full-screen list and the sheet, light and dark, double and triple taps on every
 //    trigger at 50 to 450 ms, quick taps on the rows above and below after opening one, taps on gaps, hairlines
-//    and padding, held Enter and Tab, Back, Forward, a resize and Ctrl/Cmd K with a row open, a double tap on the
-//    dim. Every write the page sends is counted as it is sent (the browser answers them, so the data stays put)
-//    and compared with the same gestures on main's build. The bar: this branch never writes where main does not,
-//    and a single stray tap never writes.
+//    and padding, held Enter and Tab, Back, Forward, a resize and Ctrl/Cmd K with a row open, double taps on the
+//    dim and on the sidebar's Inbox, and the 400 ms rule: a press on File it, or on the page's Helpful once the
+//    sheet closed, beginning 60 to 350 ms after the layout moved (or at 350 and released at 500) writes nothing, and
+//    at 450 ms, 1.5 s and 5 s writes on its first activation, with touch and with a mouse. Every write the page
+//    sends is counted as it is sent (the browser answers them, so the data stays put) and compared with the same
+//    gestures on main's build. The bar: this branch never writes where main does not, and a single stray tap never
+//    writes. A gesture whose target is not there fails. Then a write held until the tab is switched draws no done
+//    row in the new tab, and (against main's build) Serenity's phone Inbox sends and says what main's row menus do.
 // 6. The real writes, last: File it, a chip and its confirm, Leave without a type, Snooze, Still accurate and
 //    Publish do what they say (the request and the database), toasts show over the sheet and their Dismiss works,
 //    a row filed elsewhere while open goes away cleanly.
@@ -227,7 +231,7 @@ function watch(page, label) {
   checkLayoutOnScreenshots(page, problems, `${label} `);
   return page;
 }
-async function newContext({ width = 390, height = 844, mode = "light", preset = "serenity", touch = width < 700, frozen = null } = {}) {
+async function newContext({ width = 390, height = 844, mode = "light", preset = "serenity", touch = width < 450, frozen = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: mode, ...(touch ? { hasTouch: true, isMobile: true } : {}) });
   if (frozen) await ctx.clock.setFixedTime(frozen);
   await ctx.addInitScript(
@@ -258,8 +262,39 @@ const inboxReady = (page) =>
     null,
     { timeout: 20000 },
   );
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/**
+ * How long a gesture waits once the layout moved (the list drawn, a row opened or closed) before it aims at what is
+ * there now, as a person who has looked does: past the 400 ms in which a press that begins writes nothing
+ * (`inboxPhoneModel.ts pressGate`).
+ */
+const STILL_MS = 450;
+const touchOf = new WeakMap();
+/** Whether a page was opened with touch (`hasTouch`). */
+async function isTouch(page) {
+  if (!touchOf.has(page)) touchOf.set(page, await page.evaluate(() => navigator.maxTouchPoints > 0));
+  return touchOf.get(page);
+}
+/** A tap with touch, a click with a mouse. */
+const hit = async (loc) => ((await isTouch(loc.page())) ? loc.tap() : loc.click());
+const cdpOf = new WeakMap();
+/** A finger (or the mouse) put down at x, y and lifted `hold` ms later. */
+async function press(page, x, y, hold, touch) {
+  if (touch) {
+    if (!cdpOf.has(page)) cdpOf.set(page, await page.context().newCDPSession(page));
+    const cdp = cdpOf.get(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    if (hold) await sleep(hold);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  } else {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    if (hold) await sleep(hold);
+    await page.mouse.up();
+  }
+}
 async function openSidebar(page) {
-  await page.locator(".web-topbar .web-sheet-open, .web-list-col .web-list-menu").filter({ visible: true }).first().tap();
+  await hit(page.locator(".web-topbar .web-sheet-open, .web-list-col .web-list-menu").filter({ visible: true }).first());
   await page.locator(".web-sidebar.is-sheet-open").waitFor({ timeout: 5000 });
 }
 let sheetDoc = null;
@@ -268,14 +303,17 @@ async function freshInbox(page, origin, surface) {
   if (surface === "list") {
     await page.goto(`${origin}/v/demo-vault/review`, { waitUntil: "load" });
     await inboxReady(page);
+    await sleep(STILL_MS);
     return;
   }
   await page.goto(`${origin}/v/demo-vault/n/${sheetDoc}`, { waitUntil: "load" });
   await page.locator(".web-topbar .web-sheet-open").first().waitFor({ timeout: 15000 });
   await openSidebar(page);
-  await sideRow(page, "Inbox").tap();
+  await sleep(STILL_MS);
+  await hit(sideRow(page, "Inbox"));
   await page.locator(".web-inbox-col.is-sheet").waitFor({ timeout: 10000 });
   await inboxReady(page);
+  await sleep(STILL_MS);
 }
 /**
  * The same, reached inside the app (no page load on the way), so Back and Forward move between the app's own
@@ -286,19 +324,24 @@ async function freshInboxInApp(page, origin, surface) {
     await page.goto(`${origin}/v/demo-vault`, { waitUntil: "load" });
     await page.locator(".web-topbar .web-sheet-open").first().waitFor({ timeout: 15000 });
     await openSidebar(page);
-    await sideRow(page, "Inbox").tap();
+    await sleep(STILL_MS);
+    await hit(sideRow(page, "Inbox"));
     await page.waitForURL(/\/review$/, { timeout: 15000 });
     await inboxReady(page);
+    await sleep(STILL_MS);
     return;
   }
   await freshInbox(page, origin, "list");
-  await rowOf(page, SHEET_PAGE).locator(".web-inbox-name").tap();
+  await hit(rowOf(page, SHEET_PAGE).locator(".web-inbox-name"));
   await page.waitForURL(/\/n\//, { timeout: 15000 });
   await page.locator(".web-topbar .web-sheet-open").first().waitFor({ timeout: 15000 });
+  await sleep(STILL_MS);
   await openSidebar(page);
-  await sideRow(page, "Inbox").tap();
+  await sleep(STILL_MS);
+  await hit(sideRow(page, "Inbox"));
   await page.locator(".web-inbox-col.is-sheet").waitFor({ timeout: 10000 });
   await inboxReady(page);
+  await sleep(STILL_MS);
 }
 
 /**
@@ -354,15 +397,15 @@ const center = (page, name) =>
     const li = [...document.querySelectorAll(".web-inbox-col .web-inbox-row")].find((r) => r.querySelector(".web-inbox-name")?.textContent === n);
     li?.scrollIntoView({ block: "center" });
   }, name);
-/** Taps at one spot, `gap` ms apart; the actual gaps, read from the page's own clock. */
-async function taps(page, x, y, n, gap) {
+/** Taps (or clicks) at one spot, `gap` ms apart; the actual gaps, read from the page's own clock. */
+async function taps(page, x, y, n, gap, touch = true) {
   await page.evaluate(() => {
     window.__downs = [];
     window.addEventListener("pointerdown", (e) => window.__downs.push(e.timeStamp), { capture: true });
   });
   for (let i = 0; i < n; i++) {
-    await page.touchscreen.tap(x, y);
-    if (i < n - 1) await new Promise((r) => setTimeout(r, gap));
+    await press(page, x, y, 0, touch);
+    if (i < n - 1) await sleep(gap);
   }
   const downs = await page.evaluate(() => window.__downs);
   return downs.slice(1).map((d, i) => Math.round(d - downs[i]));
@@ -565,7 +608,7 @@ try {
           await pages[who].waitForURL(/\/review$/, { timeout: 15000 });
           await inboxReady(pages[who]);
         }
-        check(`${tag}: the sidebar's Inbox over a page goes to the full-screen list`, (await pages.branch.locator(".web-inbox-col.is-sheet, .web-inbox-scrim, .web-inbox-shield").count()) === 0);
+        check(`${tag}: the sidebar's Inbox over a page goes to the full-screen list`, (await pages.branch.locator(".web-inbox-col.is-sheet, .web-inbox-scrim").count()) === 0);
         await same("the Inbox from the sidebar", ".web-inbox-col");
       }
       await ctxs.branch.close();
@@ -740,8 +783,9 @@ try {
   }
 
   // ── 4. The stray-tap probe ────────────────────────────────────────────────
-  // Each gesture starts from a freshly drawn Inbox and is replayed on main's build (main has no sheet: its
-  // phone Inbox is the full-screen list, so the sheet's gestures are compared with main's list).
+  // Each gesture starts from a freshly drawn Inbox, still for 400 ms or more (as a person who has looked at it), and
+  // is replayed on main's build (main has no sheet: its phone Inbox is the full-screen list, so the sheet's gestures
+  // are compared with main's list). A target that is not there fails the gesture: nothing is skipped.
   const T = { sortS: kinds.sortS.name, sortN: kinds.sortN.name, appr: kinds.appr.name, check: kinds.check.name };
   const triggers = [
     ["sortS", "Change"],
@@ -758,70 +802,83 @@ try {
     for (const n of [2, 3]) for (const gap of [50, 150, 250, 350, 450]) scenarios.push({ id: `${n === 2 ? "double" : "triple"} tap on ${word} (${k}) at ${gap} ms`, meant: WRITES.has(word) ? 1 : 0, run: "taps", k, word, n, gap });
   }
   for (const [k, word] of triggers.filter(([, w]) => ["Change", "Choose type", "Snooze"].includes(w))) {
-    for (const side of ["above", "below"]) for (const nth of [0, 1]) for (const gap of [60, 100]) scenarios.push({ id: `open ${word} (${k}), then ${gap} ms later the ${side} row's ${nth ? "second" : "first"} word`, meant: 0, run: "neighbour", k, word, side, nth, gap });
+    for (const side of ["above", "below"]) for (const which of ["first", "last"]) for (const gap of [60, 100]) scenarios.push({ id: `open ${word} (${k}), then ${gap} ms later the ${side} row's ${which} word`, meant: 0, run: "neighbour", k, word, side, which, gap });
   }
   scenarios.push({ id: "open Change, close it, then 60 ms later where the row below's write was", meant: 0, run: "closeThenBelow", k: "sortS", word: "Change" });
+  // The 400 ms rule: open Change and close it again, then press File it on the same row. A press that begins under
+  // 400 ms after the close writes nothing (one that begins at 350 and is released at 500 neither); from 400 ms on it
+  // writes on its first activation.
+  for (const [after, hold] of [[60, 0], [150, 0], [250, 0], [350, 0], [350, 150], [450, 0], [1500, 0], [5000, 0]]) {
+    scenarios.push({ id: `open Change, close it, then File it pressed at ${after} ms${hold ? `, released at ${after + hold} ms` : ""}`, meant: after >= 400 ? 1 : 0, run: "afterClose", k: "sortS", word: "Change", after, hold });
+  }
   for (const spot of ["hairline", "gap", "padding", "chip-gap", "under-chips"]) scenarios.push({ id: `a tap on the ${spot}`, meant: 0, run: "spot", k: "sortS", spot });
   scenarios.push({ id: "Enter held on Change", meant: 0, run: "heldEnter", k: "sortS", word: "Change" });
   scenarios.push({ id: "Enter held on Approve and publish", meant: 0, run: "heldEnter", k: "appr", word: "Approve and publish" });
   scenarios.push({ id: "Enter held on File it", meant: 1, run: "heldEnter", k: "sortS", word: "File it" });
-  scenarios.push({ id: "Tab held from the first row", meant: 0, run: "heldTab", k: "sortS" });
+  scenarios.push({ id: "Tab held from a row", meant: 0, run: "heldTab", k: "sortS" });
   for (const act of ["Back", "Forward", "resize to 1280 and back", "Ctrl/Cmd K"]) scenarios.push({ id: `${act} with a row open`, meant: 0, run: "around", k: "sortS", word: "Change", act });
   scenarios.push({ id: "File it, then a double tap on its toast's Dismiss", meant: 1, run: "toast", k: "sortS", word: "File it" });
   // WEB_E2E_QUICK=1 (while iterating): one gesture of each kind, light only. The full run is the proof.
   const QUICK = process.env.WEB_E2E_QUICK === "1";
   if (QUICK) scenarios.splice(0, scenarios.length, ...scenarios.filter((s, i, all) => all.findIndex((x) => x.run === s.run) === i));
 
-  /** One gesture on one build: the writes it sent, what it left behind, the gaps the page saw. */
-  async function gesture(p, origin, surface, s) {
+  /** One gesture on one build: the writes it sent, what it left behind, the gaps the page saw, or what was missing. */
+  async function gesture(p, origin, surface, s, touch = true) {
     await (s.run === "around" ? freshInboxInApp : freshInbox)(p, origin, surface);
     const name = T[s.k];
     await center(p, name);
     await frames(p);
+    await sleep(STILL_MS);
     const t = await recorder(p);
     const words = await wordsOf(p, name);
-    const target = words.find((w) => w.word.startsWith(s.word ?? "§")) ?? null;
+    if (!words?.length) return { missing: `the row ${name} or its words` };
+    const target = s.word ? words.find((w) => w.word.startsWith(s.word)) : words[0];
+    if (!target) return { missing: `${s.word} on ${name}` };
+    const tap = (x, y, hold = 0) => press(p, x, y, hold, touch);
     let gaps = [];
     if (s.run === "taps") {
-      if (!target) return { missing: `${s.word} on ${name}` };
-      gaps = await taps(p, target.x, target.y, s.n, s.gap);
+      gaps = await taps(p, target.x, target.y, s.n, s.gap, touch);
     } else if (s.run === "neighbour") {
       const names = await rowNames(p);
       const at = names.indexOf(name);
       const nb = names[s.side === "above" ? at - 1 : at + 1];
       const nbWords = nb ? await wordsOf(p, nb) : null;
-      const aim = nbWords?.[s.nth];
-      if (!target || !aim) return { skip: `no ${s.side} row with a ${s.nth ? "second" : "first"} word` };
-      await p.touchscreen.tap(target.x, target.y);
-      await new Promise((r) => setTimeout(r, s.gap));
-      await p.touchscreen.tap(aim.x, aim.y);
+      if (!nbWords?.length) return { missing: `a row ${s.side} ${name} with words` };
+      const aim = s.which === "first" ? nbWords[0] : nbWords[nbWords.length - 1];
+      await tap(target.x, target.y);
+      await sleep(s.gap);
+      await tap(aim.x, aim.y);
     } else if (s.run === "closeThenBelow") {
-      if (!target) return { missing: `${s.word} on ${name}` };
-      await p.touchscreen.tap(target.x, target.y);
+      await tap(target.x, target.y);
       await settle(p, t);
       const names = await rowNames(p);
       const below = names[names.indexOf(name) + 1];
-      const aim = (await wordsOf(p, below))?.at(-1);
+      const belowWords = below ? await wordsOf(p, below) : null;
+      if (!belowWords?.length) return { missing: `a row below ${name} with a write` };
+      const aim = belowWords[belowWords.length - 1];
       // Close it again (main: the menu closes on its button), then aim where the row below's write is drawn now.
-      await p.touchscreen.tap(target.x, target.y);
-      await new Promise((r) => setTimeout(r, 60));
-      if (aim) await p.touchscreen.tap(aim.x, aim.y);
+      await tap(target.x, target.y);
+      await sleep(60);
+      await tap(aim.x, aim.y);
+    } else if (s.run === "afterClose") {
+      const fileIt = words.find((w) => w.word === "File it");
+      if (!fileIt) return { missing: `File it on ${name}` };
+      await tap(target.x, target.y);
+      await settle(p, t);
+      await sleep(STILL_MS);
+      await p.evaluate(() => {
+        window.__closedAt = null;
+        window.addEventListener("click", () => (window.__closedAt ??= performance.now()), { capture: true, once: true });
+        window.addEventListener("pointerdown", () => (window.__pressAt = performance.now()), { capture: true });
+      });
+      await tap(target.x, target.y);
+      const from = Date.now();
+      await sleep(Math.max(0, s.after - (Date.now() - from)));
+      await tap(fileIt.x, fileIt.y, s.hold);
+      gaps = [Math.round(await p.evaluate(() => window.__pressAt - window.__closedAt))];
     } else if (s.run === "spot") {
-      const spot = await p.evaluate(
-        ([n, which]) => {
-          const li = [...document.querySelectorAll(".web-inbox-col .web-inbox-row")].find((r) => r.querySelector(".web-inbox-name")?.textContent === n);
-          const r = li.getBoundingClientRect();
-          const btns = [...li.querySelectorAll(".web-inbox-acts .web-inbox-act, .web-inbox-strip-actions button")].map((b) => b.getBoundingClientRect());
-          if (which === "hairline") return { x: r.left + r.width / 2, y: r.bottom - 0.5 };
-          if (which === "padding") return { x: r.left + 4, y: r.top + r.height / 2 };
-          if (which === "gap" && btns.length > 1) return { x: (btns[0].right + btns[1].left) / 2, y: btns[0].top + btns[0].height / 2 };
-          return null;
-        },
-        [name, s.spot],
-      );
       if (s.spot === "chip-gap" || s.spot === "under-chips") {
-        if (!target && !words[0]) return { missing: "Change" };
-        await p.touchscreen.tap(words[0].x, words[0].y);
+        await tap(words[0].x, words[0].y);
         await settle(p, t);
         const at = await p.evaluate((which) => {
           const li = document.querySelector(".web-inbox-row.is-open") ?? document.querySelector('[role="menu"]');
@@ -832,22 +889,38 @@ try {
           const r = li.getBoundingClientRect();
           return { x: r.left + r.width - 12, y: r.bottom - 3 };
         }, s.spot);
-        if (!at) return { skip: "no chips or menu items to aim between" };
-        gaps = await taps(p, at.x, at.y, 2, 100);
+        if (!at) return { missing: "two chips (or menu items) to aim between" };
+        await sleep(STILL_MS);
+        gaps = await taps(p, at.x, at.y, 2, 100, touch);
       } else {
-        if (!spot) return { skip: "no such spot" };
-        gaps = await taps(p, spot.x, spot.y, 2, 100);
+        const spot = await p.evaluate(
+          ([n, which]) => {
+            const li = [...document.querySelectorAll(".web-inbox-col .web-inbox-row")].find((r) => r.querySelector(".web-inbox-name")?.textContent === n);
+            const r = li.getBoundingClientRect();
+            const btns = [...li.querySelectorAll(".web-inbox-acts .web-inbox-act, .web-inbox-strip-actions button")].map((b) => b.getBoundingClientRect());
+            if (which === "hairline") return { x: r.left + r.width / 2, y: r.bottom - 0.5 };
+            if (which === "padding") return { x: r.left + 4, y: r.top + r.height / 2 };
+            if (which === "gap" && btns.length > 1) return { x: (btns[0].right + btns[1].left) / 2, y: btns[0].top + btns[0].height / 2 };
+            return null;
+          },
+          [name, s.spot],
+        );
+        if (!spot) return { missing: `the ${s.spot} on ${name}` };
+        gaps = await taps(p, spot.x, spot.y, 2, 100, touch);
       }
     } else if (s.run === "toast") {
-      if (!target) return { missing: `${s.word} on ${name}` };
-      await p.touchscreen.tap(target.x, target.y);
+      await tap(target.x, target.y);
       const close = p.locator(".toast .toast-close").last();
       await close.waitFor({ timeout: 8000 });
       const b = await close.boundingBox();
-      gaps = await taps(p, b.x + b.width / 2, b.y + b.height / 2, 2, 100);
+      gaps = await taps(p, b.x + b.width / 2, b.y + b.height / 2, 2, 100, touch);
     } else if (s.run === "heldEnter") {
-      if (!target) return { missing: `${s.word} on ${name}` };
-      await p.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.focus(), [target.x, target.y]);
+      const focused = await p.evaluate(([x, y]) => {
+        const b = document.elementFromPoint(x, y)?.closest("button");
+        b?.focus();
+        return !!b && document.activeElement === b;
+      }, [target.x, target.y]);
+      if (!focused) return { missing: `a button to focus at ${s.word}` };
       await p.keyboard.down("Enter");
       for (let i = 0; i < 8; i++) await p.keyboard.down("Enter");
       await p.keyboard.up("Enter");
@@ -857,86 +930,327 @@ try {
       for (let i = 0; i < 12; i++) await p.keyboard.down("Tab");
       await p.keyboard.up("Tab");
     } else if (s.run === "around") {
-      if (!target) return { missing: `${s.word} on ${name}` };
-      await p.touchscreen.tap(target.x, target.y);
+      await tap(target.x, target.y);
       await settle(p, t);
       if (s.act === "Back") await p.goBack();
       else if (s.act === "Forward") {
         await p.goBack();
         await p.goForward();
       } else if (s.act.startsWith("resize")) {
-        await p.setViewportSize({ width: 1280, height: 844 });
+        const size = p.viewportSize();
+        await p.setViewportSize({ width: 1280, height: size.height });
         await frames(p);
-        await p.setViewportSize({ width: 390, height: 844 });
+        await p.setViewportSize(size);
       } else await p.keyboard.press(process.platform === "darwin" ? "Meta+K" : "Control+K");
     }
     await settle(p, t);
     return { writes: t.writes, gaps, left: await leftOver(p) };
   }
 
+  /** The sheet over a page, closed by its handle, then the page's Helpful thumb pressed `after` ms later (held `hold`). */
+  async function afterSheetClose(p, s, touch) {
+    await freshInbox(p, ORIGIN, "sheet");
+    await sleep(STILL_MS);
+    const t = await recorder(p);
+    const handle = await p.locator(".web-inbox-handle").boundingBox();
+    const thumb = p.locator(".web-topbar button[aria-label='Helpful']").first();
+    const tb = await thumb.boundingBox();
+    if (!handle || !tb) return { missing: "the sheet's handle or the page's Helpful thumb" };
+    await p.evaluate(() => {
+      window.__closedAt = null;
+      window.addEventListener("click", () => (window.__closedAt ??= performance.now()), { capture: true, once: true });
+      window.addEventListener("pointerdown", () => (window.__pressAt = performance.now()), { capture: true });
+    });
+    await press(p, handle.x + handle.width / 2, handle.y + handle.height - 10, 0, touch);
+    const from = Date.now();
+    await sleep(Math.max(0, s.after - (Date.now() - from)));
+    await press(p, tb.x + tb.width / 2, tb.y + tb.height / 2, s.hold, touch);
+    await settle(p, t);
+    const gap = Math.round(await p.evaluate(() => window.__pressAt - window.__closedAt));
+    return { writes: t.writes, gaps: [gap], left: await leftOver(p) };
+  }
+  const sheetCloses = [[60, 0], [150, 0], [250, 0], [350, 0], [350, 150], [450, 0], [1500, 0], [5000, 0]].map(([after, hold]) => ({
+    id: `close the sheet by its handle, then the page's Helpful pressed at ${after} ms${hold ? `, released at ${after + hold} ms` : ""}`,
+    meant: after >= 400 ? 1 : 0,
+    after,
+    hold,
+  }));
+
   const table = [];
-  const probe = async (mode) => {
+  /** Records one result and checks it: the meant writes only, never more than main, and whatever the gesture left. */
+  const judge = (mode, where, s, r, main) => {
+    check(`${mode}, ${where}: ${s.id}: the gesture found its target`, !r.missing, r.missing ?? "");
+    if (main) check(`${mode}, ${where}: ${s.id}: …and so did main's replay`, !main.missing, main.missing ?? "");
+    const mainN = main ? main.writes.length : null;
+    // A timed press says which side of 400 ms the page saw it on: a run whose own lag moved it across fails.
+    if (s.after !== undefined) check(`${mode}, ${where}: ${s.id}: …the page saw the press ${r.gaps[0]} ms after the move, on the asked side of 400`, s.after >= 400 ? r.gaps[0] >= 400 : r.gaps[0] < 400, `${r.gaps[0]} ms`);
+    table.push({ mode, where, id: s.id, main: mainN, branch: r.writes.length, gaps: r.gaps });
+    check(
+      `${mode}, ${where}: ${s.id}: ${s.meant ? "only the meant write" : "nothing"} is sent${mainN === null ? "" : `, never more than main (${mainN})`}`,
+      r.writes.length === s.meant && (mainN === null || r.writes.length <= Math.max(mainN, s.meant)),
+      `${r.writes.join(", ") || "no writes"}${r.gaps?.length ? `; gaps ${r.gaps.join("/")} ms` : ""}`,
+    );
+    if (s.run === "around") check(`${mode}, ${where}: …after ${s.act}, nothing is left open, inert or focused on a write`, r.left.open === 0 && r.left.menus === 0 && r.left.inert === 0 && !r.left.focusOnWrite, JSON.stringify(r.left));
+  };
+  const probe = async (mode, touch) => {
     const ctxs = [];
+    const width = touch ? 390 : 699;
     const open = async (origin, label, watchIt) => {
-      const c = await newContext({ mode });
+      const c = await newContext({ mode, width, touch });
       ctxs.push(c);
       return signIn(c, label, origin, watchIt);
     };
-    const pages = { list: await open(ORIGIN, `probe-list-${mode}`, true), sheet: await open(ORIGIN, `probe-sheet-${mode}`, true), main: mainServer ? await open(MAIN_ORIGIN, `probe-main-${mode}`, false) : null };
-    for (const s of scenarios) {
-      const [list, sheetR, main] = await Promise.all([gesture(pages.list, ORIGIN, "list", s), gesture(pages.sheet, ORIGIN, "sheet", s), pages.main ? gesture(pages.main, MAIN_ORIGIN, "list", s) : null]);
-      for (const [where, r] of [
-        ["list", list],
-        ["sheet", sheetR],
-      ]) {
-        check(`${mode}, ${where}: ${s.id}: the gesture found its target`, !r.missing, r.missing ?? "");
-        if (r.skip) {
-          console.log(`SKIP  ${mode}, ${where}: ${s.id} (${r.skip})`);
-          continue;
-        }
-        const mainN = main && !main.skip && !main.missing ? main.writes.length : null;
-        table.push({ mode, where, id: s.id, main: mainN, branch: r.writes.length, gaps: r.gaps });
-        check(
-          `${mode}, ${where}: ${s.id}: ${s.meant ? "only the meant write" : "nothing"} is sent${mainN === null ? "" : `, never more than main (${mainN})`}`,
-          r.writes.length === s.meant && (mainN === null || r.writes.length <= Math.max(mainN, s.meant)),
-          `${r.writes.join(", ") || "no writes"}${r.gaps?.length ? `; gaps ${r.gaps.join("/")} ms` : ""}`,
-        );
-        if (s.run === "around") {
-          check(`${mode}, ${where}: …after ${s.act}, nothing is left open, inert or focused on a write`, r.left.open === 0 && r.left.menus === 0 && r.left.inert === 0 && !r.left.focusOnWrite, JSON.stringify(r.left));
-        }
-      }
+    const kind = touch ? mode : `${mode}, mouse at 699`;
+    const pages = { list: await open(ORIGIN, `probe-list-${kind}`, true), sheet: await open(ORIGIN, `probe-sheet-${kind}`, true), main: mainServer ? await open(MAIN_ORIGIN, `probe-main-${kind}`, false) : null };
+    // With a mouse: the 400 ms rule's gestures (the touch runs replay every gesture).
+    const these = touch ? scenarios : scenarios.filter((s) => s.run === "afterClose" || s.run === "taps");
+    for (const s of these) {
+      const [list, sheetR, main] = await Promise.all([gesture(pages.list, ORIGIN, "list", s, touch), gesture(pages.sheet, ORIGIN, "sheet", s, touch), pages.main ? gesture(pages.main, MAIN_ORIGIN, "list", s, touch) : null]);
+      judge(kind, "list", s, list, main);
+      judge(kind, "sheet", s, sheetR, main);
     }
-    // A double (and triple) tap on the dim above the sheet, over the page's helpful thumbs: the first tap closes
-    // the sheet, the next land on the spot it leaves covered, never on the page.
+    for (const s of sheetCloses) judge(kind, "sheet", s, await afterSheetClose(pages.sheet, s, touch), null);
+    // A double (and triple) tap on the dim above the sheet, over the page's helpful thumbs: the first tap closes the
+    // sheet, the next begin under 400 ms later and do nothing, on the page or anywhere.
     for (const n of [2, 3]) {
       const p = pages.sheet;
       await freshInbox(p, ORIGIN, "sheet");
+      await sleep(STILL_MS);
       const t = await recorder(p);
-      const thumbs = await p.evaluate(() => {
-        const b = [...document.querySelectorAll(".web-topbar button")].find((x) => /helpful/i.test(x.getAttribute("aria-label") ?? ""));
-        const r = (b ?? document.querySelector(".web-topbar")).getBoundingClientRect();
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2, found: !!b };
-      });
-      const gaps = await taps(p, thumbs.x, thumbs.y, n, 120);
+      const thumb = await p.locator(".web-topbar button[aria-label='Helpful']").first().boundingBox();
+      check(`${kind}: the page's Helpful thumb is there, under the dim`, !!thumb);
+      const gaps = await taps(p, thumb.x + thumb.width / 2, thumb.y + thumb.height / 2, n, 120, touch);
       await settle(p, t);
       const left = await leftOver(p);
-      table.push({ mode, where: "sheet", id: `${n === 2 ? "double" : "triple"} tap on the dim, over the page's thumbs`, main: null, branch: t.writes.length, gaps });
-      check(`${mode}: a ${n === 2 ? "double" : "triple"} tap on the dim over the page's thumbs closes the sheet and sends nothing`, thumbs.found && !left.sheet && t.writes.length === 0 && left.inert === 0, `${t.writes.join(", ") || "no writes"}; ${JSON.stringify(left)}`);
-      // The cover goes with a tap elsewhere; then the thumbs work again.
-      await p.touchscreen.tap(200, 600);
-      await frames(p);
-      check(`${mode}: …and a tap elsewhere takes the cover away`, (await p.locator(".web-inbox-shield").count()) === 0);
+      table.push({ mode: kind, where: "sheet", id: `${n === 2 ? "double" : "triple"} tap on the dim, over the page's thumbs`, main: null, branch: t.writes.length, gaps });
+      check(`${kind}: a ${n === 2 ? "double" : "triple"} tap on the dim over the page's thumbs closes the sheet and sends nothing`, !left.sheet && t.writes.length === 0 && left.inert === 0, `${t.writes.join(", ") || "no writes"}; ${JSON.stringify(left)}`);
+    }
+    // A double tap on the sidebar's Inbox over a page: the sheet opens, and the second tap does nothing (it would
+    // land on the dim and close it again).
+    for (const gap of [60, 150, 350]) {
+      const p = pages.sheet;
+      await p.goto(`${ORIGIN}/v/demo-vault/n/${sheetDoc}`, { waitUntil: "load" });
+      await p.locator(".web-topbar .web-sheet-open").first().waitFor({ timeout: 15000 });
+      await openSidebar(p, touch);
+      await sleep(STILL_MS);
+      const t = await recorder(p);
+      const b = await sideRow(p, "Inbox").boundingBox();
+      check(`${kind}: the sidebar's Inbox row is there`, !!b);
+      const gaps = await taps(p, b.x + b.width / 2, b.y + b.height / 2, 2, gap, touch);
+      await settle(p, t);
+      const left = await leftOver(p);
+      table.push({ mode: kind, where: "sheet", id: `double tap on the sidebar's Inbox over a page at ${gap} ms`, main: null, branch: t.writes.length, gaps });
+      check(`${kind}: a double tap on the sidebar's Inbox at ${gap} ms opens the sheet, which stays open, and sends nothing`, left.sheet && t.writes.length === 0, `${t.writes.join(", ") || "no writes"}; ${JSON.stringify(left)}`);
     }
     for (const c of ctxs) await c.close();
   };
-  await probe("light");
-  if (!QUICK) await probe("dark");
+  await probe("light", true);
+  if (!QUICK) {
+    await probe("dark", true);
+    await probe("light", false);
+  }
   writeFileSync(join(SHOTS, "write-counts.json"), JSON.stringify(table, null, 1));
   const worse = table.filter((r) => r.main !== null && r.branch > r.main && !(r.branch === 1 && /File it|Still accurate/.test(r.id)));
   check(`the probe: ${table.length} gestures, this branch never writes where main does not`, worse.length === 0, worse.map((r) => `${r.mode} ${r.where} ${r.id}: ${r.branch} vs ${r.main}`).join(" | "));
   const mainExtra = table.filter((r) => r.main !== null && r.main > r.branch);
   console.log(`main sent more writes than this branch in ${mainExtra.length} gestures:`);
   for (const r of mainExtra.filter((x) => x.mode === "light" && x.where === "list")) console.log(`  ${r.id}: main ${r.main}, branch ${r.branch}`);
+
+  // ── 4b. Slow writes and another tab: a written row's done marker stays in the list it was written from ──
+  // Each write is held at the browser until the tab is switched, then answered: the new tab draws no done row, and
+  // its rows are as many as its count says.
+  {
+    const c = await newContext({ mode: "light" });
+    const p = await signIn(c, "slow-writes");
+    const slow = [
+      { label: "File it", tab: "To approve", re: /\/property$/, act: async () => rowOf(p, T.sortS).getByRole("button", { name: "File it", exact: true }).tap() },
+      {
+        label: "Leave without a type",
+        tab: "To approve",
+        re: /\/inbox$/,
+        act: async () => {
+          await rowOf(p, T.sortN).getByRole("button", { name: "Choose type" }).tap();
+          await rowOf(p, T.sortN).getByRole("button", { name: "Leave without a type" }).tap();
+          await sleep(STILL_MS);
+          await rowOf(p, T.sortN).getByRole("button", { name: "Leave it without a type" }).tap();
+        },
+      },
+      {
+        label: "Snooze",
+        tab: "To sort",
+        re: /\/review$/,
+        act: async () => {
+          await rowOf(p, T.check).getByRole("button", { name: "Snooze" }).tap();
+          await rowOf(p, T.check).getByRole("button", { name: "7 days" }).tap();
+          await sleep(STILL_MS);
+          await rowOf(p, T.check).getByRole("button", { name: "Snooze 7 days" }).tap();
+        },
+      },
+      { label: "Still accurate", tab: "To sort", re: /\/review$/, act: async () => rowOf(p, T.check).getByRole("button", { name: "Still accurate", exact: true }).tap() },
+      {
+        label: "Publish",
+        tab: "To sort",
+        re: /\/approvals$/,
+        act: async () => {
+          await rowOf(p, T.appr).getByRole("button", { name: "Approve and publish" }).tap();
+          await rowOf(p, T.appr).getByRole("button", { name: "Publish", exact: true }).tap();
+        },
+      },
+    ];
+    for (const w of slow) {
+      await freshInbox(p, ORIGIN, "list");
+      const name = { "File it": T.sortS, "Leave without a type": T.sortN, Snooze: T.check, "Still accurate": T.check, Publish: T.appr }[w.label];
+      await center(p, name);
+      await sleep(STILL_MS);
+      let release;
+      const held = new Promise((r) => (release = r));
+      const handler = async (route) => {
+        if (route.request().method() === "GET") return route.continue();
+        await held;
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ revision: "0".repeat(64), changed: true }) });
+      };
+      const pattern = new RegExp(`/api/notes/[^/]+${w.re.source}`);
+      await p.route(pattern, handler);
+      const sentReq = p.waitForRequest((r) => r.method() !== "GET" && pattern.test(new URL(r.url()).pathname), { timeout: 10000 });
+      await w.act();
+      await sentReq;
+      await p.locator('.web-inbox-col [role="tab"]', { hasText: w.tab }).tap();
+      release();
+      await p.waitForResponse((r) => r.request().method() !== "GET" && pattern.test(new URL(r.url()).pathname), { timeout: 10000 });
+      await frames(p);
+      await frames(p);
+      const after = await p.evaluate((tabName) => {
+        const tab = [...document.querySelectorAll('.web-inbox-col [role="tab"]')].find((t) => t.textContent.includes(tabName));
+        return {
+          selected: tab?.getAttribute("aria-selected"),
+          count: Number(tab?.querySelector(".web-inbox-tab-count")?.textContent ?? -1),
+          rows: document.querySelectorAll(".web-inbox-col .web-inbox-row").length,
+          done: document.querySelectorAll(".web-inbox-col .web-inbox-row.is-done").length,
+          names: [...document.querySelectorAll(".web-inbox-col .web-inbox-name")].map((n) => n.textContent),
+        };
+      }, w.tab);
+      check(
+        `${w.label} answered after a switch to ${w.tab}: no done row there, its rows as many as its count, the written page not drawn there`,
+        after.selected === "true" && after.done === 0 && after.rows === after.count && !after.names.includes(name),
+        JSON.stringify({ ...after, names: after.names.length }),
+      );
+      await p.unroute(pattern, handler);
+    }
+    await c.close();
+  }
+
+  // ── 4c. What the phone Inbox sends and says, against main's row menus ─────
+  // Serenity at 390 with touch and at 699 with a mouse: main's phone Inbox has row menus where this one opens choices
+  // in the row, so the gestures differ, and what is compared is what they end in. Escape gives focus back to the
+  // row's Change control (main: its menu button); Choose type's first choice and File it send the same request and
+  // show the same toast as main's menu pick and File it. The writes are answered by the browser.
+  if (mainServer) {
+    for (const [width, touch] of [
+      [390, true],
+      [699, false],
+    ]) {
+      const tag = `Serenity at ${width} (${touch ? "touch" : "mouse"})`;
+      const ctxs = {};
+      const pages = {};
+      const sent = { branch: [], main: [] };
+      for (const [who, origin] of [
+        ["branch", ORIGIN],
+        ["main", MAIN_ORIGIN],
+      ]) {
+        ctxs[who] = await newContext({ width, touch });
+        pages[who] = await signIn(ctxs[who], `${tag}-${who}-acts`, origin, who === "branch");
+        const p = pages[who];
+        await p.route(/\/api\/notes\/[^/]+\/property$/, (route) =>
+          route.request().method() === "PUT" ? route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ revision: "0".repeat(64), changed: true }) }) : route.continue(),
+        );
+        p.on("request", (r) => {
+          if (r.method() !== "GET" && /\/api\/notes\//.test(r.url()) && !/\/(reads|view)$/.test(new URL(r.url()).pathname)) sent[who].push(`${r.method()} ${new URL(r.url()).pathname} ${r.postData() ?? ""}`);
+        });
+        await freshInbox(p, origin, "list");
+      }
+      check(`${tag}: this branch draws the phone Inbox, main its own`, (await pages.branch.locator(".web-inbox-col.is-phone").count()) === 1 && (await pages.main.locator(".web-inbox-col.is-phone").count()) === 0);
+      // The rows by name: an open phone row's reason line reads "File under…", so a row found by its words would
+      // turn into the next one the moment it opens.
+      const firstName = async (words) => text(inbox(pages.main).locator(".web-inbox-row", { hasText: words }).first().locator(".web-inbox-name"));
+      const sortName = await firstName("Looks like");
+      const bareName = await firstName("No type yet");
+      const sortRow = (p) => rowOf(p, sortName);
+      const bare = (p) => rowOf(p, bareName);
+      // Escape.
+      const backOn = {};
+      {
+        const p = pages.branch;
+        await hit(sortRow(p).getByRole("button", { name: "Change", exact: true }));
+        await sortRow(p).locator(".web-inbox-choice").first().focus();
+        await p.keyboard.press("Escape");
+        backOn.branch = await p.evaluate(() => {
+          const a = document.activeElement;
+          return a?.matches(".web-inbox-act.is-trigger") ? `${a.textContent.trim()} on ${a.closest(".web-inbox-row").querySelector(".web-inbox-name").textContent}` : (a?.tagName ?? "none");
+        });
+      }
+      {
+        const p = pages.main;
+        await hit(sortRow(p).getByRole("button", { name: /^Change the type/ }));
+        const menu = p.getByRole("menu");
+        await menu.waitFor({ timeout: 5000 });
+        await menu.locator('[role^="menuitem"]').first().focus();
+        await p.keyboard.press("Escape");
+        await menu.waitFor({ state: "detached", timeout: 5000 });
+        backOn.main = await p.evaluate(() => (document.activeElement?.getAttribute("aria-label") ?? "").replace(/^Change the type for /, "Change on "));
+      }
+      check(`${tag}: Escape closes the row's choices and gives focus back to that row's Change, as main's menu gives it back to its button`, backOn.branch === backOn.main && /^Change on /.test(backOn.branch), `${backOn.branch} | main: ${backOn.main}`);
+      // A pick, and File it: what each sends and says.
+      const said = { branch: "", main: "" };
+      for (const [label, act] of [
+        [
+          "Choose type's first choice",
+          {
+            branch: async (p) => {
+              await freshInbox(p, ORIGIN, "list");
+              await hit(bare(p).getByRole("button", { name: "Choose type" }));
+              const first = bare(p).locator(".web-inbox-choice").first();
+              const type = (await first.textContent()).trim();
+              await hit(first);
+              await sleep(STILL_MS);
+              await hit(bare(p).getByRole("button", { name: `File as ${type}` }));
+            },
+            main: async (p) => {
+              await freshInbox(p, MAIN_ORIGIN, "list");
+              await hit(bare(p).getByRole("button", { name: /^Choose a type/ }));
+              await hit(p.getByRole("menu").locator('[role="menuitem"]').first());
+            },
+          },
+        ],
+        [
+          "File it",
+          {
+            branch: async (p) => {
+              await freshInbox(p, ORIGIN, "list");
+              await hit(sortRow(p).getByRole("button", { name: "File it", exact: true }));
+            },
+            main: async (p) => {
+              await freshInbox(p, MAIN_ORIGIN, "list");
+              await hit(sortRow(p).getByRole("button", { name: "File it", exact: true }));
+            },
+          },
+        ],
+      ]) {
+        for (const who of ["branch", "main"]) {
+          const p = pages[who];
+          const before = sent[who].length;
+          await act[who](p);
+          const t = p.locator(".toast").first();
+          await t.waitFor({ timeout: 5000 });
+          said[who] = `${sent[who].slice(before).join(", ")} → "${await text(t)}"`;
+          await hit(p.locator(".toast .toast-close").first());
+          await t.waitFor({ state: "detached", timeout: 5000 });
+        }
+        check(`${tag}: ${label} sends what main's menu pick or File it sends, and says what it says`, said.branch === said.main && /^PUT \/api\/notes\/[^/]+\/property \{"key":"type"/.test(said.branch), `${said.branch} | main: ${said.main}`);
+      }
+      await ctxs.branch.close();
+      await ctxs.main.close();
+    }
+  }
 
   // ── 5. Pictures, while the data is as seeded (the boards beside them are drawn at the end) ──
   // The picked mockup of the row actions (option A), drawn from its HTML.
@@ -1007,6 +1321,7 @@ try {
   await pickBtn.tap();
   const tallOpen = (await rowOf(lp, chooseName).boundingBox()).height;
   sent.length = 0;
+  await sleep(STILL_MS);
   await rowOf(lp, chooseName).getByRole("button", { name: `File as ${pickType}` }).tap();
   check("Choose type, a chip, then its confirm: one PUT of that type", await toastOk(lp, /^Filed “/), "");
   check("…the request", sent.length === 1 && sent[0].includes(`"key":"type"`), sent.join(", "));
@@ -1014,14 +1329,14 @@ try {
   check("…and the database has it", await untilType(chooseName, pickType.toLowerCase()) || (await untilType(chooseName, pickType)));
   // Leave without a type.
   const leaveName = sort.items.map((i) => i.relPath.split("/").pop().replace(/\.md$/, "")).find((n) => n !== fileName && n !== chooseName && !sort.items.find((i) => i.relPath.endsWith(`/${n}.md`))?.suggestion);
-  if (leaveName) {
-    await center(lp, leaveName);
-    await rowOf(lp, leaveName).getByRole("button", { name: /^(Choose type|Change)$/ }).tap();
-    await rowOf(lp, leaveName).getByRole("button", { name: "Leave without a type" }).tap();
-    sent.length = 0;
-    await rowOf(lp, leaveName).getByRole("button", { name: "Leave it without a type" }).tap();
-    check("Leave without a type, then its confirm: one PUT to this person's Inbox", (await toastOk(lp, /^Left “/)) && sent.length === 1 && /\/inbox \{"dismissed":true\}/.test(sent[0]), sent.join(", "));
-  }
+  check("there is another page with no type to leave without one", !!leaveName);
+  await center(lp, leaveName);
+  await rowOf(lp, leaveName).getByRole("button", { name: /^(Choose type|Change)$/ }).tap();
+  await rowOf(lp, leaveName).getByRole("button", { name: "Leave without a type" }).tap();
+  sent.length = 0;
+  await sleep(STILL_MS);
+  await rowOf(lp, leaveName).getByRole("button", { name: "Leave it without a type" }).tap();
+  check("Leave without a type, then its confirm: one PUT to this person's Inbox", (await toastOk(lp, /^Left “/)) && sent.length === 1 && /\/inbox \{"dismissed":true\}/.test(sent[0]), sent.join(", "));
   // Snooze 14 days, Still accurate.
   const checks = feed.items.filter((i) => !i.request && i.state !== "in_review").map((i) => i.relPath.split("/").pop().replace(/\.md$/, ""));
   await lp.locator('.web-inbox-col [role="tab"]', { hasText: "To approve" }).tap();
@@ -1030,11 +1345,12 @@ try {
   await rowOf(lp, checks[0]).getByRole("button", { name: "Snooze" }).tap();
   await rowOf(lp, checks[0]).getByRole("button", { name: "14 days" }).tap();
   sent.length = 0;
+  await sleep(STILL_MS);
   await rowOf(lp, checks[0]).getByRole("button", { name: "Snooze 14 days" }).tap();
   check("Snooze, 14 days, then its confirm: one POST of a 14 day snooze", (await toastOk(lp, /^Snoozed “/)) && sent.length === 1 && /\/review \{"action":"snooze","days":14\}/.test(sent[0]), sent.join(", "));
   await center(lp, checks[1]);
   sent.length = 0;
-  // The tap after a row's choices closed (here: written and settled, so nothing moved) writes.
+  // Right after another row's write (it settled in place, so nothing moved), a write acts on the first tap.
   await rowOf(lp, checks[1]).getByRole("button", { name: "Still accurate", exact: true }).tap();
   check("Still accurate: one POST", (await toastOk(lp, /still accurate/)) && sent.length === 1 && /\/review \{"action":"still_accurate"\}/.test(sent[0]), sent.join(", "));
   const reviewed = await one(`SELECT count(*)::int AS n FROM note_reviews r JOIN notes n ON n.id = r.doc_id WHERE n.vault_id = $1 AND n.rel_path LIKE $2`, [vault.id, `%/${checks[1]}.md`]);
@@ -1044,6 +1360,7 @@ try {
   await lp.locator('.web-inbox-col [role="tab"]', { hasText: "All" }).tap();
   await rowOf(lp, apprName).waitFor();
   await center(lp, apprName);
+  await sleep(STILL_MS);
   const askAt = (await wordsOf(lp, apprName))[0];
   await rowOf(lp, apprName).getByRole("button", { name: "Approve and publish" }).tap();
   const ask = await rowOf(lp, apprName).evaluate((li) => ({ q: li.querySelector(".web-inbox-ask")?.textContent, btns: [...li.querySelectorAll(".web-inbox-act")].map((b) => ({ t: b.textContent.trim(), l: b.getBoundingClientRect().left })) }));
@@ -1055,10 +1372,11 @@ try {
   check("…in the database", approved.n >= 1);
 
   // A row filed elsewhere while it is open goes away cleanly: its choices close, nothing is left open or focused on
-  // a write, and the tap after it writes nothing (the rows under it moved up).
+  // a write.
   await freshInbox(lp, ORIGIN, "list");
   const goneName = (await rowNames(lp)).find((n) => n !== fileName && n !== chooseName && n !== leaveName && sort.items.some((i) => i.relPath.endsWith(`/${n}.md`)));
-  if (goneName) {
+  check("there is another page to sort to file elsewhere", !!goneName);
+  {
     await center(lp, goneName);
     await rowOf(lp, goneName).getByRole("button", { name: /^(Change|Choose type)$/ }).tap();
     await rowOf(lp, goneName).locator(".web-inbox-choice").first().focus();

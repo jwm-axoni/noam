@@ -45,6 +45,9 @@
 //    - Graphite and Paper & Ink: the Inbox and All notes, at 1280 and at 390,
 //      are element for element what main draws (computed styles and boxes),
 //      and the phone's sidebar Inbox still goes to the full-screen list;
+//      Graphite at 390 (touch) and 699 (mouse) and Paper & Ink at 390: Escape
+//      in a row's menu, a pick from a menu and File it send and say what
+//      main's do;
 //    - Serenity at 390 with touch and at 699 with a mouse, light and dark: All
 //      notes, a type's list and the knowledge base list are element for
 //      element what main draws (the phone Inbox is
@@ -656,6 +659,89 @@ try {
         await ctx.branch.close();
         await ctx.main.close();
       }
+    }
+    // ── What the Inbox does at phone width, as main, where this branch draws main's Inbox ──
+    // Graphite at 390 with touch and at 699 with a mouse, Paper & Ink at 390 with touch: Escape in a row's menu gives
+    // focus back to its button, a pick from Choose type's menu and File it send what main sends and say what it
+    // says. Their writes are answered with a 200, so the server's pages stay as they are. On a clock that runs: a
+    // frozen one holds every animation still, and a dismissed toast would never leave. (Serenity at 700 px and under
+    // has no row menus: its phone Inbox opens choices in the row, and web-e2e-inbox-phone-serenity.mjs compares what
+    // those send and say with main's menus.)
+    for (const [preset, width, touch] of [
+      ["graphite", 390, true],
+      ["graphite", 699, false],
+      ["paper-ink", 390, true],
+    ]) {
+      const tag = `${preset} at ${width} (${touch ? "touch" : "mouse"})`;
+      const press = (loc) => (touch ? loc.tap() : loc.click());
+      const ctx = {};
+      const pages = {};
+      for (const [who, origin] of [["branch", ORIGIN], ["main", MAIN_ORIGIN]]) {
+        ctx[who] = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 2, colorScheme: "light", ...(touch ? { hasTouch: true, isMobile: true } : {}) });
+        await ctx[who].addInitScript((p) => localStorage.setItem("noam-theme-preset", p), preset);
+        pages[who] = await signIn(ctx[who], `${preset}-${who}-${width}-acts`, origin);
+      }
+      const sent = { branch: [], main: [] };
+      for (const who of ["branch", "main"]) {
+        const p = pages[who];
+        await p.route(/\/api\/notes\/[^/]+\/property$/, (route) =>
+          route.request().method() === "PUT" ? route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ revision: "0".repeat(64), changed: true }) }) : route.continue(),
+        );
+        p.on("request", (r) => {
+          if (r.method() !== "GET" && /\/api\/notes\//.test(r.url()) && !/\/(reads|view)$/.test(new URL(r.url()).pathname)) sent[who].push(`${r.method()} ${new URL(r.url()).pathname} ${r.postData() ?? ""}`);
+        });
+        await p.goto(`${who === "branch" ? ORIGIN : MAIN_ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
+        await inboxReady(p);
+      }
+      check(`${tag}: the theme is ${preset} and the Inbox is main's (no phone Inbox)`, (await pages.branch.evaluate(() => document.documentElement.getAttribute("data-theme-preset"))) === preset && (await pages.branch.locator(".web-inbox-col.is-phone").count()) === 0);
+      const backOn = {};
+      for (const who of ["branch", "main"]) {
+        const p = pages[who];
+        const b = inbox(p).locator(".web-inbox-row", { hasText: "Looks like" }).first().getByRole("button", { name: /^Change the type/ });
+        await b.scrollIntoViewIfNeeded();
+        await press(b);
+        const menu = p.getByRole("menu");
+        await menu.waitFor({ timeout: 5000 });
+        await menu.locator('[role^="menuitem"]').first().focus();
+        await p.keyboard.press("Escape");
+        await menu.waitFor({ state: "detached", timeout: 5000 });
+        backOn[who] = await p.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
+      }
+      check(`${tag}: Escape closes a row's menu and gives focus back to its button, as on main`, backOn.branch === backOn.main && /^Change the type/.test(backOn.branch ?? ""), `${backOn.branch} | main: ${backOn.main}`);
+      const said = { branch: [], main: [] };
+      for (const [label, act] of [
+        [
+          "a pick from Choose type's menu",
+          async (p) => {
+            const b = inbox(p).locator(".web-inbox-row", { hasText: "No type yet" }).first().getByRole("button", { name: /^Choose a type/ });
+            await b.scrollIntoViewIfNeeded();
+            await press(b);
+            await press(p.getByRole("menu").locator('[role="menuitem"]').first());
+          },
+        ],
+        [
+          "File it",
+          async (p) => {
+            const b = inbox(p).locator(".web-inbox-row", { hasText: "Looks like" }).first().getByRole("button", { name: "File it" });
+            await b.scrollIntoViewIfNeeded();
+            await press(b);
+          },
+        ],
+      ]) {
+        for (const who of ["branch", "main"]) {
+          const p = pages[who];
+          const before = sent[who].length;
+          await act(p);
+          const t = p.locator(".toast").first();
+          await t.waitFor({ timeout: 5000 });
+          said[who] = `${sent[who].slice(before).join(", ")} → "${await text(t)}"`;
+          await press(p.locator(".toast .toast-close").first());
+          await t.waitFor({ state: "detached", timeout: 5000 });
+        }
+        check(`${tag}: ${label} sends what main sends and says what it says`, said.branch === said.main && /^PUT \/api\/notes\/[^/]+\/property \{"key":"type"/.test(said.branch), `${said.branch} | main: ${said.main}`);
+      }
+      await ctx.branch.close();
+      await ctx.main.close();
     }
     // ── Serenity at 700 px and under: the page lists are what main draws ──
     // 390 × 844 with touch, and 699 px with a mouse (a narrow desktop window), light and dark: All notes, a type's
