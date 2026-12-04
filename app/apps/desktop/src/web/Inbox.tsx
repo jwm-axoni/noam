@@ -3,7 +3,8 @@ import type { ApiClient } from "../lib/api";
 import type { NeedsReviewItem, ToSortItem, ToSortList } from "../lib/reviewTypes";
 import { toast } from "../lib/toast";
 import type { ReviewFeedState } from "./ReviewPage";
-import { ICON, MenuButton, type MenuEntry } from "./WebChrome";
+import { ICON, MenuButton } from "./WebChrome";
+import { MenuSheetButton, type SheetMenuEntry } from "./RowMenu";
 import {
   approveErrorText,
   emptyText,
@@ -270,25 +271,18 @@ export function InboxColumn({
   // they can (review round 2): its main action, and a "⋯" standing for the action beside it (the same
   // menu). "Open" goes there, since the whole row opens the page. The selected row and touch keep every word.
   const secondary = quiet ? "is-secondary" : "";
-  // On a phone a row's menus are a sheet over a backdrop that takes the tap (review round 2).
-  const menuSheet = quiet && phone;
-  const more = (label: string, items: readonly MenuEntry[]) =>
-    quiet && (
-      <MenuButton
-        label={label}
-        wrapClassName="is-more"
-        className="web-btn web-inbox-btn web-inbox-more"
-        menuClassName="web-inbox-menu"
-        content={ICON.more}
-        items={items}
-        sheet={menuSheet}
-      />
-    );
+  // On a phone a row's menus are the row menu's sheet (`MenuSheetButton`, review rounds 2 to 4); elsewhere
+  // the usual menu, as on main.
+  const rowMenu = ({ title, ...menu }: { label: string; title: string; className: string; wrapClassName?: string; content: ReactNode; items: readonly SheetMenuEntry[] }) =>
+    quiet && phone ? <MenuSheetButton title={title} {...menu} /> : <MenuButton {...menu} menuClassName="web-inbox-menu" />;
+  const more = (label: string, title: string, items: readonly SheetMenuEntry[]) =>
+    quiet && rowMenu({ label, title, wrapClassName: "is-more", className: "web-btn web-inbox-btn web-inbox-more", content: ICON.more, items });
 
   const sortStrip = (item: ToSortItem) => {
     const words = suggestionWords(item.suggestion);
     const off = busy !== null;
-    const menu: MenuEntry[] = [
+    const name = rowTitle({ kind: "sort", key: "", item });
+    const menu: SheetMenuEntry[] = [
       ...typeChoices(types, item.suggestion?.type ?? null).map((t) => ({
         key: `type:${t}`,
         label: typeShown(t),
@@ -310,21 +304,20 @@ export function InboxColumn({
           ),
         )}
         <span className="web-inbox-strip-actions">
-          <MenuButton
-            label={words ? `Change the type for ${rowTitle({ kind: "sort", key: "", item })}` : `Choose a type for ${rowTitle({ kind: "sort", key: "", item })}`}
-            className={`web-btn web-inbox-btn${words ? "" : " is-main"}`}
-            wrapClassName={words ? secondary : ""}
-            menuClassName="web-inbox-menu"
-            content={words ? "Change" : "Choose type"}
-            items={menu}
-            sheet={menuSheet}
-          />
+          {rowMenu({
+            label: words ? `Change the type for ${name}` : `Choose a type for ${name}`,
+            title: name,
+            className: `web-btn web-inbox-btn${words ? "" : " is-main"}`,
+            wrapClassName: words ? secondary : "",
+            content: words ? "Change" : "Choose type",
+            items: menu,
+          })}
           {words && (
             <button type="button" className="web-btn primary-soft web-inbox-btn is-main" disabled={off} onClick={() => void file(item, item.suggestion!.type)}>
               File it
             </button>
           )}
-          {words && more(`Change the type for ${rowTitle({ kind: "sort", key: "", item })}`, menu)}
+          {words && more(`Change the type for ${name}`, name, menu)}
         </span>
       </div>
     );
@@ -395,7 +388,8 @@ export function InboxColumn({
         </div>
       );
     }
-    const snoozeItems: MenuEntry[] = SNOOZE_DAYS.map((d) => ({
+    const name = rowTitle({ kind: "review", key: "", item });
+    const snoozeItems: SheetMenuEntry[] = SNOOZE_DAYS.map((d) => ({
       key: `snooze:${d}`,
       label: `Snooze ${d} days`,
       disabled: off,
@@ -409,24 +403,23 @@ export function InboxColumn({
           </span>,
         )}
         <span className="web-inbox-strip-actions">
-          <MenuButton
-            label={`Snooze ${rowTitle({ kind: "review", key: "", item })}`}
-            className="web-btn web-inbox-btn"
-            wrapClassName={secondary}
-            menuClassName="web-inbox-menu"
-            content={
+          {rowMenu({
+            label: `Snooze ${name}`,
+            title: name,
+            className: "web-btn web-inbox-btn",
+            wrapClassName: secondary,
+            content: (
               <>
                 Snooze
                 <span className="web-inbox-caret">{ICON.caret}</span>
               </>
-            }
-            items={snoozeItems}
-            sheet={menuSheet}
-          />
+            ),
+            items: snoozeItems,
+          })}
           <button type="button" className="web-btn primary-soft web-inbox-btn is-main" disabled={off} onClick={() => void check(item, { action: "still_accurate" })}>
             Still accurate
           </button>
-          {more(`Snooze ${rowTitle({ kind: "review", key: "", item })}`, snoozeItems)}
+          {more(`Snooze ${name}`, name, snoozeItems)}
         </span>
       </div>
     );

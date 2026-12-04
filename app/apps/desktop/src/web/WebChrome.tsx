@@ -11,8 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { FileText, PanelLeftClose, Table2 } from "lucide-react";
 import { Avatar } from "../components/Avatar";
-import { containSettingsBackground } from "../components/settings/focusContainment";
-import { nextRovingIndex, trapTabTarget } from "./drawer";
+import { nextRovingIndex } from "./drawer";
 import { breadcrumbFor, matchNotes, SEARCH_MIN_CHARS, searchShortcutLabel, snippetParts, textHits, vaultMonogram } from "./shell";
 import type { VaultSearchItem } from "../lib/api";
 import { noteLabel } from "../lib/notePath";
@@ -206,19 +205,12 @@ export function MenuButton({
   tip,
   disabled = false,
   fixed = false,
-  sheet = false,
 }: {
   /**
    * Place the menu on the window (position: fixed) under, or with `is-up`
    * above, the button: for a button inside a scrolling box that would cut it off.
    */
   fixed?: boolean;
-  /**
-   * A phone's sheet from the bottom, over a backdrop (the row menu's) that takes every tap outside
-   * the menu: the tap closes the menu and reaches nothing under it. It is modal for the keyboard
-   * too: everything behind it is inert, and Tab walks its items round instead of leaving it.
-   */
-  sheet?: boolean;
   /** Extra class on the wrapper (where a row sizes its menus). */
   wrapClassName?: string;
   /**
@@ -246,21 +238,8 @@ export function MenuButton({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const backdropRef = useRef<HTMLDivElement>(null);
-  /** Frees what an open sheet made inert (review round 3: Tab and Shift+Tab reached the rows behind it). */
-  const releaseRef = useRef<(() => void) | null>(null);
   const onClosedRef = useRef(onClosed);
   onClosedRef.current = onClosed;
-
-  useEffect(() => {
-    if (!open || !sheet || !backdropRef.current) return;
-    const release = containSettingsBackground(backdropRef.current);
-    releaseRef.current = release;
-    return () => {
-      release();
-      if (releaseRef.current === release) releaseRef.current = null;
-    };
-  }, [open, sheet]);
 
   useEffect(() => {
     if (!open) {
@@ -270,9 +249,7 @@ export function MenuButton({
     menuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')?.focus();
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node;
-      // A sheet's backdrop closes the menu on its own click: closed on the press, the backdrop would be
-      // gone before the release and the tap would land on whatever was under it.
-      if (!wrapRef.current?.contains(t) && !menuRef.current?.contains(t) && !backdropRef.current?.contains(t)) setOpen(false);
+      if (!wrapRef.current?.contains(t) && !menuRef.current?.contains(t)) setOpen(false);
     };
     document.addEventListener("pointerdown", onDown);
     // A menu placed on the window follows its button while the sidebar under it
@@ -297,21 +274,11 @@ export function MenuButton({
   }, [open, fixed, align, menuClassName]);
 
   const close = (refocus: boolean) => {
-    // The button is behind a sheet, inert until this frees it: focus could not go back to it otherwise.
-    releaseRef.current?.();
-    releaseRef.current = null;
     setOpen(false);
     if (refocus) buttonRef.current?.focus();
   };
-  // A `fixed` menu lives on <body>, so no scrolling or clipping box above the button cuts it off; so
-  // does a sheet, over its backdrop.
-  const place = (el: ReactNode) =>
-    !sheet ? (fixed ? createPortal(el, document.body) : el) : createPortal(
-      <div ref={backdropRef} className="web-rowmenu-backdrop web-menu-backdrop" onClick={(e) => e.target === e.currentTarget && close(true)}>
-        {el}
-      </div>,
-      document.body,
-    );
+  // A `fixed` menu lives on <body>, so no scrolling or clipping box above the button cuts it off.
+  const place = (el: ReactNode) => (fixed ? createPortal(el, document.body) : el);
 
   const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
@@ -320,19 +287,11 @@ export function MenuButton({
       close(true);
       return;
     }
-    const entries = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')];
     if (e.key === "Tab") {
-      if (!sheet) {
-        setOpen(false);
-        return;
-      }
-      // A sheet keeps Tab: it walks the items round, and goes no further (not to the Inbox sheet's own trap).
-      e.preventDefault();
-      e.stopPropagation();
-      const at = entries.indexOf(document.activeElement as HTMLButtonElement);
-      entries[trapTabTarget(at, entries.length, e.shiftKey) ?? at + (e.shiftKey ? -1 : 1)]?.focus();
+      setOpen(false);
       return;
     }
+    const entries = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')];
     const key = e.key === "ArrowDown" ? "ArrowRight" : e.key === "ArrowUp" ? "ArrowLeft" : e.key;
     const next = nextRovingIndex(entries.indexOf(document.activeElement as HTMLButtonElement), entries.length, key);
     if (next === null) return;
@@ -369,7 +328,7 @@ export function MenuButton({
       </button>
       {open && place(
         <div
-          className={`web-menu align-${align}${fixed ? " is-fixed" : ""}${sheet ? " is-sheet" : ""}${menuClassName ? ` ${menuClassName}` : ""}`}
+          className={`web-menu align-${align}${fixed ? " is-fixed" : ""}${menuClassName ? ` ${menuClassName}` : ""}`}
           style={fixed ? at : undefined}
           role="menu"
           id={menuId}

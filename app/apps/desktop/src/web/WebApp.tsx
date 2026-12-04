@@ -1210,13 +1210,21 @@ function WebWorkspace({
   const [searchOpen, setSearchOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [propsMode, setPropsMode] = useState<PropertiesMode>(() => readPropertiesMode());
+  /** Whether the Inbox's sheet is open now (set where that is worked out, below). */
+  const inboxSheetOnRef = useRef(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The editor binds Mod-k to "insert link" and marks the key handled; opensSearch skips a
       // handled press, so the URL typed next lands in the link, not in the search box.
       if (!opensSearch(e)) return;
       e.preventDefault();
+      // Search opens over the page, so the phone's sheets give way first: the sidebar's, and the
+      // Inbox's while it is open (Serenity), whose Tab trap would otherwise pull focus back out of Search.
       setSheetOpen(false);
+      if (inboxSheetOnRef.current) {
+        setInboxSheet(false);
+        setInboxKept(false);
+      }
       setSearchOpen(true);
     };
     document.addEventListener("keydown", onKey);
@@ -1229,6 +1237,7 @@ function WebWorkspace({
   const railPhone = useRailPhone();
   // The Inbox sheet exists only while its column is a sheet: widening the window or another theme puts it back.
   const inboxSheetOn = showInbox && inboxSheet && railPhone && quietList;
+  inboxSheetOnRef.current = inboxSheetOn;
   useEffect(() => {
     if (!railPhone || !quietList) setInboxSheet(false);
   }, [railPhone, quietList]);
