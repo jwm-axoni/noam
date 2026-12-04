@@ -24,8 +24,11 @@
 //    at 450 ms, 1.5 s and 5 s writes on its first activation, with touch and with a mouse. Every write the page
 //    sends is counted as it is sent (the browser answers them, so the data stays put) and compared with the same
 //    gestures on main's build. The bar: this branch never writes where main does not, and a single stray tap never
-//    writes. A gesture whose target is not there fails. Then a write held until the tab is switched draws no done
-//    row in the new tab, and (against main's build) Serenity's phone Inbox sends and says what main's row menus do.
+//    writes. A gesture whose target is not there fails. Then (4b) each write is held at the browser while its row
+//    and a neighbour are tried, and presses land 50 to 450 ms after the answer on the rows around it (the answer
+//    moves no row); a re-read takes out or adds a page above the finger and a press 60 to 450 ms later writes only
+//    from 400 ms; a write answered after a tab switch draws no done row in the new tab, whether or not that tab lists
+//    the page. And (against main's build) Serenity's phone Inbox sends and says what main's row menus do.
 // 6. The real writes, last: File it, a chip and its confirm, Leave without a type, Snooze, Still accurate and
 //    Publish do what they say (the request and the database), toasts show over the sheet and their Dismiss works,
 //    a row filed elsewhere while open goes away cleanly.
@@ -35,7 +38,8 @@
 //
 // Env: DATABASE_URL (a scratch db, made if missing; it is WIPED), WEB_E2E_PORT (4465; main's server takes the port
 // two above), WEB_E2E_MAIN_WEB. While iterating only: WEB_E2E_SKIP_SAME=1 skips step 3, WEB_E2E_QUICK=1 runs one
-// gesture of each kind in light. Postgres is shared: the run waits up to 90 s for enough free connections and, on
+// gesture of each kind in light, WEB_E2E_ONLY=class,reread,slow runs only those parts of 4b, WEB_E2E_KEEP_GOING=1
+// counts a failed check and goes on (for a mutated build). Postgres is shared: the run waits up to 90 s for enough free connections and, on
 // every way out, waits for its servers to exit.
 
 import { spawn, spawnSync } from "node:child_process";
@@ -78,11 +82,24 @@ if (MAIN_WEB && !existsSync(join(MAIN_WEB, "index.html"))) {
 }
 
 let passes = 0;
+let fails = 0;
+/** WEB_E2E_KEEP_GOING=1: a failed check is counted and the run goes on (to see every case a mutated build fails). */
+const KEEP_GOING = process.env.WEB_E2E_KEEP_GOING === "1";
 function check(name, ok, detail = "") {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
-  if (!ok) throw new Error(`check failed: ${name}${detail ? ` (${detail})` : ""}`);
+  if (!ok) {
+    fails++;
+    if (!KEEP_GOING) throw new Error(`check failed: ${name}${detail ? ` (${detail})` : ""}`);
+    return;
+  }
   passes++;
 }
+/**
+ * WEB_E2E_ONLY (while iterating, and for the mutation runs): the rows are read, then only these of step 4b, comma
+ * separated: `class` (slow writes), `reread`, `slow` (another tab); `1` runs the three.
+ */
+const ONLY = process.env.WEB_E2E_ONLY ? new Set(process.env.WEB_E2E_ONLY === "1" ? ["class", "reread", "slow"] : process.env.WEB_E2E_ONLY.split(",")) : null;
+class OnlyDone extends Error {}
 
 function run(args) {
   const r = spawnSync("pnpm", ["exec", "tsx", ...args], { cwd: serverDir, env: { ...process.env, DATABASE_URL }, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -264,6 +281,29 @@ const inboxReady = (page) =>
   );
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /**
+ * Until the page is still: fonts in, then 15 frames in a row with the same hovered elements and no transition or
+ * animation with an end running. Review round 2 found a Paper & Ink button's background once different from main's:
+ * the pointer was parked on a row's File it, and with touch the browser takes hover back to the last finger about
+ * 145 ms after a move, then hands it to whatever is under the pointer again at the next layout change (a re-read),
+ * so whether File it read as hovered depended on the run's timing (traced on both builds, every time). The
+ * comparisons park the pointer off the page (`offPage`), where no layout change can hover anything, and wait here.
+ */
+const still = (page) =>
+  page.evaluate(async () => {
+    await document.fonts.ready;
+    const hovered = () => [...document.querySelectorAll(":hover")].map((e) => `${e.tagName}.${e.className}`).join(">");
+    let last = hovered();
+    for (let calm = 0, i = 0; calm < 15 && i < 180; i++) {
+      await new Promise((r) => requestAnimationFrame(r));
+      const now = hovered();
+      const moving = document.getAnimations().some((a) => a.playState === "running" && Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity));
+      calm = now === last && !moving ? calm + 1 : 0;
+      last = now;
+    }
+  });
+/** The pointer off the page: nothing under it to hover, whatever moves (see `still`). */
+const offPage = (page) => page.mouse.move(-5, -5);
+/**
  * How long a gesture waits once the layout moved (the list drawn, a row opened or closed) before it aims at what is
  * there now, as a person who has looked does: past the 400 ms in which a press that begins writes nothing
  * (`inboxPhoneModel.ts pressGate`).
@@ -275,8 +315,18 @@ async function isTouch(page) {
   if (!touchOf.has(page)) touchOf.set(page, await page.evaluate(() => navigator.maxTouchPoints > 0));
   return touchOf.get(page);
 }
-/** A tap with touch, a click with a mouse. */
-const hit = async (loc) => ((await isTouch(loc.page())) ? loc.tap() : loc.click());
+/**
+ * A tap with touch, a click with a mouse. A tap is the same finger `press` puts down (one CDP session for every
+ * touch): Playwright's own tap, mixed with it, once hung for 30 s waiting on its touch.
+ */
+async function hit(loc) {
+  const page = loc.page();
+  if (!(await isTouch(page))) return loc.click();
+  await loc.scrollIntoViewIfNeeded();
+  const b = await loc.boundingBox();
+  if (!b) throw new Error(`nothing to tap at ${loc}`);
+  await press(page, b.x + b.width / 2, b.y + b.height / 2, 0, true);
+}
 const cdpOf = new WeakMap();
 /** A finger (or the mouse) put down at x, y and lifted `hold` ms later. */
 async function press(page, x, y, hold, touch) {
@@ -351,12 +401,13 @@ async function freshInboxInApp(page, origin, surface) {
  */
 const NOT_A_WRITE = /\/(reads|view|sync-token|vault-sync-token|personal-space)$|^\/api\/auth\//;
 async function recorder(page) {
-  const t = { pending: 0, writes: [] };
+  const t = { pending: 0, writes: [], docs: [] };
   page.on("request", (r) => {
     t.pending++;
     const u = new URL(r.url());
     if (r.method() !== "GET" && u.pathname.startsWith("/api/") && !NOT_A_WRITE.test(u.pathname)) {
       t.writes.push(`${r.method()} ${u.pathname.replace(/[0-9a-f-]{36}/g, "<id>")} ${r.postData() ?? ""}`);
+      t.docs.push(/\/api\/notes\/([^/]+)\//.exec(u.pathname)?.[1] ?? null);
     }
   });
   const done = () => (t.pending = Math.max(0, t.pending - 1));
@@ -424,6 +475,60 @@ const leftOver = (page) =>
       path: location.pathname,
     };
   });
+
+/** What is under a spot: the row (its key) and whether it is a write word, read just before a press lands. */
+const under = (p, at) =>
+  p.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y);
+    const li = el?.closest(".web-inbox-row");
+    const word = el?.closest(".web-inbox-act");
+    return { key: li?.dataset.key ?? null, word: word ? word.textContent.trim() : null, writes: !!word?.matches(".is-main:not(.is-trigger)") && !word.closest("[inert]") };
+  }, at);
+/** A row's kind by its action words. */
+const KIND_WORDS = { sortS: "Change,File it", sortN: "Choose type", check: "Snooze,Still accurate", appr: "Approve and publish" };
+/** Each write, the row kind and tab it is made from, the request it sends, and the taps that make it. */
+const ACTIONS = {
+  "File it": { kind: "sortS", tab: "To sort", re: /\/property$/, act: (row) => hit(row.getByRole("button", { name: "File it", exact: true })) },
+  // Made from a page with a suggested type (Change), which has a write word on the rows on either side of it.
+  "Leave without a type": {
+    kind: "sortS",
+    tab: "To sort",
+    re: /\/inbox$/,
+    act: async (row) => {
+      await hit(row.getByRole("button", { name: "Change" }));
+      await hit(row.getByRole("button", { name: "Leave without a type", exact: true }));
+      await sleep(STILL_MS);
+      await hit(row.getByRole("button", { name: "Leave it without a type", exact: true }));
+    },
+  },
+  Snooze: {
+    kind: "check",
+    tab: "To approve",
+    re: /\/review$/,
+    act: async (row) => {
+      await hit(row.getByRole("button", { name: "Snooze" }));
+      await hit(row.getByRole("button", { name: "7 days", exact: true }));
+      await sleep(STILL_MS);
+      await hit(row.getByRole("button", { name: "Snooze 7 days", exact: true }));
+    },
+  },
+  "Still accurate": { kind: "check", tab: "To approve", re: /\/review$/, act: (row) => hit(row.getByRole("button", { name: "Still accurate", exact: true })) },
+  Publish: {
+    kind: "appr",
+    tab: "To approve",
+    re: /\/approvals$/,
+    act: async (row) => {
+      await hit(row.getByRole("button", { name: "Approve and publish", exact: true }));
+      await hit(row.getByRole("button", { name: "Publish", exact: true }));
+    },
+  },
+};
+/** Shows a tab of the Inbox and waits as a person who has looked does. */
+const pickTab = async (p, name) => {
+  await hit(inbox(p).locator('[role="tab"]', { hasText: name }));
+  await p.waitForFunction((n) => document.querySelector('.web-inbox-col [role="tab"][aria-selected="true"]')?.textContent.includes(n), name, { timeout: 5000 });
+  await sleep(STILL_MS);
+};
 
 // ── Contrast, read off the screenshot's pixels ──────────────────────────────
 /**
@@ -576,8 +681,8 @@ try {
       const same = async (label, sel) => {
         const got = {};
         for (const who of ["branch", "main"]) {
-          await pages[who].mouse.move(c.width - 60, 700);
-          await frames(pages[who]);
+          await offPage(pages[who]);
+          await still(pages[who]);
           got[who] = await drawn(pages[who], sel);
         }
         const diff = firstDiff(got.branch, got.main);
@@ -658,6 +763,16 @@ try {
     Object.values(kinds).every(Boolean),
     JSON.stringify(Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, v?.name ?? null]))),
   );
+  /** The 400 ms class cases' results, for the README's table. */
+  const classTable = [];
+  if (ONLY) {
+    await ctx.close();
+    if (ONLY.has("class")) await classCases();
+    if (ONLY.has("reread")) await rereadCases();
+    if (ONLY.has("slow")) await slowTabs();
+    writeFileSync(join(SHOTS, "class-cases.json"), JSON.stringify(classTable, null, 1));
+    throw new OnlyDone();
+  }
   // Every button a finger lands on (action words, tabs, the header's menu button) is 44 px tall or more; a row's
   // own name button is as tall as its two lines.
   const tooSmall = await inbox(page).evaluate((root) =>
@@ -972,6 +1087,9 @@ try {
   const sheetCloses = [[60, 0], [150, 0], [250, 0], [350, 0], [350, 150], [450, 0], [1500, 0], [5000, 0]].map(([after, hold]) => ({
     id: `close the sheet by its handle, then the page's Helpful pressed at ${after} ms${hold ? `, released at ${after + hold} ms` : ""}`,
     meant: after >= 400 ? 1 : 0,
+    // No main to compare with (main has no sheet): the write is meant by name, a press on Helpful made 450 ms or
+    // more after the sheet went.
+    named: after >= 400,
     after,
     hold,
   }));
@@ -984,10 +1102,12 @@ try {
     const mainN = main ? main.writes.length : null;
     // A timed press says which side of 400 ms the page saw it on: a run whose own lag moved it across fails.
     if (s.after !== undefined) check(`${mode}, ${where}: ${s.id}: …the page saw the press ${r.gaps[0]} ms after the move, on the asked side of 400`, s.after >= 400 ? r.gaps[0] >= 400 : r.gaps[0] < 400, `${r.gaps[0]} ms`);
-    table.push({ mode, where, id: s.id, main: mainN, branch: r.writes.length, gaps: r.gaps });
+    table.push({ mode, where, id: s.id, main: mainN, branch: r.writes.length, named: !!s.named, gaps: r.gaps });
+    // The branch writes only the meant write, and only where main makes it too; with no main to compare with, only
+    // a write this script names as meant (`named`). No other exemption.
     check(
       `${mode}, ${where}: ${s.id}: ${s.meant ? "only the meant write" : "nothing"} is sent${mainN === null ? "" : `, never more than main (${mainN})`}`,
-      r.writes.length === s.meant && (mainN === null || r.writes.length <= Math.max(mainN, s.meant)),
+      r.writes.length === s.meant && (mainN === null ? r.writes.length === 0 || !!s.named : r.writes.length <= mainN),
       `${r.writes.join(", ") || "no writes"}${r.gaps?.length ? `; gaps ${r.gaps.join("/")} ms` : ""}`,
     );
     if (s.run === "around") check(`${mode}, ${where}: …after ${s.act}, nothing is left open, inert or focused on a write`, r.left.open === 0 && r.left.menus === 0 && r.left.inert === 0 && !r.left.focusOnWrite, JSON.stringify(r.left));
@@ -1050,72 +1170,382 @@ try {
     await probe("light", false);
   }
   writeFileSync(join(SHOTS, "write-counts.json"), JSON.stringify(table, null, 1));
-  const worse = table.filter((r) => r.main !== null && r.branch > r.main && !(r.branch === 1 && /File it|Still accurate/.test(r.id)));
+  const worse = table.filter((r) => (r.main === null ? r.branch > 0 && !r.named : r.branch > r.main));
   check(`the probe: ${table.length} gestures, this branch never writes where main does not`, worse.length === 0, worse.map((r) => `${r.mode} ${r.where} ${r.id}: ${r.branch} vs ${r.main}`).join(" | "));
   const mainExtra = table.filter((r) => r.main !== null && r.main > r.branch);
   console.log(`main sent more writes than this branch in ${mainExtra.length} gestures:`);
   for (const r of mainExtra.filter((x) => x.mode === "light" && x.where === "list")) console.log(`  ${r.id}: main ${r.main}, branch ${r.branch}`);
 
-  // ── 4b. Slow writes and another tab: a written row's done marker stays in the list it was written from ──
-  // Each write is held at the browser until the tab is switched, then answered: the new tab draws no done row, and
-  // its rows are as many as its count says.
-  {
+  // ── 4b. Slow writes, re-reads, and another tab ──────────────────────────────
+  await classCases();
+  await rereadCases();
+  await slowTabs();
+  writeFileSync(join(SHOTS, "class-cases.json"), JSON.stringify(classTable, null, 1));
+
+  /** The rows drawn now, in order, with the spots a finger aims at in each. */
+  function rowsNow(p) {
+    return p.evaluate(() =>
+      [...document.querySelectorAll(".web-inbox-col .web-inbox-row")].map((li) => {
+        const at = (el) => {
+          const q = el?.getBoundingClientRect();
+          return q && q.width ? { x: q.left + q.width / 2, y: q.top + q.height / 2 } : null;
+        };
+        const acts = [...li.querySelectorAll(".web-inbox-acts .web-inbox-act")].filter((b) => b.getClientRects().length);
+        const r = li.getBoundingClientRect();
+        return {
+          key: li.dataset.key,
+          doc: li.dataset.key?.slice(2) ?? null,
+          name: li.querySelector(".web-inbox-name")?.textContent ?? "",
+          words: acts.map((b) => b.textContent.replace(/\s+/g, " ").trim()),
+          main: at(li.querySelector(".web-inbox-act.is-main:not(.is-trigger)")),
+          trigger: at(li.querySelector(".web-inbox-act.is-trigger")),
+          last: at(acts.at(-1)),
+          top: Math.round(r.top * 2) / 2,
+          height: Math.round(r.height * 2) / 2,
+          open: li.classList.contains("is-open"),
+          done: li.classList.contains("is-done"),
+          busy: li.getAttribute("aria-busy") === "true",
+          asking: !!li.querySelector(".web-inbox-ask"),
+        };
+      }),
+    );
+  }
+  /** Every write matching `pattern` waits at the browser until `release`, then is answered as the probe answers writes. */
+  async function holdWrites(p, pattern) {
+    let release;
+    const held = new Promise((r) => (release = r));
+    const handler = async (route) => {
+      if (route.request().method() === "GET") return route.fallback();
+      await held;
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ revision: "0".repeat(64), changed: true }) });
+    };
+    await p.route(pattern, handler);
+    return { release: () => release(), off: () => p.unroute(pattern, handler) };
+  }
+  /**
+   * A row of `kind`, the nearest rows above and below it with a write word, and another row that opens (below it
+   * first). A page with no type has no write word, so the nearest is not always the next row.
+   */
+  function aimRows(rows, kind) {
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].words.join(",") !== KIND_WORDS[kind]) continue;
+      const above = rows.slice(0, i).findLast((r) => r.main);
+      const below = rows.slice(i + 1).find((r) => r.main);
+      const others = [...rows.slice(i + 1), ...rows.slice(0, i).reverse()].filter((r) => r.trigger && r !== above && r !== below);
+      if (above && below && others.length) return { r: rows[i], above, below, nb: others[0] };
+    }
+    return null;
+  }
+
+  /**
+   * The class of review round 2's finding: a write held at the browser, its row tried again (its words do nothing
+   * while the write is out), a row two away opened (and, `closed`, closed again 450 ms later), the answer let
+   * through 550 ms after, then presses `at` ms after the row turned done, on `aim`: "a" where the row's write was,
+   * "b" the row below's write word, "c" the row above's. Nothing moves when the answer lands. `reviewer`: the
+   * review's own steps instead, the row's trigger pressed while its write is out, no neighbour, and the presses on
+   * the spot where the row below's write word is drawn while the row is closed (where it slid up to in the review).
+   */
+  async function classReplay(p, surface, label, { closed, aim, at, reviewer = false }) {
+    const w = ACTIONS[label];
+    await freshInbox(p, ORIGIN, surface);
+    // In the write's own tab, else in All (a page with no type has none with a write word on both sides in To sort).
+    await pickTab(p, w.tab);
+    let plan0 = aimRows(await rowsNow(p), w.kind);
+    if (!plan0) {
+      await pickTab(p, "All");
+      plan0 = aimRows(await rowsNow(p), w.kind);
+    }
+    if (!plan0) return { missing: `a ${label} row in ${w.tab} or All with a write word above and below it and a row two away that opens` };
+    await center(p, plan0.r.name);
+    await sleep(STILL_MS);
+    const find = (rows, key) => rows.find((r) => r.key === key);
+    const t = await recorder(p);
+    const pattern = new RegExp(`/api/notes/[^/]+${w.re.source}`);
+    const hold = await holdWrites(p, pattern);
+    const sent = p.waitForRequest((r) => r.method() !== "GET" && pattern.test(new URL(r.url()).pathname), { timeout: 10000 });
+    await w.act(rowOf(p, plan0.r.name));
+    await sent;
+    let rows = await rowsNow(p);
+    const busy = find(rows, plan0.r.key);
+    const closedSpot = find(rows, plan0.below.key).main;
+    const tried = (reviewer ? [busy.trigger] : [busy.trigger, busy.main, busy.last]).filter(Boolean);
+    for (const spot of tried) await press(p, spot.x, spot.y, 0, true);
+    await frames(p);
+    rows = await rowsNow(p);
+    const busyAfter = find(rows, plan0.r.key);
+    const triedSent = t.writes.length - 1;
+    const nb = find(rows, plan0.nb.key);
+    if (!reviewer) await press(p, nb.trigger.x, nb.trigger.y, 0, true);
+    if (!reviewer) await rowOf(p, nb.name).locator(".web-inbox-choices").waitFor({ timeout: 5000 });
+    if (closed && !reviewer) {
+      await sleep(STILL_MS);
+      // Where its trigger is now: opening may have scrolled its choices into view.
+      const again = find(await rowsNow(p), plan0.nb.key).trigger;
+      await press(p, again.x, again.y, 0, true);
+      await rowOf(p, nb.name).locator(".web-inbox-choices").waitFor({ state: "detached", timeout: 5000 });
+    }
+    await sleep(550);
+    const before = await rowsNow(p);
+    const target = reviewer ? closedSpot : { a: find(before, plan0.r.key).last, b: find(before, plan0.below.key).main, c: find(before, plan0.above.key).main }[aim];
+    const aimedAt = reviewer ? null : { a: plan0.r, b: plan0.below, c: plan0.above }[aim];
+    // The spot is on screen and on the row it is meant for (the written row's words are inert, so only the row).
+    const seen = target && target.y > 0 && target.y < (p.viewportSize()?.height ?? 0) ? await under(p, target) : null;
+    if (!seen || (aimedAt && (seen.key !== aimedAt.key || (aim !== "a" && !seen.word)))) return { missing: `the spot ${aim ?? "below"} in view, on ${aimedAt?.name ?? "a row"}` };
+    // What is under the spot as the answer comes: a press that lands on something else soon after was aimed at this.
+    await p.evaluate((key) => {
+      window.__doneAt = null;
+      window.__downs = [];
+      window.addEventListener("pointerdown", (e) => window.__downs.push(e.timeStamp), { capture: true });
+      const li = document.querySelector(`.web-inbox-col .web-inbox-row[data-key="${CSS.escape(key)}"]`);
+      new MutationObserver((_, mo) => {
+        if (!li.classList.contains("is-done")) return;
+        window.__doneAt = performance.now();
+        mo.disconnect();
+      }).observe(li, { attributes: true, attributeFilter: ["class"] });
+    }, plan0.r.key);
+    const pre = await under(p, target);
+    hold.release();
+    await p.waitForFunction(() => window.__doneAt !== null, null, { polling: "raf", timeout: 10000 });
+    const lag = await p.evaluate(() => performance.now() - window.__doneAt);
+    const presses = [];
+    let waited = lag;
+    for (const ms of at) {
+      await sleep(Math.max(0, ms - waited));
+      presses.push(await under(p, target));
+      await press(p, target.x, target.y, 0, true);
+      waited = await p.evaluate(() => performance.now() - window.__doneAt);
+    }
+    await settle(p, t);
+    const gaps = (await p.evaluate(() => window.__downs.map((d) => d - window.__doneAt))).map(Math.round);
+    const after = await rowsNow(p);
+    // Every row's box, before the answer and once it landed (and the presses were made): none moved.
+    const moved = before.filter((r) => {
+      const n = find(after, r.key);
+      return !n || n.top !== r.top || n.height !== r.height;
+    });
+    await hold.off();
+    return { plan: plan0, busyBefore: busy, busyAfter, triedSent, writes: t.writes.slice(1), docs: t.docs.slice(1), gaps, presses, pre, moved: moved.map((r) => r.name), below: plan0.below, rows: after };
+  }
+
+  /**
+   * Runs a timed replay again (twice at most) when the page saw a press more than 40 ms off the time asked, or on the
+   * other side of 400 ms: the run's own lag, not the Inbox. Only a replay whose outcome was right for the times the
+   * page saw (`ok`) is run again; a wrong one is returned at once and fails.
+   */
+  async function timed(replay, asked, ok) {
+    let r;
+    for (let i = 0; i < 3; i++) {
+      r = await replay();
+      const gaps = r.gaps ?? [r.gap];
+      if (r.missing || !ok(r) || gaps.every((g, j) => g >= asked[j] - 5 && g <= asked[j] + 40 && g < 400 === asked[j] < 400)) break;
+      console.log(`again: the page saw the presses at ${gaps.join("/")} ms, asked ${asked.join("/")}`);
+    }
+    return r;
+  }
+
+  async function classCases() {
+    const c = await newContext({ mode: "light" });
+    const p = await signIn(c, "class");
+    for (const surface of ["list", "sheet"]) {
+      for (const label of Object.keys(ACTIONS)) {
+        const opensOnRow = label === "Leave without a type" || label === "Snooze";
+        // A row two away open while the answer lands: the rows around the written one do nothing until it closes.
+        for (const aim of ["a", "b", "c"]) {
+          const r = await timed(() => classReplay(p, surface, label, { closed: false, aim, at: [50, 100, 200, 350] }), [50, 100, 200, 350], (x) => x.writes.length === 0);
+          const id = `${surface}: ${label} held, its row tried again, a row two away opened, the answer let through, then presses on ${{ a: "where its write was", b: "the row below's write word", c: "the row above's write word" }[aim]} at 50/100/200/350 ms`;
+          check(`${id}: the gesture found its target`, !r.missing, r.missing ?? "");
+          if (r.missing) continue;
+          check(`${id}: …while the write was out, its row's words did nothing (no new open row, nothing sent), and it showed it was busy`, r.triedSent === 0 && r.busyAfter.busy && r.busyAfter.open === opensOnRow && !r.busyAfter.done, JSON.stringify({ sent: r.triedSent, busy: r.busyAfter.busy, open: r.busyAfter.open }));
+          check(`${id}: …the answer moved no row (every row's box is the same)`, r.moved.length === 0, r.moved.join(", "));
+          check(`${id}: …the presses, seen ${r.gaps.join("/")} ms after the row turned done, sent nothing`, r.writes.length === 0 && r.gaps.length === 4 && r.gaps.every((g, i) => g >= [50, 100, 200, 350][i] - 5 && g < 400), `${r.writes.join(", ") || "no writes"}; under: ${r.presses.map((x) => x.word ?? "-").join("/")}`);
+          classTable.push({ surface, id: `${label}: ${{ a: "where its write was", b: "the row below's write word", c: "the row above's write word" }[aim]}, a row two away open, at 50/100/200/350 ms`, presses: 4, writes: r.writes.length });
+        }
+        // Nothing open when the answer lands: nothing moved, so a press on the row below's write word acts at once, on
+        // that row, whether 50 ms or 450 ms after.
+        for (const ms of [50, 450]) {
+          const r = await timed(() => classReplay(p, surface, label, { closed: true, aim: "b", at: [ms] }), [ms], () => true);
+          const id = `${surface}: ${label} held, a row two away opened and closed, the answer let through, then the row below's write word at ${ms} ms`;
+          check(`${id}: the gesture found its target`, !r.missing, r.missing ?? "");
+          if (r.missing) continue;
+          check(`${id}: …while the write was out, its row's words did nothing and it showed it was busy`, r.triedSent === 0 && r.busyAfter.busy && r.busyAfter.open === opensOnRow && !r.busyAfter.done, JSON.stringify({ sent: r.triedSent, busy: r.busyAfter.busy, open: r.busyAfter.open }));
+          check(`${id}: …the answer moved no row`, r.moved.length === 0, r.moved.join(", "));
+          const word = r.presses[0];
+          const asks = word.word === "Approve and publish";
+          const below = r.rows.find((x) => x.key === r.plan.below.key);
+          check(
+            `${id}: …the press, seen ${r.gaps[0]} ms after, acts on its first activation, on the row it was aimed at (${r.plan.below.name})`,
+            word.key === r.plan.below.key && (asks ? r.writes.length === 0 && below.asking : r.writes.length === 1 && r.docs[0] === r.plan.below.doc),
+            `${r.writes.join(", ") || "no writes"}; under ${word.word} on ${word.key}`,
+          );
+          classTable.push({ surface, id: `${label}: nothing open, the row below's ${word.word} at ${ms} ms`, presses: 1, writes: r.writes.length, acted: asks ? "asks" : "writes that row" });
+        }
+        // The review's own steps (File it and Still accurate): the row's trigger pressed while its write is out, the
+        // answer let through 550 ms later, then a press 50 or 87 ms after on the spot the row below's write word has
+        // with the row closed. Whatever is there acts only if it was there before the answer came; a word that came
+        // under the finger with the answer does nothing for 400 ms.
+        if (label === "File it" || label === "Still accurate") {
+          for (const ms of [50, 87]) {
+            const r = await timed(() => classReplay(p, surface, label, { reviewer: true, at: [ms] }), [ms], () => true);
+            const id = `${surface}: the review's steps: ${label} held, its row's trigger pressed, the answer let through, then the spot below it at ${ms} ms`;
+            check(`${id}: the gesture found its target`, !r.missing, r.missing ?? "");
+            if (r.missing) continue;
+            const post = r.presses[0];
+            const same = r.pre.key === post.key && r.pre.word === post.word;
+            const acts = same || r.gaps[0] >= 400;
+            check(`${id}: …the row did not open while its write was out, and the answer moved no row`, r.triedSent === 0 && !r.busyAfter.open && r.moved.length === 0, JSON.stringify({ open: r.busyAfter.open, moved: r.moved }));
+            check(
+              `${id}: …the press, seen ${r.gaps[0]} ms after, ${same ? "on the word that was there before the answer, acts on it" : "on a word that came with the answer, does nothing"}`,
+              acts ? post.writes && r.writes.length === 1 && `${post.key.slice(0, 2)}${r.docs[0]}` === post.key : r.writes.length === 0,
+              `before: ${r.pre.word} on ${r.pre.key}; at the press: ${post.word} on ${post.key}; ${r.writes.join(", ") || "no writes"}`,
+            );
+            classTable.push({ surface, id: `the review's steps, ${label}: the spot below at ${ms} ms`, presses: 1, writes: r.writes.length, acted: same ? `the word there all along (${post.word})` : "nothing" });
+          }
+        }
+      }
+    }
+    await c.close();
+  }
+
+  /**
+   * Another session changes the list above the finger: the next read of To approve is held and answered without
+   * the first page sent for approval ("removed": another session approved it) or with a new one at the top
+   * ("added"). The press aims at a page due a check whose neighbour slides into its place; it begins `at` ms after
+   * the rows changed. Under 400 ms it writes nothing; from 450 ms on it acts on what is there now.
+   */
+  async function rereadReplay(p, surface, change, at) {
+    await freshInbox(p, ORIGIN, surface);
+    await pickTab(p, "To approve");
+    let rows = await rowsNow(p);
+    const checks = rows.filter((r) => r.words.join(",") === KIND_WORDS.check);
+    if (checks.length < 3 || rows.indexOf(checks[0]) < 1) return { missing: "three pages due a check under a page sent for approval" };
+    const aimRow = change === "removed" ? checks[0] : checks[1];
+    const trigger = checks[2];
+    // The list at its top, so the change lands in view: scrolled, the browser's scroll anchoring would keep the rows
+    // in view still when a row above them comes or goes (the press then lands on its own page's word).
+    await p.evaluate(() => {
+      for (let el = document.querySelector(".web-inbox-col .web-inbox-rows"); el; el = el.parentElement) el.scrollTop = 0;
+    });
+    await sleep(STILL_MS);
+    const shown = (await rowsNow(p)).find((r) => r.key === trigger.key);
+    if (!shown?.main || shown.main.y > (p.viewportSize()?.height ?? 0) - 30) return { missing: `${trigger.name}'s Still accurate in view with the list at its top` };
+    const t = await recorder(p);
+    let release;
+    const held = new Promise((r) => (release = r));
+    let caught;
+    const intercepted = new Promise((r) => (caught = r));
+    const re = /\/api\/orgs\/[^/]+\/needs-review$/;
+    const handler = async (route) => {
+      const resp = await route.fetch();
+      const body = await resp.json();
+      const first = body.items[0];
+      if (change === "removed") {
+        body.items = body.items.filter((i) => i.docId !== first.docId);
+        body.counts.total -= 1;
+      } else {
+        body.items = [{ ...first, docId: "00000000-0000-4000-8000-00000000a0a1", title: "Sent by another session", relPath: first.relPath.replace(/[^/]+$/, "Sent by another session.md") }, ...body.items];
+        body.counts.total += 1;
+      }
+      caught();
+      await held;
+      await route.fulfill({ response: resp, json: body });
+    };
+    await p.route(re, handler);
+    rows = await rowsNow(p);
+    const trig = rows.find((r) => r.key === trigger.key);
+    await press(p, trig.main.x, trig.main.y, 0, true);
+    await intercepted;
+    await sleep(STILL_MS);
+    rows = await rowsNow(p);
+    const aim = rows.find((r) => r.key === aimRow.key).main;
+    await p.evaluate(() => {
+      window.__movedAt = null;
+      window.__downs = [];
+      window.addEventListener("pointerdown", (e) => window.__downs.push(e.timeStamp), { capture: true });
+      new MutationObserver((_, mo) => {
+        window.__movedAt = performance.now();
+        mo.disconnect();
+      }).observe(document.querySelector(".web-inbox-col .web-inbox-rows"), { childList: true });
+    });
+    release();
+    await p.waitForFunction(() => window.__movedAt !== null, null, { polling: "raf", timeout: 10000 });
+    const lag = await p.evaluate(() => performance.now() - window.__movedAt);
+    await sleep(Math.max(0, at - lag));
+    const there = await under(p, aim);
+    await press(p, aim.x, aim.y, 0, true);
+    await settle(p, t);
+    const gap = Math.round(await p.evaluate(() => window.__downs[0] - window.__movedAt));
+    await p.unroute(re, handler);
+    return { aimRow, there, gap, writes: t.writes.slice(1), docs: t.docs.slice(1), first: t.writes.length };
+  }
+
+  async function rereadCases() {
+    const c = await newContext({ mode: "light" });
+    const p = await signIn(c, "reread");
+    for (const surface of ["list", "sheet"]) {
+      for (const change of ["removed", "added"]) {
+        for (const at of [60, 150, 350, 450]) {
+          const r = await timed(() => rereadReplay(p, surface, change, at), [at], (x) => x.writes.length === (x.gap >= 400 ? 1 : 0));
+          const id = `${surface}: a re-read ${change === "removed" ? "takes out a page above" : "puts a new page above"} the finger, then Still accurate on ${r.aimRow?.name ?? "?"} pressed at ${at} ms`;
+          check(`${id}: the gesture found its target`, !r.missing, r.missing ?? "");
+          if (r.missing) continue;
+          check(`${id}: …the page sent the Still accurate that set off the re-read`, r.first >= 1);
+          // The point of the case: when the press began, another page's write word was under the finger.
+          check(`${id}: …the press, seen ${r.gap} ms after the rows changed, landed on another page's write word`, r.there.writes && r.there.key !== `r:${r.aimRow.doc}`, JSON.stringify(r.there));
+          const meant = at >= 400 ? 1 : 0;
+          check(
+            `${id}: …${meant ? "it acts on its first activation, on the page now under the finger" : "it writes nothing"}`,
+            (at >= 400 ? r.gap >= 400 : r.gap < 400) && r.writes.length === meant && (!meant || `r:${r.docs[0]}` === r.there.key),
+            `${r.writes.join(", ") || "no writes"}; gap ${r.gap} ms`,
+          );
+          classTable.push({ surface, id: `a re-read ${change === "removed" ? "takes out" : "adds"} a page above the finger, Still accurate pressed at ${at} ms`, presses: 1, writes: r.writes.length, gap: r.gap });
+        }
+      }
+    }
+    await c.close();
+  }
+
+  /**
+   * A write held until the tab is switched, then answered: a written row's done marker is drawn only in the list it
+   * was written from. The new tab draws no done row and its rows are as many as its count says; where the new tab
+   * lists the written page too, the page is drawn live or not at all, never done.
+   */
+  async function slowTabs() {
     const c = await newContext({ mode: "light" });
     const p = await signIn(c, "slow-writes");
-    const slow = [
-      { label: "File it", tab: "To approve", re: /\/property$/, act: async () => rowOf(p, T.sortS).getByRole("button", { name: "File it", exact: true }).tap() },
-      {
-        label: "Leave without a type",
-        tab: "To approve",
-        re: /\/inbox$/,
-        act: async () => {
-          await rowOf(p, T.sortN).getByRole("button", { name: "Choose type" }).tap();
-          await rowOf(p, T.sortN).getByRole("button", { name: "Leave without a type" }).tap();
-          await sleep(STILL_MS);
-          await rowOf(p, T.sortN).getByRole("button", { name: "Leave it without a type" }).tap();
-        },
-      },
-      {
-        label: "Snooze",
-        tab: "To sort",
-        re: /\/review$/,
-        act: async () => {
-          await rowOf(p, T.check).getByRole("button", { name: "Snooze" }).tap();
-          await rowOf(p, T.check).getByRole("button", { name: "7 days" }).tap();
-          await sleep(STILL_MS);
-          await rowOf(p, T.check).getByRole("button", { name: "Snooze 7 days" }).tap();
-        },
-      },
-      { label: "Still accurate", tab: "To sort", re: /\/review$/, act: async () => rowOf(p, T.check).getByRole("button", { name: "Still accurate", exact: true }).tap() },
-      {
-        label: "Publish",
-        tab: "To sort",
-        re: /\/approvals$/,
-        act: async () => {
-          await rowOf(p, T.appr).getByRole("button", { name: "Approve and publish" }).tap();
-          await rowOf(p, T.appr).getByRole("button", { name: "Publish", exact: true }).tap();
-        },
-      },
+    const cases = [
+      ["File it", "All", "To approve"],
+      ["Leave without a type", "All", "To approve"],
+      ["Snooze", "All", "To sort"],
+      ["Still accurate", "All", "To sort"],
+      ["Publish", "All", "To sort"],
+      // The new tab lists the written page too (review round 2: the five above passed with the view check gone).
+      ["File it", "To sort", "All"],
+      ["Leave without a type", "To sort", "All"],
+      ["Snooze", "To approve", "All"],
+      ["Still accurate", "To approve", "All"],
+      ["Publish", "To approve", "All"],
+      ["File it", "All", "To sort"],
+      ["Leave without a type", "All", "To sort"],
+      ["Snooze", "All", "To approve"],
+      ["Still accurate", "All", "To approve"],
+      ["Publish", "All", "To approve"],
     ];
-    for (const w of slow) {
+    for (const [label, from, to] of cases) {
+      const includes = to === "All" || to === ACTIONS[label].tab;
+      const w = ACTIONS[label];
+      const name = kinds[w.kind].name;
       await freshInbox(p, ORIGIN, "list");
-      const name = { "File it": T.sortS, "Leave without a type": T.sortN, Snooze: T.check, "Still accurate": T.check, Publish: T.appr }[w.label];
+      if (from !== "All") await pickTab(p, from);
       await center(p, name);
       await sleep(STILL_MS);
-      let release;
-      const held = new Promise((r) => (release = r));
-      const handler = async (route) => {
-        if (route.request().method() === "GET") return route.continue();
-        await held;
-        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ revision: "0".repeat(64), changed: true }) });
-      };
       const pattern = new RegExp(`/api/notes/[^/]+${w.re.source}`);
-      await p.route(pattern, handler);
+      const hold = await holdWrites(p, pattern);
       const sentReq = p.waitForRequest((r) => r.method() !== "GET" && pattern.test(new URL(r.url()).pathname), { timeout: 10000 });
-      await w.act();
+      await w.act(rowOf(p, name));
       await sentReq;
-      await p.locator('.web-inbox-col [role="tab"]', { hasText: w.tab }).tap();
-      release();
+      await hit(p.locator('.web-inbox-col [role="tab"]', { hasText: to }));
+      const listsIt = await p.evaluate((n) => [...document.querySelectorAll(".web-inbox-col .web-inbox-name")].some((x) => x.textContent === n), name);
+      hold.release();
       await p.waitForResponse((r) => r.request().method() !== "GET" && pattern.test(new URL(r.url()).pathname), { timeout: 10000 });
       await frames(p);
       await frames(p);
@@ -1125,16 +1555,15 @@ try {
           selected: tab?.getAttribute("aria-selected"),
           count: Number(tab?.querySelector(".web-inbox-tab-count")?.textContent ?? -1),
           rows: document.querySelectorAll(".web-inbox-col .web-inbox-row").length,
-          done: document.querySelectorAll(".web-inbox-col .web-inbox-row.is-done").length,
-          names: [...document.querySelectorAll(".web-inbox-col .web-inbox-name")].map((n) => n.textContent),
+          done: [...document.querySelectorAll(".web-inbox-col .web-inbox-row.is-done .web-inbox-name")].map((n) => n.textContent),
         };
-      }, w.tab);
+      }, to);
       check(
-        `${w.label} answered after a switch to ${w.tab}: no done row there, its rows as many as its count, the written page not drawn there`,
-        after.selected === "true" && after.done === 0 && after.rows === after.count && !after.names.includes(name),
-        JSON.stringify({ ...after, names: after.names.length }),
+        `${label} in ${from}, answered after a switch to ${to}${includes ? ", which lists that page too" : ""}: no done row there, its rows as many as its count`,
+        after.selected === "true" && after.done.length === 0 && after.rows === after.count && listsIt === includes,
+        JSON.stringify({ ...after, listsIt }),
       );
-      await p.unroute(pattern, handler);
+      await hold.off();
     }
     await c.close();
   }
@@ -1458,14 +1887,20 @@ try {
   }
   for (const m of Object.keys(lowest)) console.log(`lowest contrast, ${m}: text ${lowest[m].text.toFixed(2)}:1, icons ${lowest[m].icon.toFixed(2)}:1, handle ${lowest[m].handle.toFixed(2)}:1`);
   check("no page or console errors, no layout problems", problems.length === 0, problems.join(" | "));
+  if (fails) exitCode = 1;
 } catch (e) {
-  console.error(e);
-  if (problems.length) console.error(problems.join("\n"));
-  for (const s of servers) console.error(`--- server ${s.origin}, last lines:\n${s.log.split("\n").slice(-30).join("\n")}`);
-  exitCode = 1;
+  if (e instanceof OnlyDone) {
+    console.log(`${problems.length ? "FAIL" : "PASS"}  no page or console errors, no layout problems${problems.length ? `  (${problems.join(" | ")})` : ""}`);
+    if (fails || problems.length) exitCode = 1;
+  } else {
+    console.error(e);
+    if (problems.length) console.error(problems.join("\n"));
+    for (const s of servers) console.error(`--- server ${s.origin}, last lines:\n${s.log.split("\n").slice(-30).join("\n")}`);
+    exitCode = 1;
+  }
 } finally {
   await browser?.close().catch(() => undefined);
   await cleanup();
 }
-console.log(exitCode === 0 ? `ALL PASS: ${passes} checks (shots in ${SHOTS})` : `FAILED after ${passes} passing checks`);
+console.log(exitCode === 0 ? `ALL PASS: ${passes} checks (shots in ${SHOTS})` : `FAILED: ${fails || 1} failing, ${passes} passing checks`);
 process.exit(exitCode);

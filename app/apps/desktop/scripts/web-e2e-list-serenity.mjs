@@ -465,6 +465,29 @@ async function expand(page, name) {
 const park = (page) => page.mouse.move(page.viewportSize().width - 60, page.viewportSize().height - 40);
 /** Two animation frames: what the last input changed (a hover, a focus) is drawn. */
 const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+/**
+ * Until the page is still: fonts in, then 15 frames in a row with the same hovered elements and no transition or
+ * animation with an end running. Review round 2 found a Paper & Ink button's background once different from main's:
+ * the pointer was parked on a row's File it, and with touch the browser takes hover back to the last finger about
+ * 145 ms after a move, then hands it to whatever is under the pointer again at the next layout change (a re-read),
+ * so whether File it read as hovered depended on the run's timing (traced on both builds, every time). The
+ * comparisons park the pointer off the page (`offPage`), where no layout change can hover anything, and wait here.
+ */
+const still = (page) =>
+  page.evaluate(async () => {
+    await document.fonts.ready;
+    const hovered = () => [...document.querySelectorAll(":hover")].map((e) => `${e.tagName}.${e.className}`).join(">");
+    let last = hovered();
+    for (let calm = 0, i = 0; calm < 15 && i < 180; i++) {
+      await new Promise((r) => requestAnimationFrame(r));
+      const now = hovered();
+      const moving = document.getAnimations().some((a) => a.playState === "running" && Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity));
+      calm = now === last && !moving ? calm + 1 : 0;
+      last = now;
+    }
+  });
+/** The pointer off the page: nothing under it to hover, whatever moves (see `still`). */
+const offPage = (page) => page.mouse.move(-5, -5);
 /** The phone's sidebar sheet, open. */
 async function openSidebar(page, tap = true) {
   const btn = page.locator(".web-topbar .web-sheet-open, .web-list-col .web-list-menu").filter({ visible: true }).first();
@@ -609,8 +632,8 @@ try {
         const capture = async (sel) => {
           const out = {};
           for (const who of ["branch", "main"]) {
-            await park(pages[who]);
-            await frames(pages[who]);
+            await offPage(pages[who]);
+            await still(pages[who]);
             out[who] = await drawn(pages[who], sel);
           }
           return out;
@@ -766,11 +789,10 @@ try {
         const same = async (label, sel) => {
           const got = {};
           for (const who of ["branch", "main"]) {
-            // A real move onto the parking spot, so hover is worked out on the layout as it is now on both sides
-            // (after a tap, the browser updates it on a timer, and one side's capture could beat it).
-            await pages[who].mouse.move(2, 2);
-            await park(pages[who]);
-            await frames(pages[who]);
+            // Off the page, so hover is the same on both sides (after a tap, the browser updates it on a timer,
+            // and one side's capture could beat it; see `still`).
+            await offPage(pages[who]);
+            await still(pages[who]);
             got[who] = await drawn(pages[who], sel);
           }
           let diff = !got.branch && !got.main ? null : firstDiff(got.branch, got.main);
