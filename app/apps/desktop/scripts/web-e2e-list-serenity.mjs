@@ -38,14 +38,18 @@
 //      the sidebar's Inbox is a bottom sheet (a dialog, the page behind
 //      inert), which a pick closes and opens that page, as do Escape, the
 //      handle and a tap on the page; a row's Change, Choose type and Snooze
-//      are the app's own menu, as on main, kept inside the window beside its
-//      button and never over it, with 44 px items, for the first, a middle
-//      and the last row; a double tap on each button at 50 to 450 ms sends
-//      nothing; a tap on an item acts at once; the keyboard, Escape and a tap
-//      outside work as on main; toasts show over the Inbox sheet; Back and a
-//      route change close an open menu; Ctrl/⌘ K closes the Inbox sheet and
-//      opens Search; nothing is left inert; focus stays in the Inbox sheet;
-//      nothing scrolls sideways;
+//      are main's menu, unchanged (review round 7), placed as main places it:
+//      lined up with its button's right edge, 4 px under it, never over it,
+//      for the first, a middle and the last row; a double tap on each button
+//      at 50 to 450 ms sends nothing; a quick tap on the row above's button
+//      sends nothing and opens that menu; a tap on an item acts at once; with
+//      a mouse at 390 px a pick acts and the menu stays put under the
+//      pointer; the keyboard, Escape and a tap outside work as on main; in the
+//      Inbox sheet every item of the last row's menu can be reached and
+//      tapped; toasts show over the Inbox sheet; Back and a route change close
+//      an open menu, and Forward leaves nothing over the page; Ctrl/⌘ K closes
+//      the Inbox sheet and opens Search; nothing is left inert; focus stays in
+//      the Inbox sheet; nothing scrolls sideways;
 //    - the chosen tab's underline paints 2 px, read off the screenshot's
 //      pixels (desktop light and dark, the phone's /review and sheet);
 //    - Graphite and Paper & Ink: the Inbox and All notes, at 1280 and at 390,
@@ -1251,12 +1255,14 @@ try {
       return [...inert, ...hidden].map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join(".")}${el.hasAttribute("inert") ? " inert" : " aria-hidden"}`);
     });
   /**
-   * A row's menus (Change, Choose type, Snooze) on a phone are the app's own menu, as on main, kept inside the
-   * window (review round 6, after five rounds of a sheet built for them; Inbox.tsx PhoneRowMenu). For the first, a
-   * middle and the last row of each, the menu is inside the window beside its button, no item over the button,
-   * every item 44 px or more, and Escape closes it and gives focus back. A double tap on each button at 50, 150,
-   * 250, 350 and 450 ms between taps sends nothing: the second tap lands on the button again, as on main. A tap on an
-   * item chooses it at once. The keyboard is main's: Enter or Space on the button opens it on its first item, the
+   * A row's menus (Change, Choose type, Snooze) on a phone are main's menu, unchanged (review round 7: after six
+   * rounds of menus built for the phone, they are out of this PR; keeping them inside the window and their items at
+   * 44 px is a follow-up). For the first, a middle and the last row of each, the menu is placed as main places it:
+   * lined up with its button's right edge, 4 px under it, inside the window's width, no item over the button (it
+   * may run past the window's bottom, as main's does), and Escape closes it and gives focus back. A double tap on
+   * each button at 50, 150, 250, 350 and 450 ms between taps sends nothing: the second tap lands on the button
+   * again, as on main. A quick tap on the row above's button sends nothing and opens that menu. A tap on an item
+   * chooses it at once. The keyboard is main's: Enter or Space on the button opens it on its first item, the
    * arrows move, Escape and Tab close it. A tap outside closes it, as on main. In the Inbox sheet a failed write's
    * toast shows above the sheet, Back closes an open menu with nothing pressed first, a route change takes it away;
    * and a resize across 700 px leaves nothing inert.
@@ -1320,15 +1326,15 @@ try {
           const items = [...el.querySelectorAll('[role^="menuitem"]')].map((x) => x.getBoundingClientRect());
           return {
             menu: [m.left, m.top, m.right, m.bottom].map(Math.round),
-            button: [b.top, b.bottom].map(Math.round),
+            button: [b.top, b.bottom, b.right].map(Math.round),
             over: items.some((r) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top),
             items: items.map((r) => Math.round(r.height)),
             placed: getComputedStyle(el).position,
           };
         });
         check(
-          `phone ${where}: ${k.label} on row ${i + 1} of ${n} opens the app's menu inside the window, beside its button and never over it, every item 44 px or more`,
-          g.menu[0] >= 0 && g.menu[1] >= 0 && g.menu[2] <= 390 && g.menu[3] <= 844 && !g.over && g.items.length > 0 && g.items.every((h) => h >= 44) && g.placed === "fixed",
+          `phone ${where}: ${k.label} on row ${i + 1} of ${n} opens main's menu where main places it: its right edge on its button's, 4 px under it, inside the window's width, never over its button`,
+          Math.abs(g.menu[2] - g.button[2]) <= 1 && Math.abs(g.menu[1] - g.button[1] - 4) <= 1 && g.menu[0] >= 0 && g.menu[2] <= 390 && !g.over && g.items.length > 0 && g.placed === "absolute",
           JSON.stringify(g),
         );
         if (where === "light, the sheet" && k.label === "Choose type" && i === n - 1) {
@@ -1358,6 +1364,57 @@ try {
       }
       check(`phone ${where}: a double tap on ${k.label} at 50, 150, 250, 350 and 450 ms between taps sends nothing and leaves one menu at most, as on main`, taps.every((t) => t.writes === 0 && t.counts && t.menus <= 1), JSON.stringify(taps));
       await closedClean(`the double taps on ${k.label} leave no menu open`);
+    }
+
+    // A quick tap on another row's button just after the first opens (review round 7: a menu that opened upward took
+    // that tap and snoozed the first row). The row above: main's menu opens down from its button, so the second tap
+    // reaches the row above's button, which opens its own menu, and nothing is sent. (The row below is under the
+    // first menu, on main as here: a named gap shared with main, in the README.)
+    await scope.locator(".web-list").first().evaluate((el) => el.scrollTo(0, 0));
+    await frames(p);
+    const triggers = scope.locator(".web-inbox-row [aria-haspopup='menu']").filter({ visible: true });
+    for (const ms of [60, 100]) {
+      const [lower, upper] = [await triggers.nth(2).evaluate(centre), await triggers.nth(1).evaluate(centre)];
+      const upperName = await triggers.nth(1).getAttribute("aria-label");
+      const [before, l0] = [writes.length, await lists()];
+      await p.touchscreen.tap(lower.x, lower.y);
+      // The time between the two taps is what is tried here.
+      await p.waitForTimeout(ms);
+      await p.touchscreen.tap(upper.x, upper.y);
+      await frames(p);
+      const open = await p.evaluate(() => document.querySelector('[aria-haspopup="menu"][aria-expanded="true"]')?.getAttribute("aria-label") ?? "none");
+      check(
+        `phone ${where}: a tap on the row above's button ${ms} ms after a menu opens sends nothing and opens that row's menu, as on main`,
+        writes.length === before && (await lists()) === l0 && open === upperName && (await menu.count()) === 1,
+        `${writes.slice(before).join(", ") || "no write"}; open: ${open}`,
+      );
+      if ((await menu.count()) > 0) await escapeMenu();
+    }
+    await closedClean("the quick second taps leave no menu open");
+
+    if (inSheet) {
+      // In the Inbox sheet main's menu is not cut off: every item of the last Choose type row's menu, and of the
+      // list's very last row's, can be scrolled to and is the element under its own centre (review round 7).
+      for (const [label, button] of [
+        ["the last Choose type row", kinds[1].rowsOf.last().getByRole("button", { name: kinds[1].button })],
+        ["the list's last row", scope.locator(".web-inbox-row").last().getByRole("button", { name: kinds[2].button })],
+      ]) {
+        await openAt(button);
+        const items = menu.locator('[role^="menuitem"]');
+        const count = await items.count();
+        let reached = 0;
+        for (let i = 0; i < count; i++) {
+          await items.nth(i).scrollIntoViewIfNeeded();
+          const on = await items.nth(i).evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return r.top >= 0 && r.bottom <= window.innerHeight + 1 && !!top && (top === el || el.contains(top));
+          });
+          if (on) reached++;
+        }
+        check(`phone ${where}: every item of ${label}'s menu can be scrolled to and tapped in the sheet`, count > 0 && reached === count, `${reached} of ${count}`);
+        await escapeMenu();
+      }
     }
 
     // A tap on an item chooses it at once, with no wait. The write is held, then answered 503, so nothing changes;
@@ -1437,14 +1494,27 @@ try {
     check(`phone ${where}: a tap outside closes it and does nothing else, as on main`, writes.length === outBefore && p.url() === outUrl && (await stillOpen()), `${JSON.stringify(spot)}; writes ${writes.slice(outBefore).join(", ") || "none"}; ${p.url() === outUrl ? "same page" : `went to ${p.url()}`}`);
     await closedClean("a tap outside closes the menu");
 
-    // A resize across the 700 px line: the menu goes with the phone layout, and nothing is left inert.
+    // A resize across the 700 px line and back with a menu open: main's menu closes on a pick, Escape, Tab or a
+    // press outside, never on a resize, so it stays open on its button (review round 7: the phone's menus are
+    // main's); nothing is left inert, and Escape then closes it.
     await openAt(chooser());
     await p.setViewportSize({ width: 820, height: 844 });
-    await menu.waitFor({ state: "detached", timeout: 5000 });
-    await closedClean("widening the window past 700 px closes the menu");
+    await frames(p);
     await p.setViewportSize({ width: 390, height: 844 });
     await frames(p);
-    await closedClean("narrowing it again opens nothing");
+    const resized = await p.evaluate(() => {
+      const m = document.querySelector('[role="menu"]');
+      const b = document.querySelector('[aria-haspopup="menu"][aria-expanded="true"]');
+      return m && b ? Math.round(m.getBoundingClientRect().right - b.getBoundingClientRect().right) : null;
+    });
+    if (inSheet) {
+      // Widening puts the Inbox sheet away (it is a phone's), and its menu goes with it.
+      await closedClean("across 700 px and back the sheet's menu goes with the sheet");
+    } else {
+      check(`phone ${where}: across 700 px and back an open menu stays open on its button, as main's does`, resized !== null && Math.abs(resized) <= 1, String(resized));
+      await escapeMenu();
+      await closedClean("…Escape then closes it");
+    }
     if (inSheet) {
       await reopen();
       // The browser's back with a menu open: nothing pressed or tapped first (review round 5: an Escape here hid
@@ -1461,6 +1531,17 @@ try {
       await closedClean("the browser's back with a menu open");
       await p.goForward();
       await p.waitForURL(backFrom, { timeout: 15000 });
+      await frames(p);
+      // Forward after that leaves nothing over the page that a tap could reach (review round 7).
+      const overPage = await p.evaluate(
+        () =>
+          [...document.querySelectorAll('[role="menu"] [role^="menuitem"]')].filter((el) => {
+            const r = el.getBoundingClientRect();
+            const top = r.width > 0 && r.height > 0 ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
+            return !!top && (top === el || el.contains(top));
+          }).length,
+      );
+      check(`phone ${where}: Forward after it leaves no menu item over the page that a tap could reach`, overPage === 0, `${overPage} item(s) under a tap`);
       await reopen();
       // A route change while a menu is open takes the Inbox away, and its menu with it, nothing pressed first.
       await openAt(kinds[0].rowsOf.first().getByRole("button", { name: kinds[0].button }));
@@ -1660,6 +1741,65 @@ try {
     check(`phone ${mode}: …and it is quiet`, quietRowsOk(await listRowShape(p)) && (await noOverflowX(p)));
     await p.screenshot({ path: join(SHOTS, `list-kb-390-${mode}.png`) });
     await phone.close();
+
+    // A mouse at 390 px (review round 7: a menu placed for the phone moved off the screen when the pointer entered
+    // it, and no pick acted). Main's menu stays where it opened under the pointer, a pick acts, Escape gives focus
+    // back. Every write is answered 503, so nothing changes; each one is counted.
+    const narrow = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: mode, storageState: await context.storageState() });
+    const m = watch(await narrow.newPage(), `mouse-390-${mode}`);
+    const picks = [];
+    m.on("request", (r) => r.method() !== "GET" && /\/api\/notes\/[^/]+\/(property|inbox|review)$/.test(new URL(r.url()).pathname) && picks.push(new URL(r.url()).pathname));
+    await m.route(/\/api\/notes\/[^/]+\/(property|inbox|review)$/, (route) =>
+      route.request().method() === "GET" ? route.continue() : route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "unavailable" }) }),
+    );
+    await m.goto(`${ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
+    await inboxReady(m);
+    await setTheme(m, mode);
+    await frames(m);
+    const mouseMenu = m.getByRole("menu");
+    const tries = [];
+    for (const [rowText, button] of [
+      ["Looks like", /^Change the type/],
+      ["No type yet", /^Choose a type/],
+      [null, /^Snooze /],
+    ]) {
+      const rowsOf = rowText ? inbox(m).locator(".web-inbox-row", { hasText: rowText }) : inbox(m).locator(".web-inbox-row", { has: m.locator("[data-strip='check']") });
+      const n = await rowsOf.count();
+      for (const [i, item] of [
+        [0, 0],
+        [Math.floor((n - 1) / 2), 0],
+        [n - 1, 0],
+        [Math.floor((n - 1) / 2), 1],
+      ]) {
+        const trigger = rowsOf.nth(i).getByRole("button", { name: button });
+        await trigger.scrollIntoViewIfNeeded();
+        await trigger.click();
+        await mouseMenu.waitFor({ timeout: 5000 });
+        const target = mouseMenu.locator('[role^="menuitem"]').nth(item);
+        await target.scrollIntoViewIfNeeded();
+        const before = await mouseMenu.boundingBox();
+        await target.hover();
+        await frames(m);
+        const after = await mouseMenu.boundingBox();
+        const sent = picks.length;
+        await target.click();
+        await m.locator(".toast").first().waitFor({ timeout: 5000 });
+        tries.push({ row: i + 1, item, moved: Math.round(before.x) !== Math.round(after.x) || Math.round(before.y) !== Math.round(after.y), acted: picks.length === sent + 1 });
+        await m.locator(".toast .toast-close").first().click();
+        await m.locator(".toast").first().waitFor({ state: "detached", timeout: 5000 });
+      }
+    }
+    check(`mouse 390 ${mode}: 12 picks in the three menus each send their write, and no menu moves when the pointer enters it, as on main`, tries.length === 12 && tries.every((t) => t.acted && !t.moved), JSON.stringify(tries.filter((t) => !t.acted || t.moved)));
+    const escTrigger = inbox(m).locator(".web-inbox-row", { hasText: "No type yet" }).first().getByRole("button", { name: /^Choose a type/ });
+    await escTrigger.scrollIntoViewIfNeeded();
+    await escTrigger.click();
+    await mouseMenu.waitFor({ timeout: 5000 });
+    await mouseMenu.locator('[role^="menuitem"]').first().hover();
+    await m.keyboard.press("Escape");
+    await mouseMenu.waitFor({ state: "detached", timeout: 5000 });
+    const escBack = await m.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
+    check(`mouse 390 ${mode}: Escape closes the menu and gives focus back to its button, as on main`, /^Choose a type/.test(escBack ?? ""), escBack);
+    await narrow.close();
   }
 
   // Publish, last: the phone drew its sheet over this page while it still waited for approval.
