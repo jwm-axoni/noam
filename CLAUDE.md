@@ -367,17 +367,13 @@ keeps 194 px of a 380 px column and 154 of a 340 (review round 2). The chips are
 Home, End). Below 700 px, the sidebar's Inbox over an open page opens the column as a modal bottom sheet
 (`inboxOpensAsSheet`; `WebApp` `inboxSheet`, the page `inert` under a scrim; Tab trapped with `drawer.ts tabStops` +
 `trapTabTarget`; Escape from anywhere) that a pick, Escape, its handle or a tap on the page closes; `/review` still
-fills the screen. There a row's menus are the row menu's own sheet, `RowMenu.tsx MenuSheetButton` (desktop menus stay
-the shared `MenuButton`, as on `main`): the row menu's layer (`useMenuLayer`, shared with `RowMenu`: a resize closes
-it, Escape from anywhere closes it alone, focus goes back) and look (`.web-rowmenu`, the page's name as its title), plus
-a backdrop that closes it only on a press and release on it (a tap on the dim reaches nothing under it), items that act
-only on a tap whose press POINT was on them (Chromium moves a tap on a rule or the title to the nearest item, target
-and `pointerdown` included), Tab from anywhere walking its items round with the menu itself focused when every item is
-off, Ctrl/⌘ K closing it before Search opens, and `aria-modal` so Ctrl/⌘ J stands back. A pointer's tap on an item
-counts only after the sheet's first 350 ms (`rowMenuModel.ts SHEET_TAP_GRACE_MS` / `sheetItemTapActs`: the second tap
-of a double tap on its button would otherwise choose the item slid under the finger; the keyboard never waits), and
-any route change closes it (`InboxColumn route`). Nothing is made inert (review rounds 2 to 5). Ctrl/⌘ K also closes the Inbox sheet itself (`WebApp` `inboxSheetOnRef`), as it closes the sidebar's;
-while the sheet is open toasts sit above it (73: sheet 72, its menus 74, Search 80). Every phone control is 40 px or
+fills the screen. There a row's menus are the app's own `MenuButton`, as on `main`, kept inside the window
+(`Inbox.tsx PhoneRowMenu`: `fixed`, so no scroll box cuts it off, opened on the side of its button with more room and
+never over it, `inboxModel.ts phoneMenuPlace`; at most half the window tall; 44 px items on touch), so a double tap on
+its button closes it again as on `main` (review round 6, after five rounds of a bottom sheet built for them that kept
+choosing items nobody meant). In the Inbox sheet the menu is keyed to the sheet, so Back closes it with the sheet.
+Ctrl/⌘ K closes the Inbox sheet itself (`WebApp` `inboxSheetOnRef`), as it closes the sidebar's;
+while the sheet is open toasts sit above it (73: sheet 72, a row's menu 76, Search 80). Every phone control is 40 px or
 more; the sheet's handle, tabs and open row are placed as the board measures, and the chosen tab's underline paints
 2 px on the hairline (tests pin both, the underline off the screenshot's pixels).
 Browser proof: `scripts/web-e2e-list-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it also proves Graphite and
