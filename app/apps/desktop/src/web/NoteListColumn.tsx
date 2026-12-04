@@ -11,6 +11,7 @@ import { shownIcon } from "./iconModel";
 import { sortKbRows } from "./kbHomeModel";
 import { PageIcon } from "./PageIcon";
 import { useMascotTheme } from "./HelperPrefs";
+import { useRailPhone } from "./sidebarRail";
 import { scopedListQuery, type Space } from "./spacesModel";
 import { colorSlot, itemTitle, listKey, listQuery, listTitle, type ListSelection } from "./sidebarModel";
 import { commonFolder, newPageProps } from "./viewsModel";
@@ -77,9 +78,12 @@ function readSavedView(key: string): unknown {
   }
 }
 
-/** Whether this colour theme draws the quiet column (Serenity), kept current as the person changes theme. */
+/**
+ * Whether the quiet column is drawn: Serenity, wider than a phone (`quietList`). Kept current as the person
+ * changes theme or the window crosses 700 px. The one React switch for it; web.css uses the same width.
+ */
 export function useQuietList(): boolean {
-  return quietList(useMascotTheme().preset);
+  return quietList(useMascotTheme().preset, useRailPhone());
 }
 
 /** The knowledge base list's rows, read by the page that owns the knowledge base (not by this column). */

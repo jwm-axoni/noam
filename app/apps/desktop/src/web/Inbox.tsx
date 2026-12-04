@@ -33,8 +33,6 @@ import {
 import { reviewErrorText, SNOOZE_DAYS } from "./reviewModel";
 import { inboxRenamed } from "./renameReviewModel";
 import { useQuietList } from "./NoteListColumn";
-import { tabStops, trapTabTarget } from "./drawer";
-import { useRailPhone } from "./sidebarRail";
 
 // The Inbox (picked option A): one list in the middle column with three chips.
 // "To sort" is this person's new pages with no type, each with a suggested
@@ -151,7 +149,6 @@ export function InboxColumn({
   onClose,
   onFiled,
   onApproved,
-  sheet = null,
 }: {
   api: ApiClient;
   sort: ToSortState;
@@ -171,11 +168,8 @@ export function InboxColumn({
   /** A page got a type: the sidebar's Types and every list follow. */
   onFiled: (docId: string) => void;
   onApproved: (docId: string) => void;
-  /** Below 700 px over an open page (Serenity): drawn as a bottom sheet; `onClose` puts it away. */
-  sheet?: { onClose: () => void } | null;
 }) {
   const quiet = useQuietList();
-  const phone = useRailPhone();
   const panelId = useId();
   const [tab, setTab] = useState<InboxTab>("all");
   /** The row whose "Approve and publish" is asking to be confirmed. */
@@ -272,15 +266,15 @@ export function InboxColumn({
   // they can (review round 2): its main action, and a "⋯" standing for the action beside it (the same
   // menu). "Open" goes there, since the whole row opens the page. The selected row and touch keep every word.
   const secondary = quiet ? "is-secondary" : "";
-  // A row's menus are main's `MenuButton`. Below 700 px they are main's call exactly (review round 7: the phone menus
-  // are out of this PR): no `wrapClassName`, which only the desktop's hover overlay uses, and no "⋯". The key draws
-  // them anew when the Inbox sheet comes or goes, so Back, which puts the sheet away, takes an open menu with it as
-  // the sheet's going does on main (the Inbox there is left, not turned into the full-screen list).
+  // The quiet row's main action is sapphire. Off the quiet column every button is main's.
+  const isMain = quiet ? " is-main" : "";
+  // A row's menus are main's `MenuButton`; off the quiet column, main's call exactly (no `wrapClassName`, which
+  // only the quiet column's hover overlay uses, and no "⋯").
   const rowMenu = (menu: RowMenuProps) => (
-    <MenuButton key={sheet ? "in-sheet" : "in-list"} {...menu} wrapClassName={phone ? undefined : menu.wrapClassName} menuClassName="web-inbox-menu" />
+    <MenuButton {...menu} wrapClassName={quiet ? menu.wrapClassName : undefined} menuClassName="web-inbox-menu" />
   );
   const more = (label: string, items: readonly MenuEntry[]) =>
-    quiet && !phone && rowMenu({ label, wrapClassName: "is-more", className: "web-btn web-inbox-btn web-inbox-more", content: ICON.more, items });
+    quiet && rowMenu({ label, wrapClassName: "is-more", className: "web-btn web-inbox-btn web-inbox-more", content: ICON.more, items });
 
   const sortStrip = (item: ToSortItem) => {
     const words = suggestionWords(item.suggestion);
@@ -310,13 +304,13 @@ export function InboxColumn({
         <span className="web-inbox-strip-actions">
           {rowMenu({
             label: words ? `Change the type for ${name}` : `Choose a type for ${name}`,
-            className: `web-btn web-inbox-btn${words ? "" : " is-main"}`,
+            className: `web-btn web-inbox-btn${words ? "" : isMain}`,
             wrapClassName: words ? secondary : "",
             content: words ? "Change" : "Choose type",
             items: menu,
           })}
           {words && (
-            <button type="button" className="web-btn primary-soft web-inbox-btn is-main" disabled={off} onClick={() => void file(item, item.suggestion!.type)}>
+            <button type="button" className={`web-btn primary-soft web-inbox-btn${isMain}`} disabled={off} onClick={() => void file(item, item.suggestion!.type)}>
               File it
             </button>
           )}
@@ -343,7 +337,7 @@ export function InboxColumn({
               <button type="button" className="web-btn web-inbox-btn" disabled={off} onClick={() => setConfirming(null)}>
                 Cancel
               </button>
-              <button type="button" className="web-btn primary-soft web-inbox-btn is-main" disabled={off} autoFocus onClick={() => void approve(item)}>
+              <button type="button" className={`web-btn primary-soft web-inbox-btn${isMain}`} disabled={off} autoFocus onClick={() => void approve(item)}>
                 Publish
               </button>
             </span>
@@ -367,11 +361,11 @@ export function InboxColumn({
               open
             )}
             {strip.stillAccurate ? (
-              <button type="button" className="web-btn primary-soft web-inbox-btn is-main" disabled={off} onClick={() => void check(item, { action: "still_accurate" })}>
+              <button type="button" className={`web-btn primary-soft web-inbox-btn${isMain}`} disabled={off} onClick={() => void check(item, { action: "still_accurate" })}>
                 Still accurate
               </button>
             ) : (
-              <button type="button" className="web-btn primary-soft web-inbox-btn is-main" disabled={off} onClick={() => setConfirming(item.docId)}>
+              <button type="button" className={`web-btn primary-soft web-inbox-btn${isMain}`} disabled={off} onClick={() => setConfirming(item.docId)}>
                 Approve and publish
               </button>
             )}
@@ -418,7 +412,7 @@ export function InboxColumn({
             ),
             items: snoozeItems,
           })}
-          <button type="button" className="web-btn primary-soft web-inbox-btn is-main" disabled={off} onClick={() => void check(item, { action: "still_accurate" })}>
+          <button type="button" className={`web-btn primary-soft web-inbox-btn${isMain}`} disabled={off} onClick={() => void check(item, { action: "still_accurate" })}>
             Still accurate
           </button>
           {more(`Snooze ${name}`, snoozeItems)}
@@ -566,53 +560,8 @@ export function InboxColumn({
     </div>
   );
 
-  // Below 700 px, over an open page (picked option 3, "Peek sheet"): a modal bottom sheet. Focus starts
-  // on its chosen tab, Tab and Shift+Tab go round inside it (the drawer's trap), Escape closes it
-  // wherever focus is (a menu inside takes its own Escape first), and focus goes back after.
-  const sheetRef = useRef<HTMLElement | null>(null);
-  const sheetOpen = !!sheet;
-  const closeSheet = useRef<(() => void) | null>(null);
-  closeSheet.current = sheet?.onClose ?? null;
-  useEffect(() => {
-    if (!sheetOpen) return;
-    const back = document.activeElement as HTMLElement | null;
-    sheetRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      const root = sheetRef.current;
-      if (!root || e.defaultPrevented) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeSheet.current?.();
-        return;
-      }
-      if (e.key !== "Tab") return;
-      const items = tabStops(root);
-      const target = trapTabTarget(items.indexOf(document.activeElement as HTMLElement), items.length, e.shiftKey);
-      if (target === null) return;
-      e.preventDefault();
-      items[target].focus();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      // Opened from the sidebar's sheet, which has closed: focus goes to the button that opens it again.
-      const shown = !!back && back !== document.body && back.isConnected && back.getClientRects().length > 0;
-      (shown ? back : document.querySelector<HTMLElement>(".web-topbar .web-sheet-open"))?.focus?.();
-    };
-  }, [sheetOpen]);
-
   return (
-    <section
-      ref={sheetRef}
-      className={`web-list-col web-inbox-col${sheet ? " is-sheet" : ""}`}
-      aria-label="Inbox"
-      {...(sheet ? { role: "dialog", "aria-modal": true } : {})}
-    >
-      {sheet && (
-        <button type="button" className="web-inbox-handle" aria-label="Close Inbox" onClick={sheet.onClose}>
-          <span aria-hidden="true" />
-        </button>
-      )}
+    <section className="web-list-col web-inbox-col" aria-label="Inbox">
       <header className="web-list-head">
         <button type="button" className="web-icon-btn web-list-menu" aria-label="Open sidebar" onClick={onOpenSidebar}>
           {ICON.menu}

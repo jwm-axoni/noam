@@ -276,16 +276,6 @@ export function inboxTabStep(current: InboxTab, key: string): InboxTab | null {
   return null;
 }
 
-/**
- * On a phone (picked option 3, "Peek sheet"), the sidebar's Inbox opens as a
- * bottom sheet over the page that is open, and picking a row closes it. With no
- * page open (Home, settings, the Inbox itself) it is the full-screen list, as
- * before. Serenity only: every other theme keeps the full-screen list.
- */
-export function inboxOpensAsSheet(at: { quiet: boolean; phone: boolean; onNote: boolean }): boolean {
-  return at.quiet && at.phone && at.onNote;
-}
-
 /** What a refused "File it" says. */
 export function fileErrorText(error: unknown): string {
   const e = error as Refusal;

@@ -87,7 +87,7 @@ import { childPath } from "./macFoldersModel";
 import { defaultBrowserHost, useWebHost, WebHostContext, type ShellLocation, type WebHost } from "./host";
 import { INBOX_ICON, useNeedsReview } from "./ReviewPage";
 import { InboxColumn, useToSort } from "./Inbox";
-import { inboxBadge, inboxOpensAsSheet } from "./inboxModel";
+import { inboxBadge } from "./inboxModel";
 import { HomePage } from "./HomePage";
 import { homeTrailSub } from "./homeModel";
 import { HomeSubPageView, homeSubPageLabel } from "./HomeSections";
@@ -95,7 +95,7 @@ import { TeamHome, useTeamHome } from "./TeamHome";
 import { homeTrail } from "./teamHomeModel";
 import { FeaturesPage } from "./FeaturesPage";
 import { GovernancePage } from "./GovernancePage";
-import { NoteListColumn, useQuietList, type ListSource } from "./NoteListColumn";
+import { NoteListColumn, type ListSource } from "./NoteListColumn";
 import { BookOpenCheck, Folder, House, PanelLeftOpen } from "lucide-react";
 import { IconPicker } from "./IconPicker";
 import { iconSaveError, settledIconEdits, shownIcon, type IconColor, type ShownIcon } from "./iconModel";
@@ -616,11 +616,6 @@ function WebWorkspace({
     if (isPage && !showReview) setInboxKept(false);
   }, [isPage, showReview]);
   const showInbox = showReview || (inboxKept && !isPage);
-  // Below 700 px in the quiet column (Serenity, picked option 3 "Peek sheet"): the Inbox opened over a
-  // page is a bottom sheet; picking a row, the handle, Escape or a tap on the page behind closes it.
-  const quietList = useQuietList();
-  const [inboxSheet, setInboxSheet] = useState(false);
-  useEffect(() => setInboxSheet(false), [location.pathname]);
   // Settings have their own list; everywhere else the column sits beside the page.
   // The knowledge base front page is a full page too: its list opens with the first page picked from it.
   const showList = rawList !== null && !showSettings && !showInbox && !showKb && !showFactory && !showSpaceSettings;
@@ -1210,21 +1205,13 @@ function WebWorkspace({
   const [searchOpen, setSearchOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [propsMode, setPropsMode] = useState<PropertiesMode>(() => readPropertiesMode());
-  /** Whether the Inbox's sheet is open now (set where that is worked out, below). */
-  const inboxSheetOnRef = useRef(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The editor binds Mod-k to "insert link" and marks the key handled; opensSearch skips a
       // handled press, so the URL typed next lands in the link, not in the search box.
       if (!opensSearch(e)) return;
       e.preventDefault();
-      // Search opens over the page, so the phone's sheets give way first: the sidebar's, and the
-      // Inbox's while it is open (Serenity), whose Tab trap would otherwise pull focus back out of Search.
       setSheetOpen(false);
-      if (inboxSheetOnRef.current) {
-        setInboxSheet(false);
-        setInboxKept(false);
-      }
       setSearchOpen(true);
     };
     document.addEventListener("keydown", onKey);
@@ -1235,16 +1222,6 @@ function WebWorkspace({
   // on an Automation's review page (its sidebar is that Automation's requests).
   const railCollapsed = useSidebarRail();
   const railPhone = useRailPhone();
-  // The Inbox sheet exists only while its column is a sheet: widening the window or another theme puts it back.
-  const inboxSheetOn = showInbox && inboxSheet && railPhone && quietList;
-  inboxSheetOnRef.current = inboxSheetOn;
-  useEffect(() => {
-    if (!railPhone || !quietList) setInboxSheet(false);
-  }, [railPhone, quietList]);
-  const closeInboxSheet = useCallback(() => {
-    setInboxSheet(false);
-    setInboxKept(false);
-  }, []);
   const rail = railApplies({ collapsed: railCollapsed, phone: railPhone, factory: showFactory });
   const railTips = useRailTips(rail);
   // The Collapse and Expand buttons replace each other: focus follows to the one that is left.
@@ -1913,7 +1890,7 @@ function WebWorkspace({
   return (
     <div className="app-shell web-shell">
       <div
-        className={`app web-workspace${showList || showInbox ? " has-list" : ""}${showInbox ? " has-inbox" : ""}${inboxSheetOn ? " inbox-sheet" : ""}${(showList && listUp) || showReview ? " list-up" : ""}${rail ? " is-rail" : ""}${listHidden ? " list-hidden" : ""}`}
+        className={`app web-workspace${showList || showInbox ? " has-list" : ""}${showInbox ? " has-inbox" : ""}${(showList && listUp) || showReview ? " list-up" : ""}${rail ? " is-rail" : ""}${listHidden ? " list-hidden" : ""}`}
       >
         <aside
           className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}${rail ? " is-rail" : ""}${sidebarIcons ? ` ${sidebarIcons}` : ""}`}
@@ -2095,11 +2072,6 @@ function WebWorkspace({
               onInbox={() => {
                 setSheetOpen(false);
                 setListUp(false);
-                if (inboxOpensAsSheet({ quiet: quietList, phone: railPhone, onNote: !isPage && !!wantedDocId })) {
-                  setInboxKept(true);
-                  setInboxSheet(true);
-                  return;
-                }
                 navigate(reviewHref(vaultKey(vault)));
               }}
               // A list's row is the open one only while that list is on screen (never beside the Inbox or the knowledge base front page).
@@ -2195,7 +2167,6 @@ function WebWorkspace({
           {foldTips.tip}
         </aside>
         {sheetOpen && <div className="web-sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden="true" />}
-        {inboxSheetOn && <div className="web-inbox-scrim" onClick={closeInboxSheet} aria-hidden="true" />}
         {showInbox && (
           <InboxColumn
             api={api}
@@ -2212,13 +2183,10 @@ function WebWorkspace({
               const v = (vaults ?? []).find((x) => x.id === item.vaultId) ?? vault;
               setSheetOpen(false);
               setInboxKept(true);
-              // Picking a row closes the phone's sheet, even when it is the page already open.
-              setInboxSheet(false);
               navigate(noteHref(vaultKey(v), item.docId));
             }}
             onOpenSidebar={() => setSheetOpen(true)}
             onClose={showReview ? null : () => setInboxKept(false)}
-            sheet={inboxSheetOn ? { onClose: closeInboxSheet } : null}
             // A filed page shows under its type: the sidebar's Types and every list are read again.
             // (A moment later, once the server has indexed the new type, like a seeded page.)
             onFiled={() => window.setTimeout(() => setSeedTick((n) => n + 1), 3500)}
@@ -2298,11 +2266,7 @@ function WebWorkspace({
             newPageBusy={creating}
           />
         )}
-        <main
-          className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${isPage ? " is-page" : ""}${showPageAsk ? " has-page-ask" : ""}`}
-          // The page under the Inbox sheet is out of reach (keyboard and screen readers) until it closes.
-          inert={inboxSheetOn || undefined}
-        >
+        <main className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${isPage ? " is-page" : ""}${showPageAsk ? " has-page-ask" : ""}`}>
           <NoteTopBar
             note={!isPage && topNote ? { path: topNote.path, label: topNote.label } : null}
             crumbs={!isPage && topNote && kbRow ? kbCrumbs(kbRow.path, topNote.path) : null}

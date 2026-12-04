@@ -72,8 +72,10 @@ describe("parseListView", () => {
   });
 
   it("starts a quiet list (Serenity) on name, preview and time, and keeps what the person chose", () => {
-    expect(quietList("serenity")).toBe(true);
-    for (const p of ["graphite", "noam", "paper-ink", null]) expect(quietList(p)).toBe(false);
+    expect(quietList("serenity", false)).toBe(true);
+    // At the phone's width (700 px and under, a narrow desktop window too) the column is main's.
+    expect(quietList("serenity", true)).toBe(false);
+    for (const p of ["graphite", "noam", "paper-ink", null]) for (const phone of [false, true]) expect(quietList(p, phone)).toBe(false);
     expect(parseListView(null, "all", true)).toEqual(QUIET_LIST_VIEW);
     expect(QUIET_LIST_VIEW.show).toEqual({ tags: false, status: false, preview: true, owner: false });
     expect(defaultListView("type", false)).toEqual(DEFAULT_LIST_VIEW);

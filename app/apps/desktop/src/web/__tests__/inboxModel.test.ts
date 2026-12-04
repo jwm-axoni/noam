@@ -4,7 +4,6 @@ import {
   approveErrorText,
   daysAgo,
   emptyText,
-  inboxOpensAsSheet,
   inboxTabStep,
   quietReason,
   quietRowTitle,
@@ -231,13 +230,6 @@ describe("the quiet column (Serenity)", () => {
     expect(inboxTabStep("sort", "Home")).toBe("all");
     expect(inboxTabStep("sort", "End")).toBe("approve");
     expect(inboxTabStep("sort", "Enter")).toBeNull();
-  });
-
-  it("opens as a sheet over the open page on a phone, and only there", () => {
-    expect(inboxOpensAsSheet({ quiet: true, phone: true, onNote: true })).toBe(true);
-    expect(inboxOpensAsSheet({ quiet: true, phone: true, onNote: false })).toBe(false);
-    expect(inboxOpensAsSheet({ quiet: true, phone: false, onNote: true })).toBe(false);
-    expect(inboxOpensAsSheet({ quiet: false, phone: true, onNote: true })).toBe(false);
   });
 });
 

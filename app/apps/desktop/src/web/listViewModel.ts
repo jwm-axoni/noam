@@ -60,10 +60,12 @@ export function longTitle(title: string, quiet = false): boolean {
 /**
  * The quiet column (Serenity refresh PR 3b, picked option 2, "Quiet column"): the Inbox and every
  * page list sit on the page's paper, a row is its name, one line and the time, and actions show on
- * the row in hand. Serenity only; every other colour theme keeps the column as it was.
+ * the row in hand. Serenity only, and wider than a phone only: at the app's phone width (`phone`,
+ * `sidebarRail.ts RAIL_PHONE_QUERY`, 700 px and under, a narrow desktop window included) the column is
+ * main's, as is every other colour theme's. web.css draws it under the same rule, `(min-width: 701px)`.
  */
-export function quietList(preset: string | null): boolean {
-  return preset === "serenity";
+export function quietList(preset: string | null, phone: boolean): boolean {
+  return preset === "serenity" && !phone;
 }
 
 /**
@@ -84,8 +86,8 @@ export function defaultListView(listKind: string, quiet = false): ListViewPrefs 
 
 /**
  * Where a row says when it changed and who owns it. The quiet row puts the time beside the name
- * (as drawn) and keeps the owner, when it is switched on, on the line under it; every other theme
- * keeps both on the row's last line ("2h ago · Priya Nair").
+ * (as drawn) and keeps the owner, when it is switched on, on the line under it; off the quiet column
+ * (every other theme, and Serenity at 700 px and under) both stay on the row's last line ("2h ago · Priya Nair").
  */
 export function rowMeta(when: string, owner: string | null, quiet: boolean): { top: string | null; foot: string } {
   if (quiet) return { top: when || null, foot: owner ?? "" };

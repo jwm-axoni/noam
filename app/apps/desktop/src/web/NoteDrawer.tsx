@@ -14,7 +14,6 @@ import {
   DRAWER_TABS,
   drawerTabNeedsNote,
   nextRovingIndex,
-  tabStops,
   trapTabTarget,
   type DrawerTab,
 } from "./drawer";
@@ -77,6 +76,9 @@ export function drawerBodyHasFocus(aside: Element, active: Element | null): bool
 
 /** The panel goes full screen at this width (web.css), and then traps focus. */
 const PHONE_DRAWER_QUERY = "(max-width: 700px)";
+
+const FOCUSABLE =
+  'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 /** Arrow keys / Home / End move focus between the rail's enabled buttons. */
 function onRovingKey(e: KeyboardEvent<HTMLElement>) {
@@ -232,7 +234,9 @@ export function NoteDrawer({
     const aside = asideRef.current;
     if (e.key !== "Tab" || !aside || !aside.contains(e.target as Node)) return;
     if (!window.matchMedia(PHONE_DRAWER_QUERY).matches) return;
-    const items = tabStops(aside);
+    const items = [...aside.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+      (el) => el.tabIndex >= 0 && el.getClientRects().length > 0,
+    );
     const target = trapTabTarget(items.indexOf(document.activeElement as HTMLElement), items.length, e.shiftKey);
     if (target === null) return;
     e.preventDefault();
