@@ -512,8 +512,11 @@ export function SelectionAsk({
 /**
  * Option C's one line under the status: the pages being read, then the newest
  * words of the answer (plain text, `selectionPreviewWords`) with the caret. Its
- * height is fixed, so the box never grows while it writes; words past its width
- * leave on the left under a soft fade, which only shows once they do.
+ * height is fixed, so the box never grows while it writes. `dir="auto"` takes the
+ * answer's own direction, so the flex line keeps its inline END in view (the
+ * newest words: on the right in English, on the left in Hebrew or Arabic), and
+ * the older words leave from the start side under a soft fade, which only shows
+ * once they do (`data-overflow` names the side for the stylesheet).
  */
 function SelectionPreview({ preview, writing }: { preview: SelectionStreamView["preview"]; writing: boolean }) {
   const box = useRef<HTMLDivElement>(null);
@@ -522,11 +525,11 @@ function SelectionPreview({ preview, writing }: { preview: SelectionStreamView["
     const el = box.current;
     const line = el?.firstElementChild as HTMLElement | null;
     if (!el || !line) return;
-    if (preview.kind === "words" && line.offsetWidth > el.clientWidth + 1) el.dataset.overflow = "";
+    if (preview.kind === "words" && line.offsetWidth > el.clientWidth + 1) el.dataset.overflow = getComputedStyle(el).direction === "rtl" ? "rtl" : "ltr";
     else delete el.dataset.overflow;
   }, [preview.kind, text]);
   return (
-    <div ref={box} className={`sel-ask-preview is-${preview.kind}`} data-preview={preview.kind} title={preview.kind === "pages" ? preview.text : undefined}>
+    <div ref={box} dir="auto" className={`sel-ask-preview is-${preview.kind}`} data-preview={preview.kind} title={preview.kind === "pages" ? preview.text : undefined}>
       <span>
         {text}
         {preview.kind === "words" && writing && <span className="web-ask-caret" aria-hidden="true" />}

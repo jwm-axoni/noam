@@ -12906,14 +12906,20 @@ button.web-view-th:hover {
   font-size: 13.5px;
   line-height: 21px;
 }
-/* At least the line's width, so the first words start on the left; longer, its start leaves on the left. */
+/* At least the line's width, so the first words start at the line's start; longer, the start
+   leaves on the start side and the inline end (the newest words) stays: `justify-content` is
+   logical, so this holds for a right-to-left answer too (`dir="auto"` on the line). */
 .sel-ask-preview > span {
   flex: none;
   min-width: 100%;
 }
-.sel-ask-preview[data-overflow] {
+.sel-ask-preview[data-overflow="ltr"] {
   -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 96px);
   mask-image: linear-gradient(90deg, transparent 0, #000 96px);
+}
+.sel-ask-preview[data-overflow="rtl"] {
+  -webkit-mask-image: linear-gradient(270deg, transparent 0, #000 96px);
+  mask-image: linear-gradient(270deg, transparent 0, #000 96px);
 }
 .sel-ask-preview.is-pages,
 .sel-ask-preview.is-waiting {

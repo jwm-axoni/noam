@@ -827,7 +827,8 @@ the box with the "Used" source chips (`CitedChips`). Read-only: answers only, ne
 helper's status, the rail's `askLine` ("Peekaboo · reading 3 pages", then "· writing"), and a Stop that is the
 conversation's own `stop` (one request, whichever Stop is pressed), and ONE line of fixed height under it shows
 the pages being read, then the newest words as plain text (`selectionStreamView` + `selectionPreviewWords`: the
-`draftText` rule, then no Markdown marker), so the box never grows while it writes and draws nothing in the page
+`draftText` rule, then no Markdown marker; only the answer's last 1000 characters are read, and the cut never
+splits a grapheme), with `dir="auto"` so a right-to-left answer keeps its own newest words in view, so the box never grows while it writes and draws nothing in the page
 before `done`. A stopped turn is its own quiet outcome (`stopped`), an error drops the line for today's failure
 words, and this Mac's own route keeps "Thinking…". Below 700 px the toolbar is Copy
 | Comment | Ask (kept 16 px in from the edges, `comments.ts phoneTooltipSpace`) and Ask opens the page card's bottom sheet with the selection pinned as a quote above the

@@ -342,24 +342,58 @@ export function selectionStreamView(turn: AskTurn | undefined, pageName: string)
 /** At most this much of the answer is kept for the preview line, which shows its end. */
 export const SELECTION_PREVIEW_CHARS = 200;
 
+/** How much of the end of the answer the preview reads at all: it only shows its newest words. */
+const PREVIEW_READ_CHARS = 1000;
+
+type GraphemeSegmenter = { segment(s: string): Iterable<{ index: number }> };
+const Segmenter = (Intl as unknown as { Segmenter?: new (l?: string, o?: { granularity: "grapheme" }) => GraphemeSegmenter }).Segmenter;
+const graphemes = Segmenter ? new Segmenter(undefined, { granularity: "grapheme" }) : null;
+
+/**
+ * The first character boundary at or after `at`: never inside a surrogate pair or
+ * a grapheme cluster (a letter and its accents, a ZWJ emoji, a flag). By
+ * `Intl.Segmenter` where the webview has it (Safari 14.1+, not the Safari 13 the
+ * Mac build still targets); else at least never on a low surrogate, a mark, a
+ * joiner or a variation selector, or just after a joiner.
+ */
+export function clusterStart(text: string, at: number, segmenter: GraphemeSegmenter | null = graphemes): number {
+  if (at <= 0) return 0;
+  if (segmenter) {
+    const from = Math.max(0, at - 64);
+    for (const g of segmenter.segment(text.slice(from))) if (from + g.index >= at) return from + g.index;
+    return text.length;
+  }
+  let i = at;
+  while (i < text.length && (/^[\uDC00-\uDFFF\u200D\uFE0E\uFE0F]|^\p{M}/u.test(text.slice(i, i + 1)) || text[i - 1] === "\u200D")) i++;
+  return i;
+}
+
 /**
  * The newest words of the answer so far, as the preview line shows them: plain
- * text on one line. A `[[link` or `**bold` still open is not drawn (the rail's
- * `draftText` rule), closed ones become their words, and a line's Markdown
- * marker still being typed (`##`, `-`, a lone `` ` ``) is never drawn. Cut to
- * the last `SELECTION_PREVIEW_CHARS`, starting on a whole word.
+ * text on one line. Only the answer's last `PREVIEW_READ_CHARS` are read (from a
+ * line start or a space inside them). A `[[link` or `**bold` still open is not
+ * drawn (the rail's `draftText` rule), closed ones become their words, and a
+ * line's Markdown marker still being typed (`##`, `-`, a lone `` ` ``) is never
+ * drawn, nor a marker the window cut from its pair. Cut to the last
+ * `SELECTION_PREVIEW_CHARS`, starting on a whole word, never inside a character.
  */
 export function selectionPreviewWords(text: string): string {
-  const draft = draftText(text);
+  let raw = text;
+  if (raw.length > PREVIEW_READ_CHARS) {
+    raw = raw.slice(-PREVIEW_READ_CHARS);
+    const line = raw.indexOf("\n");
+    raw = raw.slice(line !== -1 ? line + 1 : raw.search(/\s/) + 1);
+  }
+  const draft = draftText(raw);
   if (!draft.trim()) return "";
   let plain = quoteDisplayText(draft)
-    .replace(/`/g, "")
+    .replace(/`|\*\*|\[\[|\]\]/g, "")
     .replace(/(^|\s)[#>*_~=+-]+(?=\s|$)/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
-  if (!/[\p{L}\p{N}]/u.test(plain)) return "";
+  if (!/[^\s\p{P}]/u.test(plain)) return "";
   if (plain.length > SELECTION_PREVIEW_CHARS) {
-    const tail = plain.slice(-SELECTION_PREVIEW_CHARS);
+    const tail = plain.slice(clusterStart(plain, plain.length - SELECTION_PREVIEW_CHARS));
     const space = tail.indexOf(" ");
     plain = space === -1 ? tail : tail.slice(space + 1);
   }

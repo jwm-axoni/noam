@@ -16,6 +16,7 @@ import {
   selectionExcerpt,
   selectionOutcome,
   selectionPreviewWords,
+  clusterStart,
   selectionStreamView,
   SELECTION_PREVIEW_CHARS,
   stoppedMessage,
@@ -395,6 +396,66 @@ describe("the preview line's words (option C, #266)", () => {
     expect(out.length).toBeLessThanOrEqual(SELECTION_PREVIEW_CHARS);
     expect(out.endsWith("word79")).toBe(true);
     expect(long.split(" ")).toContain(out.split(" ")[0]);
+  });
+
+  // A long word with `head` in it, so that the last SELECTION_PREVIEW_CHARS UTF-16 units start `into` units inside `head`.
+  const cutInside = (head: string, into: number) => selectionPreviewWords("xxxx" + head + "z".repeat(SELECTION_PREVIEW_CHARS - head.length + into));
+  // Whole or not at all: the line starts with all of `head`, or with none of it.
+  const wholeOrNone = (out: string, head: string) => out.startsWith(head) || out.startsWith("z");
+  const wellFormed = (s: string) => !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+
+  it("never cuts an emoji in half at the cut (#271 review)", () => {
+    const out = cutInside("😀", 1);
+    expect(wellFormed(out)).toBe(true);
+    expect(wholeOrNone(out, "😀")).toBe(true);
+    expect(out.length).toBeLessThanOrEqual(SELECTION_PREVIEW_CHARS);
+  });
+
+  it("never cuts a family emoji (a ZWJ sequence) or a flag at the cut", () => {
+    for (const head of ["👨‍👩‍👧‍👦", "🇳🇴", "👍🏽"]) {
+      for (let into = 1; into < head.length; into++) {
+        const out = cutInside(head, into);
+        expect(wellFormed(out)).toBe(true);
+        expect(wholeOrNone(out, head), `${head} cut ${into} in`).toBe(true);
+      }
+    }
+  });
+
+  it("without Intl.Segmenter (the Safari 13 webview): never on half a pair, a mark, a joiner or a selector", () => {
+    const at = (text: string, i: number) => text.slice(clusterStart(text, i, null));
+    expect(at("a😀b", 2)).toBe("b");
+    expect(at("ae\u0301b", 2)).toBe("b");
+    expect(at("a👨‍👩‍👧b", 3)).not.toMatch(/^[\u200D\uDC00-\uDFFF]/);
+    expect(at("a❤️b", 2)).toBe("b");
+    expect(at("abc", 1)).toBe("bc");
+  });
+
+  it("never leaves an accent without its letter at the cut", () => {
+    const out = cutInside("e\u0301", 1);
+    expect(out).not.toMatch(/^\p{M}/u);
+    expect(wholeOrNone(out, "e\u0301")).toBe(true);
+  });
+
+  it("an answer of only emoji shows its emoji", () => {
+    expect(selectionPreviewWords("🎉🎉")).toBe("🎉🎉");
+    expect(selectionPreviewWords("👍")).toBe("👍");
+  });
+
+  it("CJK with no spaces: the newest characters, whole", () => {
+    const cjk = "这是一个很长的回答没有空格".repeat(30);
+    const out = selectionPreviewWords(cjk);
+    expect(out.length).toBeLessThanOrEqual(SELECTION_PREVIEW_CHARS);
+    expect(out.length).toBeGreaterThan(SELECTION_PREVIEW_CHARS - 10);
+    expect(cjk.endsWith(out)).toBe(true);
+  });
+
+  it("reads only the end of a long answer, and still leaves no marker behind", () => {
+    const long = "**Intro** paragraph with [[Old link]]. ".repeat(4000) + "The **last** words, see [[Travel policy|travel]].";
+    expect(selectionPreviewWords(long).endsWith("The last words, see travel.")).toBe(true);
+    expect(selectionPreviewWords(long)).not.toMatch(/\*\*|\[\[|\]\]/);
+    // A bold span or a link cut by the window is never drawn as a marker.
+    const straddle = "x ".repeat(3000) + "**bold that started long ago " + "y ".repeat(600) + "and ends** here, then [[Equipment]].";
+    expect(selectionPreviewWords(straddle)).not.toMatch(/\*\*|\[\[|\]\]/);
   });
 
   it("nothing written yet, or only markers: an empty line", () => {

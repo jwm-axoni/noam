@@ -81,6 +81,9 @@ const CLEARER = "Upload your receipts to the expense tool within 30 days of buyi
 const CLEARER_2 = "Send your receipts through the expense tool within 30 days of the purchase.";
 const SHORTER = "Submit receipts within 30 days.";
 const CLEARER_WHY = "Here's a clearer version. It says who uploads the receipts, where they go and the 30-day limit, and adds that late receipts aren't paid.";
+// A right-to-left answer long enough to overflow the preview line (#271 review).
+const HEBREW =
+  "כן, אפשר לעבוד מחוץ לארץ עד ארבעה שבועות בשנה, אם המנהל מאשר זאת מראש ואם אתם זמינים בשעות הליבה של הצוות. כדאי לבדוק גם את מדיניות הנסיעות ואת כללי הביטוח לפני היציאה, ולעדכן את הצוות בלוח השנה המשותף";
 // The pages the stream says it reads beyond the cited one (the mockup's three).
 const MORE_PAGES = [
   { docId: "stream-travel", title: "Travel policy", relPath: "HR/Policies/Travel policy.md", revision: "r", approved: true },
@@ -187,6 +190,7 @@ function scriptedAnswer(body, ctx) {
     // Planned against a revision the page is not at: refused, never drawn.
     return { answer: "", citations: [self], suggestions: [edit(body.selection, "Submit receipts within thirty days through the expense tool.", "0".repeat(64))] };
   }
+  if (/^In Hebrew/.test(q)) return { answer: HEBREW, citations: [self] };
   if (/^Explain/.test(q)) {
     // Suggestions too, to prove a view-only note never offers Keep.
     return {
@@ -342,7 +346,7 @@ async function holdStream(page, start, shot) {
         preview: p?.dataset.preview,
         text: p?.textContent,
         caret: !!p?.querySelector(".web-ask-caret"),
-        overflow: p?.hasAttribute("data-overflow"),
+        overflow: p?.dataset.overflow ?? null,
         html: p?.querySelector("span")?.children.length ?? null,
         drawn: document.querySelectorAll(".cm-ask-del, .cm-ask-ins").length,
       };
@@ -359,6 +363,28 @@ async function holdStream(page, start, shot) {
   const writing = await read();
   await page.screenshot({ path: join(SHOTS, `${shot}-writing.png`) });
   return { reading, writing, read };
+}
+
+/**
+ * The preview line as it is drawn: its direction, whether it overflows (and on which side it fades), and whether
+ * the newest word's box lies inside the line's box, read with a Range over the text (#271 review).
+ */
+function previewGeometry() {
+  const p = document.querySelector(".sel-ask .sel-ask-preview");
+  const node = p ? [...(p.querySelector(":scope > span")?.childNodes ?? [])].find((n) => n.nodeType === Node.TEXT_NODE) : null;
+  if (!p || !node) return null;
+  const text = node.data.trimEnd();
+  const range = document.createRange();
+  range.setStart(node, text.lastIndexOf(" ") + 1);
+  range.setEnd(node, text.length);
+  const w = range.getBoundingClientRect();
+  const line = p.getBoundingClientRect();
+  return {
+    dir: getComputedStyle(p).direction,
+    overflow: p.dataset.overflow ?? null,
+    lastWord: text.slice(text.lastIndexOf(" ") + 1),
+    lastInside: w.width > 0 && w.left >= line.left - 0.5 && w.right <= line.right + 0.5,
+  };
 }
 
 /** Let a held stream finish slowly, reading the box between pieces: its height, and what its line shows. */
@@ -461,7 +487,9 @@ try {
   check("…and the open page is unchanged", (await docText(page)) === original);
   check("writing: the status says writing, still with Stop", wr.status === "Peekaboo · writing" && !wr.dots && wr.stop === 1, JSON.stringify(wr));
   check("…the line holds the newest words, plain, with the caret", wr.preview === "words" && CLEARER_WHY.startsWith(wr.text) && wr.text.length > 80 && wr.caret && wr.html === 1, wr.text);
-  check("…past the line's width, the start fades out on the left", wr.overflow === true);
+  check("…past the line's width, the start fades out on the left", wr.overflow === "ltr");
+  const enGeo = await page.evaluate(previewGeometry);
+  check("…and the newest word is inside the line (English)", enGeo?.dir === "ltr" && enGeo.lastInside === true && CLEARER_WHY.includes(enGeo.lastWord), JSON.stringify(enGeo));
   check("…one line: the box is as tall as it was while reading", Math.abs(wr.height - rd.height) < 0.5, `${rd.height} vs ${wr.height}`);
   check("…and still nothing is drawn or written", wr.drawn === 0 && wr.compose === 0 && (await docText(page)) === original);
   const during = await streamToEnd(page, held.read);
@@ -662,6 +690,30 @@ try {
   await b2.getByRole("button", { name: "Done", exact: true }).click();
   await b2.waitFor({ state: "detached", timeout: 5000 });
 
+  // ── A right-to-left answer: its newest words stay in view (#271 review) ────
+  b2 = await openBox(page);
+  await page.evaluate(() => Object.assign(window.__askStream, { gate: "writing", writingAfter: 11 }));
+  await b2.getByRole("textbox", { name: "Ask about the selection" }).fill("In Hebrew please");
+  await b2.getByRole("textbox", { name: "Ask about the selection" }).press("Enter");
+  await page.waitForFunction(() => window.__askStream.release !== null, null, { timeout: 10000 });
+  await b2.locator('.sel-ask-status[data-ask-status="writing"]').waitFor({ timeout: 10000 });
+  const heGeo = await page.evaluate(previewGeometry);
+  check(
+    "a Hebrew answer: the line runs right to left, overflows, fades on the right and keeps the newest word inside it",
+    heGeo?.dir === "rtl" && heGeo.overflow === "rtl" && heGeo.lastInside === true && HEBREW.includes(heGeo.lastWord),
+    JSON.stringify(heGeo),
+  );
+  await page.mouse.move(900, 700);
+  await b2.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await page.screenshot({ path: join(SHOTS, "built-writing-rtl.png") });
+  await page.evaluate(() => {
+    window.__askStream.writingAfter = 1;
+    window.__askStreamRelease();
+  });
+  await page.locator('.sel-ask[data-state="answer"]').waitFor({ timeout: 10000 });
+  await b2.getByRole("button", { name: "Done", exact: true }).click();
+  await b2.waitFor({ state: "detached", timeout: 5000 });
+
   // ── A plain question: the answer in the box, the quote in the rail ────────
   // From a server that answers plain JSON (no stream): the box waits with the helper's name and Stop, as before the first page.
   b2 = await openBox(page);
@@ -684,6 +736,13 @@ try {
   check("…which open to the pages by name, the open page first", (await sourceNames(b2)).join("|") === "Remote work · this page|Expense reimbursement" && (await b2.locator(".web-ask-sources-list button").allInnerTexts()).join("|") === "Expense reimbursement");
   check("…and the note is untouched", (await docText(page)) === baseline);
   await page.mouse.move(900, 700);
+  // The whole box in frame: its answer, Try again and Done, and the box to type in (#271 review).
+  await b2.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const inFrame = await b2.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return r.top >= 0 && r.bottom <= window.innerHeight;
+  });
+  check("…and the whole box is in frame for the screenshot", inFrame);
   await page.screenshot({ path: join(SHOTS, "05-plain-answer-1280.png") });
   await page.screenshot({ path: join(SHOTS, "built-answer.png") });
   await page.keyboard.press("Escape");
@@ -751,7 +810,7 @@ try {
   b2 = page.locator(".sel-ask");
   await b2.waitFor();
   const heldDark = await holdStream(page, () => b2.locator('[data-chip="clearer"]').click(), "built-dark");
-  check("dark: reading and writing as in light", heldDark.reading.status === "Peekaboo · reading 3 pages" && heldDark.writing.preview === "words" && heldDark.writing.overflow === true);
+  check("dark: reading and writing as in light", heldDark.reading.status === "Peekaboo · reading 3 pages" && heldDark.writing.preview === "words" && heldDark.writing.overflow === "ltr");
   await streamToEnd(page, heldDark.read);
   await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
   const dark = await page.evaluate(() => {
@@ -770,6 +829,8 @@ try {
   await b2.getByRole("textbox", { name: "Ask about the selection" }).press("Enter");
   await page.locator('.sel-ask[data-state="answer"]').waitFor({ timeout: 10000 });
   await page.mouse.move(900, 700);
+  await b2.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  check("dark: the whole answer box is in frame", await b2.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight && el.getBoundingClientRect().top >= 0));
   await page.screenshot({ path: join(SHOTS, "built-answer-dark.png") });
   await page.keyboard.press("Escape");
   await b2.waitFor({ state: "detached" });
