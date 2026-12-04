@@ -24,6 +24,7 @@ import {
   planRename,
   renameError,
   rowMenuEntries,
+  sheetItemTapActs,
   type RowAction,
 } from "./rowMenuModel";
 import type { WebTreeNode } from "./tree";
@@ -197,7 +198,10 @@ export function MenuSheetButton({
   wrapClassName = "",
   content,
   items,
+  route,
 }: {
+  /** Where the app is: any change (back, forward, a link, the app moving on) closes the menu (review round 5). */
+  route: string;
   /** The button's and the menu's accessible name. */
   label: string;
   /** The line over the items, as the row menu names its page. */
@@ -209,6 +213,12 @@ export function MenuSheetButton({
 }) {
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const routeAt = useRef(route);
+  useEffect(() => {
+    if (routeAt.current === route) return;
+    routeAt.current = route;
+    setOpen(false);
+  }, [route]);
   const openMenu = () => {
     // Where focus goes back to (a tap does not focus a button on every phone).
     buttonRef.current?.focus();
@@ -252,6 +262,8 @@ function MenuSheet({
   const ref = useRef<HTMLDivElement | null>(null);
   /** Where the last press in the menu really was: a phone moves its target, not its point. */
   const pressedAt = useRef<{ x: number; y: number } | null>(null);
+  /** When the sheet came up, as the row menu keeps it (its backdrop's grace). */
+  const openedAt = useRef(performance.now());
   const pressedBackdrop = useRef(false);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -312,11 +324,15 @@ function MenuSheet({
               className="web-rowmenu-item"
               disabled={item.disabled}
               onClick={(e) => {
-                // A tap whose press was not on this item (a rule's, the title's, the padding's) was moved here
-                // by the phone, target and all; its point stays where the finger was. `detail` 0 is the keyboard.
-                const at = pressedAt.current;
-                const r = e.currentTarget.getBoundingClientRect();
-                if (e.detail > 0 && !(at && at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom)) return;
+                // `detail` 0 is the keyboard's click; a pointer's waits out the sheet's first moment and must have
+                // been pressed on this item (rowMenuModel.ts sheetItemTapActs).
+                const acts = sheetItemTapActs({
+                  keyboard: e.detail === 0,
+                  sinceOpenMs: performance.now() - openedAt.current,
+                  press: pressedAt.current,
+                  item: e.currentTarget.getBoundingClientRect(),
+                });
+                if (!acts) return;
                 onClose();
                 item.onSelect();
               }}

@@ -160,3 +160,27 @@ export const LONG_PRESS_SLOP_PX = 10;
  * person asking to close.
  */
 export const BACKDROP_GRACE_MS = 800;
+
+/**
+ * A button's menu shown as a sheet (the Inbox's on a phone) takes no tap on an item this soon after it comes
+ * up: the sheet slides an item under the finger, so the second tap of a double tap on the button, or a quick tap
+ * on another button, would choose it (review round 5: a double tap on Choose type filed a page).
+ */
+export const SHEET_TAP_GRACE_MS = 350;
+
+/**
+ * Does a click on an item of such a sheet act? The keyboard's always does. A pointer's does only once the
+ * grace has passed, and only when its press was on the item: a phone moves a tap on a rule, the title or the
+ * padding to the nearest item, target and `pointerdown` included, but the press keeps the finger's point.
+ */
+export function sheetItemTapActs(input: {
+  keyboard: boolean;
+  sinceOpenMs: number;
+  press: { x: number; y: number } | null;
+  item: { left: number; right: number; top: number; bottom: number };
+}): boolean {
+  if (input.keyboard) return true;
+  if (input.sinceOpenMs < SHEET_TAP_GRACE_MS || !input.press) return false;
+  const { x, y } = input.press;
+  return x >= input.item.left && x <= input.item.right && y >= input.item.top && y <= input.item.bottom;
+}

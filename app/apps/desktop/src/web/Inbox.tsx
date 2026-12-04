@@ -151,6 +151,7 @@ export function InboxColumn({
   onFiled,
   onApproved,
   sheet = null,
+  route,
 }: {
   api: ApiClient;
   sort: ToSortState;
@@ -172,6 +173,8 @@ export function InboxColumn({
   onApproved: (docId: string) => void;
   /** Below 700 px over an open page (Serenity): drawn as a bottom sheet; `onClose` puts it away. */
   sheet?: { onClose: () => void } | null;
+  /** Where the app is (path and query): a change closes a row's open phone menu. */
+  route: string;
 }) {
   const quiet = useQuietList();
   const phone = useRailPhone();
@@ -274,7 +277,7 @@ export function InboxColumn({
   // On a phone a row's menus are the row menu's sheet (`MenuSheetButton`, review rounds 2 to 4); elsewhere
   // the usual menu, as on main.
   const rowMenu = ({ title, ...menu }: { label: string; title: string; className: string; wrapClassName?: string; content: ReactNode; items: readonly SheetMenuEntry[] }) =>
-    quiet && phone ? <MenuSheetButton title={title} {...menu} /> : <MenuButton {...menu} menuClassName="web-inbox-menu" />;
+    quiet && phone ? <MenuSheetButton title={title} route={route} {...menu} /> : <MenuButton {...menu} menuClassName="web-inbox-menu" />;
   const more = (label: string, title: string, items: readonly SheetMenuEntry[]) =>
     quiet && rowMenu({ label, title, wrapClassName: "is-more", className: "web-btn web-inbox-btn web-inbox-more", content: ICON.more, items });
 

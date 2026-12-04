@@ -2199,6 +2199,7 @@ function WebWorkspace({
         {showInbox && (
           <InboxColumn
             api={api}
+            route={`${webHost.readLocation().pathname}${webHost.readLocation().search}`}
             sort={toSort.list}
             hideSorted={toSort.hide}
             reloadSort={toSort.reload}
