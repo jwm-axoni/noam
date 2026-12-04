@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { ApiClient } from "../lib/api";
 import type { NeedsReviewItem, ToSortItem, ToSortList } from "../lib/reviewTypes";
 import { toast } from "../lib/toast";
@@ -38,6 +38,11 @@ import { useQuietList } from "./NoteListColumn";
 // "To sort" is this person's new pages with no type, each with a suggested
 // type and one click to file it. "To approve" is what waits on their approval
 // or their check. The page itself opens beside the list.
+
+/** Publish takes the focus when its question opens, so a key still held from opening it must not confirm it. */
+function ignoreKeyRepeat(e: KeyboardEvent) {
+  if (e.repeat) e.preventDefault();
+}
 
 function withoutHidden(list: ToSortList, hidden: Map<string, number>): ToSortList {
   const now = Date.now();
@@ -340,7 +345,7 @@ export function InboxColumn({
               <button type="button" className="web-btn web-inbox-btn" disabled={off} onClick={() => setConfirming(null)}>
                 Cancel
               </button>
-              <button type="button" className={`web-btn primary-soft web-inbox-btn${isMain}`} disabled={off} autoFocus onClick={() => void approve(item)}>
+              <button type="button" className={`web-btn primary-soft web-inbox-btn${isMain}`} disabled={off} autoFocus onKeyDown={ignoreKeyRepeat} onClick={() => void approve(item)}>
                 Publish
               </button>
             </span>

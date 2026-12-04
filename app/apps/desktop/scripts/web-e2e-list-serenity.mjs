@@ -1157,10 +1157,33 @@ try {
     await page.setViewportSize({ width: 700, height: size.height });
     await page.waitForFunction(() => !document.querySelector("[data-strip='confirm']"), null, { timeout: 5000 });
     const focused = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? "");
-    await page.keyboard.press("Enter");
+    // Enter held down (round 10): it may reopen the question, and its repeats must not confirm it.
+    await page.keyboard.down("Enter");
+    for (let i = 0; i < 6; i++) await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
     await page.setViewportSize(size);
+    await page.keyboard.press("Escape");
+    if (await exp.locator("[data-strip='confirm']").count()) await exp.getByRole("button", { name: "Cancel" }).click();
     await exp.locator("[data-strip='waiting']").waitFor({ timeout: 5000 });
-    check("a resize across 700 px closes the publish question; Enter then publishes nothing", focused !== "Publish" && (await approvals()) === approvedBefore, `focus on "${focused}", ${approvedBefore} → ${await approvals()} approvals`);
+    check("a resize across 700 px closes the publish question; Enter held down then publishes nothing", focused !== "Publish" && (await approvals()) === approvedBefore, `focus on "${focused}", ${approvedBefore} → ${await approvals()} approvals`);
+    // The same on the Inbox alone (/review), where the list is still on screen at 700 px.
+    const alone = await page.context().newPage();
+    await alone.setViewportSize({ width: 701, height: size.height });
+    await alone.goto(page.url().replace(/\/v\/([^/]+)\/.*$/, "/v/$1/review"), { waitUntil: "load" });
+    const aloneRow = alone.locator(".web-inbox-row", { hasText: "Expense reimbursement" });
+    await aloneRow.waitFor({ timeout: 15000 });
+    await aloneRow.hover();
+    await aloneRow.getByRole("button", { name: "Approve and publish" }).click();
+    await aloneRow.locator("[data-strip='confirm']").waitFor({ timeout: 5000 });
+    await aloneRow.getByRole("button", { name: "Cancel" }).focus();
+    await alone.setViewportSize({ width: 700, height: size.height });
+    await alone.waitForFunction(() => !document.querySelector("[data-strip='confirm']"), null, { timeout: 5000 });
+    await alone.keyboard.down("Enter");
+    for (let i = 0; i < 6; i++) await alone.keyboard.down("Enter");
+    await alone.keyboard.up("Enter");
+    const aloneFocus = await alone.evaluate(() => document.activeElement?.textContent?.trim().slice(0, 40) ?? "");
+    check("…and on the Inbox alone: after the crossing, Enter held down publishes nothing", (await approvals()) === approvedBefore, `focus on "${aloneFocus}", ${approvedBefore} → ${await approvals()} approvals`);
+    await alone.close();
     await park(page);
   }
   check("at 1280 nothing scrolls sideways", await noOverflowX(page));
