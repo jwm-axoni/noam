@@ -11,10 +11,11 @@
 // - While a row's choices are open, every other row's write buttons do nothing (the open row moved them).
 // - A row that was written settles in place at the height it had (it is not taken out of the list), so
 //   the second tap of a double tap lands on it, never on the row that would have moved up.
-// - A pointer press that BEGINS less than 400 ms after the layout moved under it (a row's choices opened or
-//   closed, the sheet came or went) writes nothing, and once the sheet went, does not reach the page under
-//   it (`pressGate`). Such a press was aimed at a layout that is gone: nobody reads a new layout and aims
-//   again that fast. A press that begins later acts on its first activation; a key press is never held.
+// - A pointer press that BEGINS less than 400 ms after the layout moved under it writes nothing, and once the
+//   sheet went, does not reach the page under it (`pressGate`). Such a press was aimed at a layout that is gone:
+//   nobody reads a new layout and aims again that fast. A press that begins later acts on its first activation;
+//   a key press is never held. What moved is observed, not listed (the Inbox watches its rows' sizes and its
+//   list's children), so a cause nobody thought of starts the clock too.
 
 import { reviewStrip, typeChoices, typeShown, type InboxRow, type ReasonPart } from "./inboxModel";
 import { SNOOZE_DAYS } from "./reviewModel";
@@ -139,16 +140,6 @@ export function rowWrites(state: RowsInHand, key: string): boolean {
   return !state.open || state.open.key === key;
 }
 
-/**
- * Whether the layout moved, in the sense of the 400 ms rule: the rows under the finger are no longer where they
- * were. Opening or closing a row's choices, or another row's taking their place, moves them; a chip, a written
- * row settling in place and the publish question do not.
- */
-export function movesLayout(state: RowsInHand, ev: InHandEvent): boolean {
-  const next = inHand(state, ev);
-  return (state.open?.key ?? null) !== (next.open?.key ?? null) && ev.type !== "settle";
-}
-
 // ---- The press that began on a layout that has since moved ----
 
 /** How long after the layout moved a pointer press that begins is taken as aimed at the old layout. */
@@ -165,7 +156,7 @@ export function pressActs(movedAt: number | null, pressAt: number | null): boole
 }
 
 export interface PressGate {
-  /** The layout moved under the pointer: a row's choices opened or closed, the list or the sheet came or went. */
+  /** The layout moved under the pointer: a row's height changed, a row came or went, the sheet came or went. */
   moved(): void;
   /** A pointer press began (pointerdown). */
   pressed(): void;

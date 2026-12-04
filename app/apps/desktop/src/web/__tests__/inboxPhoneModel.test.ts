@@ -8,7 +8,6 @@ import {
   inboxOpensAsSheet,
   inHand,
   LAYOUT_SETTLE_MS,
-  movesLayout,
   NOTHING_IN_HAND,
   phoneActions,
   phoneInbox,
@@ -142,16 +141,6 @@ describe("the row in hand", () => {
     expect(rowWrites(open("a"), "a")).toBe(true);
     expect(rowWrites(open("a"), "b")).toBe(false);
     expect(rowWrites(NOTHING_IN_HAND, "b")).toBe(true);
-  });
-
-  it("opening, closing and moving the choices move the layout; a chip and a written row settling do not", () => {
-    expect(movesLayout(NOTHING_IN_HAND, { type: "toggle", key: "a" })).toBe(true);
-    expect(movesLayout(open("a"), { type: "toggle", key: "a" })).toBe(true);
-    expect(movesLayout(open("a"), { type: "toggle", key: "b" })).toBe(true);
-    expect(movesLayout(open("a"), { type: "close" })).toBe(true);
-    expect(movesLayout(open("a"), { type: "pick", key: "a", value: "leave" })).toBe(false);
-    expect(movesLayout(open("a", "leave"), { type: "settle", key: "a" })).toBe(false);
-    expect(movesLayout(NOTHING_IN_HAND, { type: "close" })).toBe(false);
   });
 });
 

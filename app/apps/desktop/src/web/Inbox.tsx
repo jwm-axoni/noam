@@ -41,7 +41,6 @@ import {
   doneReason,
   doneWord,
   inHand,
-  movesLayout,
   NOTHING_IN_HAND,
   phoneActions,
   phoneInbox,
@@ -66,8 +65,11 @@ export function usePhoneInbox(): boolean {
   return phoneInbox(useMascotTheme().preset, useRailPhone());
 }
 
-/** A row that was written, kept where it was and drawn as done (`inboxPhoneModel.ts placeSettled`). */
-type Settled = SettledPlace & { row: InboxRow; done: Done; pick: string | null };
+/**
+ * A row that was written, kept where it was and drawn as done (`inboxPhoneModel.ts placeSettled`): `open`, its choices
+ * were open then (drawn as they were); `height`, what it measured then, kept until the list is drawn anew.
+ */
+type Settled = SettledPlace & { row: InboxRow; done: Done; open: boolean; pick: string | null; height: number };
 
 /** Publish takes the focus when its question opens, so an Enter still held from opening it must not confirm it. */
 function ignoreHeldEnter(e: KeyboardEvent) {
@@ -243,12 +245,12 @@ export function InboxColumn({
   const [hand, setHand] = useState<RowsInHand>(NOTHING_IN_HAND);
   const handRef = useRef(hand);
   handRef.current = hand;
-  /** A press that begins under 400 ms after the rows moved writes nothing (`pressGate`). One clock: `performance.now`. */
+  /**
+   * A press that begins under 400 ms after the rows moved writes nothing (`pressGate`). One clock: `performance.now`.
+   * What moved is observed, never listed: the observers on the list below stamp it.
+   */
   const gate = useMemo(() => pressGate(() => performance.now()), []);
-  const go = (ev: InHandEvent) => {
-    if (movesLayout(handRef.current, ev)) gate.moved();
-    setHand((h) => inHand(h, ev));
-  };
+  const go = (ev: InHandEvent) => setHand((h) => inHand(h, ev));
   /** Whether a row's write button acts on the activation being handled. */
   const writes = (key: string) => rowWrites(handRef.current, key) && gate.acts();
   const [settled, setSettled] = useState<Settled[]>([]);
@@ -265,10 +267,48 @@ export function InboxColumn({
   // open or written, and a press that begins in the next 400 ms writes nothing.
   useLayoutEffect(() => {
     view.current += 1;
-    gate.moved();
     setHand(NOTHING_IN_HAND);
     setSettled([]);
-  }, [tab, phone, resetKey, !!sheet, gate]);
+  }, [tab, phone, resetKey, !!sheet]);
+  // The 400 ms rule's clock starts again whenever the rows move under the finger, whatever moved them: a row's
+  // height changes (its choices opened or closed, its text re-wrapped, a font arrived) or a row comes or goes (a tab,
+  // a re-read, a page filed elsewhere). Scrolling moves nothing here. The first sight of each row counts too, so the
+  // list appearing (the sheet opening, /review drawn) starts it.
+  const [listEl, setListEl] = useState<HTMLUListElement | null>(null);
+  useEffect(() => {
+    if (!phone || !listEl) return;
+    const heights = new WeakMap<Element, number>();
+    const sizes = new ResizeObserver((entries) => {
+      let moved = false;
+      for (const e of entries) {
+        const h = e.borderBoxSize?.[0]?.blockSize ?? e.contentRect.height;
+        if (heights.get(e.target) !== h) moved = true;
+        heights.set(e.target, h);
+      }
+      if (moved) gate.moved();
+    });
+    const watch = (n: Node) => {
+      if (n instanceof Element) sizes.observe(n);
+    };
+    listEl.childNodes.forEach(watch);
+    // And whatever sits above the list in the column (the handle, the header, the tabs): growing, it moves every row.
+    for (let el: Element | null = listEl; el && el !== rootRef.current; el = el.parentElement) {
+      for (let above = el.previousElementSibling; above; above = above.previousElementSibling) sizes.observe(above);
+    }
+    const rows = new MutationObserver((records) => {
+      for (const r of records) {
+        r.addedNodes.forEach(watch);
+        r.removedNodes.forEach((n) => n instanceof Element && sizes.unobserve(n));
+      }
+      gate.moved();
+    });
+    rows.observe(listEl, { childList: true });
+    gate.moved();
+    return () => {
+      sizes.disconnect();
+      rows.disconnect();
+    };
+  }, [phone, listEl, gate]);
   // Search over the list: an open row closes in place, as Escape closes it, and the written rows stay, so the list is
   // where it was when Search goes.
   useLayoutEffect(() => {
@@ -297,16 +337,24 @@ export function InboxColumn({
     const i = keys.indexOf(row.key);
     if (i < 0) return;
     const open = handRef.current.open;
-    const pick = open?.key === row.key ? open.pick : null;
-    setSettled((s) => [...s.filter((x) => x.key !== row.key), { key: row.key, after: i > 0 ? keys[i - 1] : null, index: i, row, done, pick }]);
+    const wasOpen = open?.key === row.key;
+    const height = rootRef.current?.querySelector(`[data-key="${CSS.escape(row.key)}"]`)?.getBoundingClientRect().height ?? 0;
+    setSettled((s) => [
+      ...s.filter((x) => x.key !== row.key),
+      { key: row.key, after: i > 0 ? keys[i - 1] : null, index: i, row, done, open: wasOpen, pick: wasOpen && open ? open.pick : null, height },
+    ]);
     go({ type: "settle", key: row.key });
   };
-  // Choices opened near the bottom of the list scroll into view.
+  // Choices opened near the bottom of the list scroll into view. That scroll moves the rows too, and the person did
+  // not make it, so it starts the 400 ms again (scrolling by the person starts nothing).
   const openKey = hand.open?.key ?? null;
   useEffect(() => {
-    if (!openKey) return;
-    rootRef.current?.querySelector(`[data-key="${CSS.escape(openKey)}"] .web-inbox-choices`)?.scrollIntoView({ block: "nearest" });
-  }, [openKey]);
+    const choices = openKey && rootRef.current?.querySelector(`[data-key="${CSS.escape(openKey)}"] .web-inbox-choices`);
+    if (!choices) return;
+    const top = choices.getBoundingClientRect().top;
+    choices.scrollIntoView({ block: "nearest" });
+    if (choices.getBoundingClientRect().top !== top) gate.moved();
+  }, [openKey, gate]);
   /** Escape closes an open row's choices and gives focus back to its trigger (before the sheet's own Escape). */
   const onPhoneKey = (e: KeyboardEvent) => {
     const open = handRef.current.open;
@@ -589,7 +637,7 @@ export function InboxColumn({
     if (!r) return null;
     const id = rowDocId(r);
     const acts = phoneActions(r, types, now);
-    const open = done ? done.pick !== null : hand.open?.key === key;
+    const open = done ? done.open : hand.open?.key === key;
     const pick = done ? done.pick : open ? (hand.open?.pick ?? null) : null;
     const on = selectedDocId === id;
     const off = busy !== null;
@@ -643,6 +691,9 @@ export function InboxColumn({
         data-key={key}
         data-kind={r.kind}
         className={`web-inbox-row${on ? " is-selected" : ""}${open ? " is-open" : ""}${done ? " is-done" : ""}${busy === id ? " is-busy" : ""}`}
+        aria-busy={busy === id || undefined}
+        // A written row keeps the height it had when its write landed, so nothing under the finger moves then.
+        style={done ? { minHeight: done.height } : undefined}
       >
         <button type="button" className="web-inbox-open" aria-current={on ? "true" : undefined} title={quietRowTitle(r, now)} onClick={() => onOpen(r.item)}>
           <span className="web-inbox-top">
@@ -654,7 +705,8 @@ export function InboxColumn({
           </span>
         </button>
         {(acts.trigger || acts.main) && (
-          <div className="web-inbox-hand" inert={done ? true : undefined}>
+          // A written row's words are done; a row whose write is on its way takes no tap until it lands.
+          <div className="web-inbox-hand" inert={done || busy === id ? true : undefined}>
             <div className="web-inbox-acts">
               {asking ? (
                 <>
@@ -765,7 +817,7 @@ export function InboxColumn({
       {loadError ?? emptyText(tab, counts)}
     </p>
   ) : (
-    <ul className="web-list web-inbox-rows">
+    <ul ref={phone ? setListEl : undefined} className="web-list web-inbox-rows">
       {phone ? shownKeys.map(phoneRow) : rows.map(row)}
       {loadError && (
         <li className="web-list-quiet" role="alert">
