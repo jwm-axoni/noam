@@ -465,19 +465,32 @@ and the sidebar's demo sections.
 
 ## Quiet list (PR 3b)
 
-The owner picked **option 2 "Quiet column"** for the desktop, keeping the row icons, and **option 3 "Peek sheet"**
-below 700 px (both boards under "Picked for later PRs" below). Serenity only: every other colour theme draws the
-Inbox and the page lists exactly as on `main`, which the browser run proves element by element (computed styles
-and boxes) for Graphite and Paper & Ink against a build of `main`: the Inbox and All notes, each at 1280 and 390.
+The owner picked **option 2 "Quiet column"** for the desktop, keeping the row icons (the board is under "Picked
+for later PRs" below). This PR builds the desktop's.
 
-Where it lives: the decisions are pure and tested, in `inboxModel.ts` (`quietReason`, `quietRowTitle`, `daysAgo`,
-`inboxTabStep`, `inboxOpensAsSheet`) and `listViewModel.ts` (`quietList`, `QUIET_LIST_VIEW`, `rowMeta`, and
-`longTitle`'s quiet threshold). `Inbox.tsx` draws the quiet row, the tabs and the sheet; `NoteListColumn.tsx` the
-quiet page row; `WebApp.tsx` opens the sheet. The look is CSS scoped to `[data-theme-preset="serenity"]` at the end
-of `web.css`.
+**Phones: unchanged from main in this PR; the Inbox sheet (option 3) is the next PR.**
+
+The quiet column is drawn in Serenity, wider than 700 px. At 700 px and under, the width the app already treats as a
+phone, the Inbox and every page list are `main`'s, element for element. That includes a narrow desktop window used
+with a mouse: under 701 px it gets `main`'s look too. Every other colour theme draws them as on `main` at every
+width. The browser run proves both against a build of `main` (computed styles and boxes, below).
+
+Where it lives. The switch is one width rule, in one place for each layer. For CSS, the whole quiet look is a single
+`@media (min-width: 701px)` block at the end of `web.css`, scoped to `[data-theme-preset="serenity"]`. For React, it
+is `listViewModel.ts quietList(preset, phone)`, read through `NoteListColumn.tsx useQuietList`, with `phone` from the
+app's own `sidebarRail.ts useRailPhone` (`(max-width: 700px)`, the query `main`'s Inbox and list layout already
+switches on). The decisions are pure and tested, in `inboxModel.ts` (`quietReason`, `quietRowTitle`, `daysAgo`,
+`inboxTabStep`) and `listViewModel.ts` (`quietList`, `QUIET_LIST_VIEW`, `rowMeta`, and `longTitle`'s quiet
+threshold). `Inbox.tsx` draws the quiet row and the tabs, `NoteListColumn.tsx` the quiet page row. Off the quiet
+column both draw `main`'s markup unchanged, with the same `MenuButton` calls and classes.
 
 ### Decisions on gaps (the builder's calls, recorded here)
 
+- **The line is 701 px, not 700** (review round 8). The app treats 700 px as a phone (`max-width: 700px`): at 700
+  `main`'s sidebar is already a sheet and its Inbox takes the screen. A quiet column at exactly 700 would sit inside
+  that phone layout, so the quiet column starts at 701 and 700 gets `main`'s look.
+- **Crossing the line redraws the column.** A row menu left open closes when the window crosses 700 px either way,
+  because its row is drawn anew. Nothing stays hovered or inert.
 - **What they said goes on the reason line.** The board shows "Priya Shah sent this for approval" in the row and the
   message only in the banner above the page, which is not built. So the message follows the sentence on the same
   line ("…sent this for approval: “Raised the meal limit…”"), cut with an ellipsis, rather than vanish.
@@ -488,63 +501,30 @@ of `web.css`.
   and rule ("HR · Approval steps").
 - **Tags, status and owner start off** in Serenity's page lists, so a row is name, preview and time as drawn. View
   turns each on, and a list whose view was ever changed (on this device) keeps what it saved. The knowledge base
-  list already started this way. One line to change back: `QUIET_LIST_VIEW` in `listViewModel.ts`.
+  list already started this way. Under 701 px a list nobody changed starts as `main`'s does. One line to change
+  back: `QUIET_LIST_VIEW` in `listViewModel.ts`.
 - **The tabs are real tabs**: a tablist, one Tab stop, the arrow keys, Home and End move between them and show that
-  tab (the chips were toggle buttons, and still are in every other theme).
+  tab (the chips were toggle buttons, and still are in every other theme and under 701 px).
 - **Actions show on the row in hand, and nothing moves under the pointer** (review round 1). The selected row draws
   them under its line, as the board does; it is taller for as long as its page is open. A hovered row, or one holding
   keyboard focus (Tab from its name goes into them) or confirming, draws them over the right end of its reason line,
   on its own opaque fill with a short fade, at its own height. The first build grew a hovered row as the board draws
   it, and the row collapsing as the pointer left it slid another row's File it under the pointer: a click meant to
-  open a page filed one. The fade lets clicks through to the row; only the words take them. On touch (`hover: none`
-  or a coarse pointer) every row shows them, under its line.
+  open a page filed one. The fade lets clicks through to the row; only the words take them. On touch wider than
+  700 px (a tablet: `hover: none` or a coarse pointer) every row shows them, under its line.
 - **A hovered row shows its main action and a "⋯"** (review round 2). Drawn over the reason line, both words cut a
   304 px approval line to 99 px ("Marcus Reed sent thi…"). Now the overlay is the blue action alone plus a "⋯" that
   stands for the action beside it (Change's menu, Snooze's menu), and "Open" is left out, since the whole row opens
   the page. The widest overlay, "Approve and publish", leaves **194 px** of a 341 px reason line clear in the Inbox's
   380 px column and **154 px** of 301 in a 340 px one (the run fails under 190 and 150). The selected row and touch
   still draw every word.
-- **The phone sheet opens from the sidebar's Inbox while a page is open** (the board does not say how). There is no
-  bar left at the bottom to pull it up again: Inbox in the sidebar opens it. Picking a row, Escape, its handle or a
-  tap on the page closes it. It is modal (review round 1): the page under it is `inert`, Tab and Shift+Tab go round
-  inside it (the phone drawer's own trap, `drawer.ts trapTabTarget`), and Escape closes it wherever focus is, unless
-  a menu inside it takes the key first. On `/review` with no page open the Inbox fills the screen, as before.
-- **The sheet is the board's height**: about 72% of the screen, so the page's name and byline stay in view above it.
 - **The time words are the app's own** ("12m ago", "yesterday", "Nov 2"), not the board's "12m".
 - **A narrower title fits**: Serenity's Inter is wider, and in the 340 px column "All notes" was cut to "All no…" on
   `main`. A list name of 9 characters or more now gives the sort its icon alone in a narrow column (12 in the other
-  themes), and below 700 px the sort is always its icon and a long name's count gives way, since the header's six
-  buttons are 40 px there. The sort's name stays in its label and tooltip.
+  themes). The sort's name stays in its label and tooltip.
 - **A row's menus open into the column** (Change, Choose type, Snooze): leftwards from a hovered row's actions,
-  which end at its right edge, and rightwards from the selected row's, which start at its left. Desktop menus are
-  the shared `MenuButton`, exactly as on `main`.
-- **Phone row menus: unchanged from `main`** (review round 7). Rounds 2 to 6 built phone menus of their own (a
-  bottom sheet, then `main`'s menu placed on the window) and every round found a new way one chose an item nobody
-  meant or lost the keyboard, so they are out of this PR. Below 700 px Change, Choose type and Snooze are the same
-  `MenuButton` call `main`'s Inbox makes, with the same props: no `fixed` mode, no placement of their own, no item
-  sizes or layers of their own. They open where `main` opens them, lined up with their button's right edge and 4 px
-  under it, and behave as `main`'s do. `WebChrome.tsx`, `RowMenu.tsx` and `rowMenuModel.ts` are `main`'s files.
-  **Follow-up:** keep them inside the window (the last row's opens past the window's bottom, as on `main`) and make
-  their items 44 px on touch (they are `main`'s 30 px).
-- **What the phone's rows needed so `main`'s menu still works**, all CSS on the rows, none on the menu:
-  - a row's actions end at the row's right edge, as `main`'s do (the board draws them at its left): `main`'s menu
-    lines up with its button's right edge, so from a button at the left it would open about 150 px off the screen;
-  - 40 px of room under the list's last row: the last row's buttons sat at the list's very end, so a menu opening
-    there scrolled the list to show its first item, which moved that item under the finger, and the second tap of a
-    double tap on Snooze snoozed the page (`main`'s shorter last row leaves room of its own);
-  - the Inbox sheet needs nothing: its list scrolls to every item of the last row's menu.
-- **In the Inbox sheet a menu goes with the sheet.** The phone's menus are drawn anew when the sheet comes or goes (a
-  `key`, no prop), so Back, which turns the sheet into the full-screen list, closes an open menu, as `main`'s goes
-  with its Inbox (`main` has no sheet: its Back leaves the Inbox).
-- **Ctrl/⌘ K closes the Inbox sheet too**, then opens Search, as it closes the sidebar's sheet (round 4: the sheet's Tab
-  trap pulled focus back out of Search). Only while the sheet is open: the desktop's Inbox beside a page stays.
-- **Toasts show over the Inbox sheet** (round 4: the sheet, at 72, covered the toasts' 60, so "Filed …" was hidden and
-  a tap on its Dismiss hit a row). While the sheet is open the toasts' layer is 73, as the review footer already moves
-  them (`:has()`); the layers from the bottom: a row's menu (`main`'s 50, inside the sheet), the Inbox sheet and its
-  scrim (72), toasts (73), Search (80).
-- **The sheet's handle is a darker grey**, 80% of the tertiary text colour on the paper: 3.6:1 light, 3.5:1 dark. The
-  board's grey is 1.2:1 (1.8:1 in dark) against the 3:1 a control needs (review round 1). Its size and place are the
-  board's: 38 × 5 px, 8 px under the sheet's edge.
+  which end at its right edge, and rightwards from the selected row's, which start at its left. The menus are the
+  shared `MenuButton`, exactly as on `main`; `WebChrome.tsx`, `RowMenu.tsx` and `rowMenuModel.ts` are `main`'s files.
 - **The list's header keeps the app's 44 px**, the height of the page's top bar beside it, so the two hairlines line
   up. The board draws its top bars at 47 px and its list headers taller still (All notes 55 px), so its list name sits
   5 to 7 px lower. Matching that would break the line with the top bar on every list, so it is listed, not matched.
@@ -553,9 +533,9 @@ of `web.css`.
   column is expected to crowd (worked out from the widths, not tried in a browser).
 - **The Inbox column stays 380 px**, its width on `main` in every theme; the board draws 340. All notes is 340 on
   both.
-- **The proof pages look like the boards'.** The desktop side by side opens "Acceptable use of AI tools" beside the
-  Inbox (no cover, waiting for approval), as the phone one does; the checks that follow go back to "Expense
-  reimbursement". The toasts the earlier actions leave are dismissed before the All notes picture.
+- **The proof pages look like the board's.** The side by side opens "Acceptable use of AI tools" beside the Inbox
+  (no cover, waiting for approval); the checks that follow go back to "Expense reimbursement". The toasts the earlier
+  actions leave are dismissed before the All notes picture.
 - **Two colours were adjusted for contrast**: the quiet words (time, a group heading, an old name) are a grey
   between the tertiary and secondary text colours, as the Ask pill's placeholder is (the tertiary grey was 4.0:1 in
   dark on the selected row). The list's Status pills, when switched on, take the palette's state colours (PR 3a's);
@@ -563,26 +543,24 @@ of `web.css`.
 
 ### Known gaps (on `main` too, not this PR)
 
-Found in review rounds 6 and 7 (the last three by this branch's own probe too, on a build of `main` and on the
-branch) and left for their own fixes, since `main` behaves the same:
+Left for their own fixes, since `main` behaves the same:
 
-- **Phone row menus** (the follow-up above): the last row's menu opens past the window's bottom (Change to y 1006 and
-  Snooze to 909 on `main`'s 844 px screen; here Choose type to 1068 and Snooze to 896), and their items are 30 px.
-- On the desktop, a double click on "Approve and publish" confirms it ("Publish this version?" then Publish) within
-  about 9 ms: the second click lands on Publish.
+- A double click on "Approve and publish" confirms it ("Publish this version?" then Publish) within about 9 ms: the
+  second click lands on Publish.
 - A held Enter repeats into a menu it has just opened and chooses its first item.
-- A double tap through the Inbox sheet's dim: the first tap closes the sheet and the second reaches the page under it,
-  as the review found with `main`'s own phone sheets.
-- A tap on a menu's rule: a phone moves the tap to the nearest item, which takes it.
-- A quick tap on the button of the row just below an open menu lands on the menu, which covers that button, and picks
-  an item (1 write on `main` and here alike). The row above is clear: that tap opens its own menu and sends nothing.
+- From 900 px down to 701, with a page open beside the Inbox, the page's top bar runs past the right edge: the access
+  button, page width and ⋯, and at 720 px and under the helpful thumbs too. The shared layout check finds the same
+  buttons on a build of `main`. The quiet column itself fits at every width.
+- At 701 px on `/review` the page column beside the Inbox is 84 px wide, so "Pick a page on the left to read it
+  here." wraps one word to a line, as on `main` (the 701 picture below shows it).
 
 ### Parity list
 
-Every element of both boards and every spacing between them, gone over twice (review round 2): by eye on the side by
-sides, then measured off the pixels of the boards and of the built screenshots (all in CSS px; the boards are 2x).
-Where a spacing was cheap to match it was matched, and the browser run now pins it ("…sit where the board draws them",
-desktop and phone); the rest is listed with its reason.
+Every element of the board and every spacing between them, gone over twice (review round 2): by eye on the side by
+side, then measured off the pixels of the board and of the built screenshots (all in CSS px; the board is 2x).
+Where a spacing was cheap to match it was matched, and the browser run now pins it ("…sit where the board draws
+them"); the rest is listed with its reason. Under 701 px nothing is drawn from the board: the phone's board (option
+3) is the next PR.
 
 Option 2, the Inbox (a page selected, a row hovered):
 
@@ -612,7 +590,7 @@ Option 2, the Inbox (a page selected, a row hovered):
 | The opened page: title, byline ("By Elena Vance · In review · Last verified…") and text | Not this PR (PR 3a's byline: the author's avatar, In review as a chip with a shield). The side by side opens a page without a cover, as the board's; it shows its type's icon, its properties row and its own text. |
 | (Not on the board) the Ask mascot at the bottom right of the page | Not this PR (PR 2's floating Ask). |
 | (Not on the board) "Publish this version?" | Built as words: the question in ink, Cancel, then Publish in sapphire. It asks first as before. |
-| (Not on the board) Change's, Choose type's and Snooze's menus | Serenity's glass menu, as the View menu and the row menu are (PR 1's Glass setting), so the rows show faintly through it; on a phone the same menu, glass too (see the phone table). |
+| (Not on the board) Change's, Choose type's and Snooze's menus | Serenity's glass menu, as the View menu and the row menu are (PR 1's Glass setting), so the rows show faintly through it. |
 
 Option 2, All notes:
 
@@ -629,33 +607,6 @@ Option 2, All notes:
 | A type's list, a filter's, My notes, the knowledge base list | Built the same way (the knowledge base list keeps its sections). |
 | The page beside it | Content: the list's second page, "Weekly digest W48" in the demo; the board's is made up. |
 
-Option 3, the phone (the open page above the sheet, then the sheet):
-
-| Element of the board | State |
-|---|---|
-| The phone's status bar ("9:41", signal, battery) | Not the app's: device chrome drawn on the board. |
-| The open page above, dimmed | Built: a 10% scrim, the board's tone, over the page, which is out of reach (`inert`) while the sheet is open. The proof is taken on a page with no cover, as the board's: "Acceptable use of AI tools", which waits for approval. |
-| Its top bar "☰ HR / Policies ⋯" | Changed (not this PR): the page's own top bar, as on every page at this width: the menu, the path cut short ("L… / Acceptable use …"), then the star, the two helpful thumbs, the sharing lock and ⋯. |
-| Its title "Field Travel & Expense Policy" on one line | Changed (not this PR): the page's title at the app's phone size, after its type's icon, here on two lines; "+ Add cover" sits above it, since this person may edit the page. |
-| Its byline "By Elena Vance · In review", plain grey words | Changed (PR 3a's byline, not this PR): the author's avatar ("MR") before "By Marcus Reed", and "In review" as a chip with a shield inside it. |
-| Its first heading "1. Daily meal allowance" above the sheet | Changed: what shows above the sheet is the page's properties row ("type policy · owner Marcus Reed"), which comes before the text on this page; the first heading is under the sheet. |
-| A bottom sheet, rounded top corners, a soft shadow, 72% of the screen | Built: 16 px corners and a shadow, its top at 236 px on 844 (the board's at 221 on 780). |
-| The grab handle: a light grey bar, 38 × 5 px, 8 px under the sheet's edge | Built: 38 × 5 at 8 px (matched this round; it was 36 × 4). Changed: a darker grey, 3.6:1 (the board's is 1.2:1, under a control's 3:1). It is a 120 × 40 button named "Close Inbox". |
-| Tabs, no "Inbox" header: words 32 px in, 18 px between a count and the next tab, 23.5 px under the handle | Built: 32, 18 and 23.5 (matched this round: a 40 px minimum width centred the words, so they were 35.5 and 22.5 px; the 40 px now comes from 4 px either side). |
-| The chosen tab's 2 px underline, under its words | Built: 2 px painted, on the hairline (review round 3: 1 px was painted), under the words only (it ran 4 px past each side). The hairline under the tabs runs the sheet's width, as drawn. |
-| The first row 19.5 px under the tabs' hairline | Built (matched this round: it was 14.5, the desktop's spacing). |
-| Rows: name, reason line, time; words 18 px from either side | Built: 18 px (the board's 18.5); same type sizes. |
-| "12m", "3h" | Changed: the app's own time words ("10m ago", "6 days ago"). |
-| "**Priya Shah** sent this for approval" | Changed: what they said follows on the line, cut with "…" (see Decisions). |
-| No dividers between the rows | Changed: hairlines between rows, kept on touch to part the rows' actions, but not beside the open row, which the board draws without one. |
-| Only the open row (Q4 planning sync) shows its actions, at the left of their line | Changed: on touch every row shows them under its line, since a finger has no hover, each a 40 px target. They end at the row's right edge, as `main`'s do, where the board starts them at its left: the row menus are `main`'s, which line up with their button's right edge and would open off the screen from a button at the left (review round 7; see Decisions). So a row is 108 px from one name to the next where the board's are 57, and the sheet holds about five rows where the board's five leave room under the last. |
-| The open row: a fill 8 px in from either side, rounded, no edge | Built: 8 px in, 10 px corners, no ink edge, its words 18 px in like every row's (matched this round; it was the desktop's full-width fill with an ink edge). Taller than the board's 81 px, for its 40 px action targets. |
-| Picking a row closes the sheet | Built: it opens that page. Escape, the handle and a tap on the page close it too; Tab stays inside it. |
-| (Not on the board) a row's Change, Choose type and Snooze menus | Unchanged from `main` (review round 7; see Decisions): `main`'s menu, placed and behaving as on `main`, its items 30 px; the last row's runs past the window's bottom, as on `main`. Follow-up: keep them inside the window and make their items 44 px on touch. Serenity's glass, as every menu has since PR 1. |
-| (Not on the board) `/review` with no page open | The Inbox fills the screen, as before, every row's actions shown; its tabs' words now 18 px in, in line with the rows' (they were 21.75). |
-| Touch targets | Every control in the Inbox, the sheet and a page list is 40 × 40 px or more: the actions, the tabs, the handle, the list header's buttons, group headings and Load more. A row menu's items are `main`'s 30 px (the follow-up above). |
-| Content | The board's pages and people are made up; the proof is the demo workspace's. |
-
 ### Contrast
 
 Text at 4.5:1 and icons at 3:1, measured against what is drawn behind each (every ancestor's background composited,
@@ -671,84 +622,64 @@ paper, so Clear changes only what is around it). The lowest ratios the browser r
 | …at Clear glass | 5.53 / 4.33:1 | 4.69 / 5.09:1 |
 | Policies with tags, status and owner switched on | 4.65 / 4.32:1 | 4.69 / 5.06:1 |
 | The knowledge base list and its section headings | 5.53 / 4.21:1 | 4.69 / 4.85:1 |
-| 390: the Inbox on `/review` | 5.32 / 8.44:1 | 4.69 / 9.04:1 |
-| 390: the sheet (its lowest control is the handle, below) | 4.72 / 3.62:1 | 4.69 / 3.49:1 |
-| 390: the sheet's handle (a control, 3:1) | 3.62:1 (was 1.24:1) | 3.49:1 (was 1.83:1) |
-| 390: All notes | 5.92 / 4.20:1 | 5.50 / 4.88:1 |
 
-Lowest over the whole run: **text 4.65:1 light, 4.69:1 dark; icons and controls 3.62:1 light, 3.49:1 dark** (the
-handle). The lowest icons are otherwise the rows' own type colours (the outline icons), 4.20:1 light and 4.85:1 dark,
-which this PR does not change.
+Lowest over the whole run: **text 4.65:1 light, 4.69:1 dark; icons 4.20:1 light, 4.85:1 dark**, the rows' own type
+colours (the outline icons), which this PR does not change.
 
 ### Proof (built, demo workspace, headless Chromium at 2x)
 
-`app/apps/desktop/scripts/web-e2e-list-serenity.mjs` (319 checks, the layout check clean before every
+`app/apps/desktop/scripts/web-e2e-list-serenity.mjs` (175 checks, the layout check clean before every
 screenshot). With `WEB_E2E_MAIN_WEB` pointing at a web build of `main`, it serves that build from a second server on
-the same database and compares Graphite and Paper & Ink element by element, each at 1280 and 390: the Inbox on
-`/review`, the whole `/review` screen and All notes, plus at 1280 the Inbox beside an open page and at 390 the Inbox
-after the sidebar's Inbox over a page; both windows on one frozen clock so a relative time reads the same in each. Review round 1 added: the pointer moved down the rows (at
-each row's name, middle and the right end of its line) with every row's top held, then a click on the next row's
-name opening it and filing nothing; the overlay's place; each row menu at 390 (the last row's Change, Choose type and
-Snooze, in the full-screen list and in the sheet) inside the window with 40 px items; Tab and Shift+Tab going round
-inside the sheet and Escape closing it with focus nowhere; the handle measured at 3:1. Every wait is on state (the
-list's own read and its first row, a tab's rows, the marked row), not on time.
-Review round 2 added: for each row menu at 390 (Change, Choose type, Snooze; in the full-screen list and in the sheet,
-light and dark) a tap on the dim right over another row's main action, which must close the menu, send no write (every
-non-GET request is recorded), leave both lists' counts and the URL as they were and keep the Inbox sheet open; a tap on
-the dimmed page above the sheet, which closes the menu and not the sheet; a missing menu trigger fails, and every item
-must be 44 px; the hovered row's main action and "⋯" only; how much of the reason a hover leaves clear, at 380 and in
-a 340 px column, with a floor of 190 and 150 px; each list's header naming that list (a type, a filter, My notes, the
-knowledge base); and the desktop column and the phone sheet placed as the boards measure. Before it starts, it waits
-until the shared Postgres has room for it (about 60 connections with main's build compared, 35 without) and refuses
-to run against a server already on its ports; it stops main's server once that comparison is done, and on every way
-out, a pass, a failure or a signal, it waits for its servers to exit and ends its own pool.
-Review round 3 added: in each phone row menu, in both Inbox layouts, light and dark, Tab and then Shift+Tab pressed
-two more times than it has items, focus on its items in order after every press, nothing outside it able to take
-focus, nothing sent, and Escape handing focus back to its button; a desktop row menu still closing on Tab; and the
-chosen tab's underline read off the screenshot's pixels (desktop light and dark, the phone's `/review` and sheet),
-2 px. Against the build before this fix that run failed both: the underline painted 1.07 px, and Tab from the Change
-menu went to "Open sidebar".
-Rounds 4 to 6 checked phone row menus built for this PR. In round 7 those menus left the PR (see Decisions), and their
-checks went with them: kept inside the window, 40 and 44 px items, the dim, Tab inside them, a resize closing them.
-The run now checks `main`'s menu, for each of Change, Choose type and Snooze in both Inbox layouts, light and dark:
-for the first, a middle and the last row it opens where `main` places it (its right edge on its button's, 4 px under
-it, inside the window's width, never over its button), and Escape closes it and gives focus back; a double tap on its
-button at 50, 150, 250, 350 and 450 ms between taps sends nothing (no write, both lists' counts as they were) and
-leaves one menu at most; a tap on the row above's button 60 and 100 ms after a menu opens sends nothing and opens that
-row's menu; a tap on an item chooses it at once; the keyboard works as `main`'s (Enter or Space opens it on its first
-item, ArrowDown moves, Escape and Tab close it, Enter then Enter chooses); a tap outside closes it and does nothing
-else; a held write answered 503 shows its toast on top, over the Inbox sheet too, its Dismiss the element under its
-own centre; across 700 px and back an open menu stays open on its button, as `main`'s does (in the sheet it goes with
-the sheet), and nothing is left `inert` or `aria-hidden`; in the Inbox sheet every item of the last Choose type row's
-menu and of the list's last row's can be scrolled to and is the element under its centre, the browser's Back and a
-route change close an open menu with nothing pressed first, and Forward then leaves no item over the page a tap could
-reach. With a mouse at 390 px (light and dark), 12 picks across the three menus each send their write, no menu moves
-when the pointer enters it, and Escape gives focus back. A separate probe ran the same steps on a build of `main` and
-on the branch, touch and mouse, light and dark; the table is in the PR's report, and the cases where both send a
-write are under Known gaps.
-`web-e2e-inbox.mjs` and `web-e2e-review.mjs` now run in Graphite, since they prove option A's look (soft chips, the
-strips and their words, buttons always shown), which every theme but Serenity draws; the new run repeats their actions
-in Serenity. `web-e2e-list-header.mjs` and `web-e2e-sidebar-v2.mjs` set the row switches
-they read instead of assuming they start on.
+the same database and compares, element by element (tag, ARIA, words, box and the computed styles that make a look),
+both windows on one frozen clock so a relative time reads the same in each:
 
-Side by side with the picked boards, whole screen:
+- Graphite and Paper & Ink, light, each at 1280 and 390: the Inbox on `/review`, the whole `/review` screen and All
+  notes, plus at 1280 the Inbox beside an open page and at 390 the Inbox after the sidebar's Inbox over a page.
+- **Serenity at 390 × 844 with touch and at 699 px with a mouse, light and dark**: the Inbox on `/review`, the whole
+  `/review` screen, the Inbox once a row is tapped (its page covers it) and again from the sidebar, All notes, a
+  type's list (Policies) and the knowledge base list. All 13,556 elements match. Then, on a running clock, the same
+  steps on both builds: Escape in a row's menu gives focus back to its button; a pick from Choose type's menu and
+  File it each send the same request and show the same toast (the browser answers those writes, so the data stays
+  as the rest of the run needs it).
+
+The desktop checks, at 1280 (and a 340 px column where it says): the rows' shape and words; no row shows its actions
+until it is in hand; the pointer moved down the rows (at each row's name, middle and the right end of its line) with
+every row's top held, then a click on the next row's name opening it and filing nothing; the overlay's place, its
+main action and "⋯" only, and how much of the reason a hover leaves clear (floors of 190 and 150 px); Tab from a
+row's name into its actions; the tabs walked with the arrow keys; the open row's fill and edge, and where the board
+draws each thing; the chosen tab's underline read off the screenshot's pixels, 2 px, light and dark; "Approve and
+publish" asking first and Cancel publishing nothing; File it, Change, Leave it without a type, Snooze, Still accurate
+and Publish doing what they did, checked in the database; a row's menu closing on Tab and leaving nothing inert; each
+list's header naming that list; the page lists quiet with View still switching tags, status, owner and properties
+on; contrast as above.
+
+**The 700 px line** (review round 8): with a page open the Inbox is the 380 px quiet column at 1280, 1024 and 701 and
+`main`'s at 700 and 699, going down and back up, with the column fitting and only the open row showing its actions;
+on `/review` the whole screen passes the layout check at 701 (quiet) and 700 (`main`'s). A row hovered at 1280, the
+window narrowed to 699 and widened again: `main`'s Inbox, then the quiet one with no row left showing its actions. A
+row's menu opened at 1280 then narrowed to 699, and one opened at 699 then widened to 1280: at most one menu, on
+screen, and none left open; nothing inert.
+
+Every wait is on state (the list's own read and its first row, a tab's rows, the marked row), not on time. Before it
+starts, the run waits until the shared Postgres has room for it (about 60 connections with main's build compared, 35
+without) and refuses to run against a server already on its ports; it stops main's server once that comparison is
+done, and on every way out, a pass, a failure or a signal, it waits for its servers to exit and ends its own pool.
+Review rounds 2 to 7 also checked a phone layout built for this PR (the Inbox sheet and phone row menus). In round 8
+the phone work left this PR for its own (the remote branch `feat/serenity-quiet-list-phone` keeps it), and its checks
+went with it. `web-e2e-inbox.mjs` and `web-e2e-review.mjs` run in Graphite, since they prove option A's look (soft
+chips, the strips and their words, buttons always shown), which every theme but Serenity draws; this run repeats their
+actions in Serenity. `web-e2e-list-header.mjs` and `web-e2e-sidebar-v2.mjs` set the row switches they read instead of
+assuming they start on.
+
+Side by side with the picked board, whole screen:
 
 ![Option 2 beside the built Inbox and All notes, 1280 light](./proof/sxs-list-pr3b-1280-light.png)
-
-![Option 3 beside the built sheet and the /review list, 390 light](./proof/sxs-inbox-pr3b-390-light.png)
 
 | | Light | Dark |
 |---|---|---|
 | Inbox, 1280 | ![](./proof/list-inbox-1280-light.png) | ![](./proof/list-inbox-1280-dark.png) |
 | All notes, 1280 | ![](./proof/list-allnotes-1280-light.png) | ![](./proof/list-allnotes-1280-dark.png) |
 | View switched on, 1280 | ![](./proof/list-view-on-1280-light.png) | ![](./proof/list-view-on-1280-dark.png) |
-| Inbox, 390 | ![](./proof/list-inbox-390-light.png) | ![](./proof/list-inbox-390-dark.png) |
-| The sheet, 390 | ![](./proof/list-sheet-390-light.png) | ![](./proof/list-sheet-390-dark.png) |
-| All notes, 390 | ![](./proof/list-allnotes-390-light.png) | ![](./proof/list-allnotes-390-dark.png) |
-
-A row's menu on a phone, unchanged from `main`: the last Choose type row's in the Inbox sheet opens under its button and runs past the window's bottom, as on `main` (the follow-up); the sheet's list scrolls to every item of it:
-
-![Choose type's menu in the sheet, 390 light](./proof/list-sheet-menu-390-light.png)
 
 The confirm step, and Change's menu opening into the column:
 
@@ -756,11 +687,21 @@ The confirm step, and Change's menu opening into the column:
 |---|---|
 | ![](./proof/list-inbox-confirm-1280-light.png) | ![](./proof/list-inbox-change-menu-1280-light.png) |
 
-A type's list and the knowledge base list (at 390 its whole name beside six 40 px buttons):
+A type's list and the knowledge base list:
 
-| A type | The knowledge base | The knowledge base, 390 |
-|---|---|---|
-| ![](./proof/list-type-1280-light.png) | ![](./proof/list-kb-1280-light.png) | ![](./proof/list-kb-390-light.png) |
+| A type | The knowledge base |
+|---|---|
+| ![](./proof/list-type-1280-light.png) | ![](./proof/list-kb-1280-light.png) |
+
+At the line: 701 px draws the quiet column, 700 px `main`'s Inbox:
+
+| 701 px | 700 px |
+|---|---|
+| ![](./proof/list-inbox-701-light.png) | ![](./proof/list-inbox-700-light.png) |
+
+Serenity at 390, `main`'s build beside this branch's (the run finds them element for element the same):
+
+![Serenity at 390, main and this branch](./proof/sxs-serenity-390-main-light.png)
 
 Graphite and Paper & Ink, unchanged. At 390 their All notes header cuts the list's name to "A." beside "50 of 6,098
 pages": that is `main`'s drawing in every theme but Serenity (the run finds it element for element the same), left

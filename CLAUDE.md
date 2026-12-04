@@ -351,34 +351,32 @@ opened page (a knowledge base page's own buttons are in its top bar). Browser pr
 agents, and sends two policies for approval) and `scripts/web-e2e-review.mjs` with server
 `scripts/web-e2e-review-seed.ts` (pages only due a check; the script starts the server with
 `FRESHNESS_SWEEP_MINUTES=0` so the seeded states hold); both run in Graphite, since Serenity draws the quiet column.
-**The quiet column** (Serenity only, the refresh's PR 3b: option 2 "Quiet column" on the desktop, option 3 "Peek
-sheet" below 700 px, parity list in `docs/design/serenity-refresh/README.md`; every other theme draws the above): the
+**The quiet column** (Serenity, wider than 700 px only, the refresh's PR 3b: option 2 "Quiet column", parity list in
+`docs/design/serenity-refresh/README.md`; every other theme, and Serenity at 700 px and under, a narrow desktop window
+included, draws the above unchanged; the phone's Inbox sheet, option 3, is the next PR). One width rule decides it:
+`web.css` holds the whole look in one `@media (min-width: 701px)` block, and React reads `NoteListColumn.tsx
+useQuietList` = `listViewModel.ts quietList(preset, phone)` with `phone` from `sidebarRail.ts useRailPhone`
+(`(max-width: 700px)`, where `main`'s own Inbox and list layout switches). The
 Inbox and the page lists sit on the paper with hairlines, the row in hand a soft fill with a 2 px ink edge. An Inbox
 row is its name, time and ONE reason line (`inboxModel.ts quietReason`: "Looks like a **Meeting** · You", "**Priya
 Nair** sent this for approval: “…”", "**In review** · …" when it waits on someone else, "**Overdue** · last checked
 200 days ago"), what the old row said in its tooltip (`quietRowTitle`); no strip words, pills, agent chips or "Waiting
 on you". The actions are words (the main one `--verified-ink`), shown on the selected, hovered or focused row and
-while it confirms (CSS `:hover, :focus-within`), always on touch; Tab from a row's name goes into them. The selected
+while it confirms (CSS `:hover, :focus-within`), always on touch (a tablet wider than 700 px); Tab from a row's name goes into them. The selected
 row draws them under its line; any other row draws them over the right end of its reason line on its own opaque fill,
 at its own height, so a hover never moves the list under the pointer (review round 1: a collapsing row once slid
 another row's File it under a click), and only its main action plus a "⋯" holding the one beside it (the same menu
 or button; `is-secondary` / `is-more` in `Inbox.tsx`; "Open" is left out since the row opens the page), so the reason
 keeps 194 px of a 380 px column and 154 of a 340 (review round 2). The chips are a tablist (`inboxTabStep`: arrows,
-Home, End). Below 700 px, the sidebar's Inbox over an open page opens the column as a modal bottom sheet
-(`inboxOpensAsSheet`; `WebApp` `inboxSheet`, the page `inert` under a scrim; Tab trapped with `drawer.ts tabStops` +
-`trapTabTarget`; Escape from anywhere) that a pick, Escape, its handle or a tap on the page closes; `/review` still
-fills the screen. Below 700 px a row's menus (Change, Choose type, Snooze) are unchanged from `main`: the same
-`MenuButton` call with the same props, placed and behaving as `main`'s (review round 7, after six rounds of phone menus
-built for this that kept choosing items nobody meant; keeping them inside the window and their items at 44 px on touch
-is a follow-up). For them a phone row's actions end at its right edge, as `main`'s do, and the list keeps 40 px under
-its last row so a menu opening there never scrolls an item under the finger. In the Inbox sheet the menus are keyed
-to the sheet, so Back closes an open one with the sheet. Ctrl/⌘ K closes the Inbox sheet itself (`WebApp`
-`inboxSheetOnRef`), as it closes the sidebar's; while the sheet is open toasts sit above it (73: sheet 72, Search 80).
-Every other phone control is 40 px or more; the sheet's handle, tabs and open row are placed as the board measures, and the chosen tab's underline paints
-2 px on the hairline (tests pin both, the underline off the screenshot's pixels).
-Browser proof: `scripts/web-e2e-list-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it also proves Graphite and
-Paper & Ink match a build of `main`, the Inbox and All notes at 1280 and 390; it waits for room on the shared Postgres
-before it starts and waits for its servers to exit on every way out).
+Home, End). A row's menus (Change, Choose type, Snooze) are `main`'s `MenuButton`; off the quiet column `Inbox.tsx`
+makes exactly `main`'s calls and classes. Crossing 700 px redraws the column, so a row menu left open closes. The
+chosen tab's underline paints 2 px on the hairline (the run reads it off the screenshot's pixels).
+Browser proof: `scripts/web-e2e-list-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it also proves, against a
+build of `main`, that Graphite and Paper & Ink match at 1280 and 390, and that Serenity at 390 with touch and 699 with
+a mouse, light and dark, matches for the Inbox, the Inbox with a page open, All notes, a type's list and the
+knowledge base list, element for element, and that Escape in a row menu, a menu pick and File it do what `main`'s do;
+it checks the 700 px line both ways with a page open, a hovered row and an open menu; it waits for room on the shared
+Postgres before it starts and waits for its servers to exit on every way out).
 **Home** (`/v/:vault`; its look is the Serenity refresh's PR 2: option A "Morning Briefing" on the desktop,
 option B "Reading Room" below 700 px, mockups + parity list in `docs/design/serenity-refresh/README.md`; the
 content model came from option B "Portal" and homepage option A "Featured + News", `docs/design/home-featured/`;
@@ -929,8 +927,8 @@ container query on `.web-list-col`). "+" asks `newPageFolder`: a type's page goe
 All notes and My notes use where New note would put it (`newPageHome`: the space's folder, My notes, the root in
 the company space) and never guess from the rows, so an empty My notes cannot drop a page at the shared root; a remembered space that is
 still loading (`spacePending`) or a rows folder outside the space (`rowsFolderIn`) makes "+" wait or fall back to the space's folder. The
-menu takes focus on open, arrows walk it, Esc returns focus to its opener. In Serenity (the quiet column, PR 3b) a
-row is its icon, name, shield and time on one line and one preview line, and a list starts with Tags, Status and
+menu takes focus on open, arrows walk it, Esc returns focus to its opener. In Serenity wider than 700 px (the quiet
+column, PR 3b; `useQuietList`) a row is its icon, name, shield and time on one line and one preview line, and a list starts with Tags, Status and
 Owner off (`QUIET_LIST_VIEW`; a saved view keeps its switches); View shows them on the line under it (`rowMeta`). A
 name of 9 characters or more gives the sort its icon alone in a narrow column (`longTitle(title, quiet)`; 12 in the
 other themes). Every decision is in the pure
