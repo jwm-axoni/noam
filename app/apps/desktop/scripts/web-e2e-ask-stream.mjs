@@ -9,8 +9,9 @@
 //
 // Controls, on `window.__askStream` (set them with `page.evaluate`):
 //   chunkMs, chunkChars   the pace of the deltas (default 30 ms, 14 chars)
-//   gate                  "reading": wait after `sources`; "writing": wait after two deltas,
-//                         until `window.__askStreamRelease()` (for a still screenshot)
+//   gate                  "reading": wait after `sources`; "writing": wait after two deltas
+//                         (or `writingAfter` + 1), until `window.__askStreamRelease()` (for a still screenshot)
+//   writingAfter          the delta index the "writing" gate waits after (default 1)
 //   errorAfter            send an `error` event after this many deltas, instead of `done`
 //   extraSources          more pages in the `sources` event than the answer cites
 //   plain                 answer in one JSON body, as a server that does not stream does
@@ -25,6 +26,7 @@ export async function streamAskAnswers(page) {
       chunkMs: 30,
       chunkChars: 14,
       gate: null,
+      writingAfter: 1,
       errorAfter: null,
       extraSources: [],
       plain: false,
@@ -88,7 +90,7 @@ export async function streamAskAnswers(page) {
               return finish();
             }
             send(frame("delta", { text: p }));
-            await (i === 1 ? wait("writing", ctl.chunkMs) : sleep(ctl.chunkMs));
+            await (i === (ctl.writingAfter ?? 1) ? wait("writing", ctl.chunkMs) : sleep(ctl.chunkMs));
           }
           send(frame("done", done));
           finish();

@@ -34,9 +34,16 @@
 //    - at 390 px the bar is Copy | Comment | Ask, 16 px in from the edges, and Ask opens the bottom
 //      sheet with the selection pinned as a quote; its edits are the shared
 //      diff with Apply / Reject; no horizontal scroll;
-//    - answers arrive as an event stream (web-e2e-ask-stream.mjs): the box
-//      keeps its "Thinking…" line while one is written and draws tracked
-//      changes only from the finished answer.
+//    - answers arrive as an event stream (web-e2e-ask-stream.mjs), and while
+//      one is read and written the box shows option C (#266): "Peekaboo ·
+//      reading 3 pages" with Stop and the pages on one line, then "Peekaboo ·
+//      writing" with the newest words on that same line, the box's height
+//      unchanged while they arrive; tracked changes come only from the
+//      finished answer. Stop in the box ends the same request the rail's Stop
+//      ends; an error mid-answer shows the failure with the helper's current
+//      name; a server that answers plain JSON still works; and the five states
+//      are shot light and dark (built-<state>[-dark].png), plus the classic
+//      bar (the "noam" preset) that the mockup draws.
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
 // Fails on any uncaught page error or console error.
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-select-ask).
@@ -73,6 +80,15 @@ const SEL = "Submit receipts within 30 days through the expense tool.";
 const CLEARER = "Upload your receipts to the expense tool within 30 days of buying the item. Late receipts aren't paid.";
 const CLEARER_2 = "Send your receipts through the expense tool within 30 days of the purchase.";
 const SHORTER = "Submit receipts within 30 days.";
+const CLEARER_WHY = "Here's a clearer version. It says who uploads the receipts, where they go and the 30-day limit, and adds that late receipts aren't paid.";
+// A right-to-left answer long enough to overflow the preview line (#271 review).
+const HEBREW =
+  "כן, אפשר לעבוד מחוץ לארץ עד ארבעה שבועות בשנה, אם המנהל מאשר זאת מראש ואם אתם זמינים בשעות הליבה של הצוות. כדאי לבדוק גם את מדיניות הנסיעות ואת כללי הביטוח לפני היציאה, ולעדכן את הצוות בלוח השנה המשותף";
+// The pages the stream says it reads beyond the cited one (the mockup's three).
+const MORE_PAGES = [
+  { docId: "stream-travel", title: "Travel policy", relPath: "HR/Policies/Travel policy.md", revision: "r", approved: true },
+  { docId: "stream-equipment", title: "Equipment", relPath: "HR/Policies/Equipment.md", revision: "r", approved: true },
+];
 
 if (!existsSync(join(WEB_APP_DIR, "index.html"))) {
   console.error("dist-web/index.html is missing; run `pnpm build:web` first");
@@ -167,13 +183,14 @@ function scriptedAnswer(body, ctx) {
   const edit = (find, replace, revision = ctx.live) => ({ id: `s${ctx.n}`, docId: body.docId, revision, description: "Clearer", edit: { type: "replace", find, replace } });
   if (/so it reads clearer/.test(q)) {
     ctx.clearer = (ctx.clearer ?? 0) + 1;
-    return { answer: "", citations: [self, cite("Expense reimbursement")], suggestions: [edit(body.selection, ctx.clearer % 2 === 1 ? CLEARER : CLEARER_2)] };
+    return { answer: CLEARER_WHY, citations: [self, cite("Expense reimbursement")], suggestions: [edit(body.selection, ctx.clearer % 2 === 1 ? CLEARER : CLEARER_2)] };
   }
   if (/shorter/.test(q)) return { answer: "", citations: [self], suggestions: [edit(body.selection, SHORTER)] };
   if (/spelling and grammar/.test(q)) {
     // Planned against a revision the page is not at: refused, never drawn.
     return { answer: "", citations: [self], suggestions: [edit(body.selection, "Submit receipts within thirty days through the expense tool.", "0".repeat(64))] };
   }
+  if (/^In Hebrew/.test(q)) return { answer: HEBREW, citations: [self] };
   if (/^Explain/.test(q)) {
     // Suggestions too, to prove a view-only note never offers Keep.
     return {
@@ -306,6 +323,87 @@ async function mateEdit(mate, find, replace) {
   );
 }
 
+/**
+ * Option C (#266): ask with `start` while the stream is held at "reading", then
+ * mid-writing (most of the answer in), and shoot both. Returns what was read.
+ */
+async function holdStream(page, start, shot) {
+  await page.evaluate((more) => Object.assign(window.__askStream, { gate: "reading", writingAfter: 7, extraSources: more }), MORE_PAGES);
+  await start();
+  await page.waitForFunction(() => window.__askStream.release !== null, null, { timeout: 10000 });
+  const box = page.locator(".sel-ask");
+  const read = async () =>
+    page.evaluate(() => {
+      const b = document.querySelector(".sel-ask");
+      const p = b?.querySelector(".sel-ask-preview");
+      return {
+        state: b?.dataset.state,
+        height: b?.getBoundingClientRect().height,
+        status: b?.querySelector(".sel-ask-status")?.textContent,
+        dots: !!b?.querySelector(".sel-ask-status .web-ask-dots"),
+        stop: b?.querySelectorAll(".sel-ask-btn.is-stop").length,
+        compose: b?.querySelectorAll(".sel-ask-compose").length,
+        preview: p?.dataset.preview,
+        text: p?.textContent,
+        caret: !!p?.querySelector(".web-ask-caret"),
+        overflow: p?.dataset.overflow ?? null,
+        html: p?.querySelector("span")?.children.length ?? null,
+        drawn: document.querySelectorAll(".cm-ask-del, .cm-ask-ins").length,
+      };
+    });
+  await page.mouse.move(900, 700);
+  const reading = await read();
+  await page.screenshot({ path: join(SHOTS, `${shot}-reading.png`) });
+  await page.evaluate(() => {
+    window.__askStreamRelease();
+    window.__askStream.gate = "writing";
+  });
+  await page.waitForFunction(() => window.__askStream.release !== null, null, { timeout: 10000 });
+  await box.locator('.sel-ask-status[data-ask-status="writing"]').waitFor({ timeout: 5000 });
+  const writing = await read();
+  await page.screenshot({ path: join(SHOTS, `${shot}-writing.png`) });
+  return { reading, writing, read };
+}
+
+/**
+ * The preview line as it is drawn: its direction, whether it overflows (and on which side it fades), and whether
+ * the newest word's box lies inside the line's box, read with a Range over the text (#271 review).
+ */
+function previewGeometry() {
+  const p = document.querySelector(".sel-ask .sel-ask-preview");
+  const node = p ? [...(p.querySelector(":scope > span")?.childNodes ?? [])].find((n) => n.nodeType === Node.TEXT_NODE) : null;
+  if (!p || !node) return null;
+  const text = node.data.trimEnd();
+  const range = document.createRange();
+  range.setStart(node, text.lastIndexOf(" ") + 1);
+  range.setEnd(node, text.length);
+  const w = range.getBoundingClientRect();
+  const line = p.getBoundingClientRect();
+  return {
+    dir: getComputedStyle(p).direction,
+    overflow: p.dataset.overflow ?? null,
+    lastWord: text.slice(text.lastIndexOf(" ") + 1),
+    lastInside: w.width > 0 && w.left >= line.left - 0.5 && w.right <= line.right + 0.5,
+  };
+}
+
+/** Let a held stream finish slowly, reading the box between pieces: its height, and what its line shows. */
+async function streamToEnd(page, read) {
+  await page.evaluate(() => {
+    window.__askStream.chunkMs = 140;
+    window.__askStreamRelease();
+  });
+  const seen = [];
+  for (let i = 0; i < 80; i++) {
+    const r = await read();
+    if (r.state !== "asking") break;
+    seen.push(r);
+    await page.waitForTimeout(50);
+  }
+  await page.evaluate(() => Object.assign(window.__askStream, { chunkMs: 30, writingAfter: 1, extraSources: [] }));
+  return seen;
+}
+
 async function openBox(page, text = SEL) {
   await selectText(page, text);
   const toolbar = page.locator(".cm-comment-toolbar");
@@ -380,13 +478,26 @@ try {
   await page.mouse.move(900, 700);
   await page.screenshot({ path: join(SHOTS, "02-box-chips-1280.png") });
 
-  // ── Rewrite clearer: tracked changes, nothing written ─────────────────────
-  await page.evaluate(() => (window.__askStream.gate = "reading"));
-  await box.locator('[data-chip="clearer"]').click();
-  await page.waitForFunction(() => window.__askStream.release !== null, null, { timeout: 10000 });
-  check("while the answer streams the box says Thinking… and draws nothing yet", (await page.locator('.sel-ask[data-state="asking"] .sel-ask-thinking').count()) === 1 && (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0);
-  await page.evaluate(() => window.__askStreamRelease());
+  // ── Rewrite clearer: while it is read and written (option C, #266) ─────────
+  const held = await holdStream(page, () => box.locator('[data-chip="clearer"]').click(), "built");
+  const { reading: rd, writing: wr } = held;
+  check("reading: the status names the helper and the pages it reads, with Stop", rd.state === "asking" && rd.status === "Peekaboo · reading 3 pages" && rd.dots && rd.stop === 1, JSON.stringify(rd));
+  check("…and the line under it names them", rd.preview === "pages" && rd.text === "Expense reimbursement · Travel policy · Equipment", rd.text);
+  check("…no box to type in, nothing drawn in the page", rd.compose === 0 && rd.drawn === 0);
+  check("…and the open page is unchanged", (await docText(page)) === original);
+  check("writing: the status says writing, still with Stop", wr.status === "Peekaboo · writing" && !wr.dots && wr.stop === 1, JSON.stringify(wr));
+  check("…the line holds the newest words, plain, with the caret", wr.preview === "words" && CLEARER_WHY.startsWith(wr.text) && wr.text.length > 80 && wr.caret && wr.html === 1, wr.text);
+  check("…past the line's width, the start fades out on the left", wr.overflow === "ltr");
+  const enGeo = await page.evaluate(previewGeometry);
+  check("…and the newest word is inside the line (English)", enGeo?.dir === "ltr" && enGeo.lastInside === true && CLEARER_WHY.includes(enGeo.lastWord), JSON.stringify(enGeo));
+  check("…one line: the box is as tall as it was while reading", Math.abs(wr.height - rd.height) < 0.5, `${rd.height} vs ${wr.height}`);
+  check("…and still nothing is drawn or written", wr.drawn === 0 && wr.compose === 0 && (await docText(page)) === original);
+  const during = await streamToEnd(page, held.read);
+  const texts = new Set(during.map((r) => r.text));
+  const heights = during.map((r) => r.height);
+  check("as the words arrive the line changes and the box never grows", during.length >= 3 && texts.size >= 2 && Math.max(...heights) - Math.min(...heights) < 0.5 && Math.abs(heights[0] - wr.height) < 0.5, `${during.length} reads, ${texts.size} texts, ${Math.min(...heights)}–${Math.max(...heights)}`);
   await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  check("done: the line goes and the tracked changes come", (await box.locator(".sel-ask-preview, .sel-ask-status").count()) === 0 && (await page.locator(".cm-ask-ins").count()) === 1);
   check("…and the finished answer came as a stream", (await page.evaluate(() => window.__askStream.streamed)) >= 1);
   const a0 = asks.at(-1);
   check("the chip sends the selection with the open page", a0.selection === SEL && a0.docId === remote && a0.vaultId === vault.id && a0.question.includes("so it reads clearer"));
@@ -406,6 +517,7 @@ try {
   check("the bar sits under the change", boxNow.y >= insBox.y + insBox.height - 1, `${boxNow.y} vs ${insBox.y + insBox.height}`);
   await page.mouse.move(900, 700);
   await page.screenshot({ path: join(SHOTS, "03-tracked-keep-bar-1280.png") });
+  await page.screenshot({ path: join(SHOTS, "built-tracked.png") });
 
   // ── Keep: one transaction, one undo ───────────────────────────────────────
   await box.getByRole("button", { name: "Keep" }).click();
@@ -554,19 +666,85 @@ try {
   const baseline = await docText(page);
   check("the sentence is back where it was", baseline === withMate, baseline?.slice(0, 120));
 
+  // ── Stop in the box (option C, #266): the same request the rail's Stop ends ──
+  b2 = await openBox(page);
+  await page.evaluate(() => (window.__askStream.gate = "writing"));
+  await b2.locator('[data-chip="clearer"]').click();
+  await b2.locator('.sel-ask-status[data-ask-status="writing"]').waitFor({ timeout: 10000 });
+  const abortedBefore = await page.evaluate(() => window.__askStream.aborted);
+  await b2.getByRole("button", { name: "Stop the answer" }).click();
+  await page.locator('.sel-ask[data-state="stopped"]').waitFor({ timeout: 5000 });
+  check("Stop in the box ends the request", (await page.evaluate(() => window.__askStream.aborted)) === abortedBefore + 1);
+  check(
+    "…and the box says so quietly, with Try again and Done",
+    (await b2.locator(".sel-ask-note.muted").innerText()) === "Stopped before Peekaboo finished. Nothing was changed." &&
+      (await b2.locator(".sel-ask-error").count()) === 0 &&
+      (await b2.getByRole("button", { name: "Try again" }).count()) === 1 &&
+      (await b2.getByRole("button", { name: "Done", exact: true }).count()) === 1,
+  );
+  check("…the line and Stop are gone, the box to type in is back", (await b2.locator(".sel-ask-preview, .sel-ask-status, .sel-ask-btn.is-stop").count()) === 0 && (await b2.locator(".sel-ask-compose").count()) === 1);
+  check("…and nothing was drawn or written", (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0 && (await docText(page)) === baseline);
+  await page.evaluate(() => window.__askStreamRelease());
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "built-stopped.png") });
+  await b2.getByRole("button", { name: "Done", exact: true }).click();
+  await b2.waitFor({ state: "detached", timeout: 5000 });
+
+  // ── A right-to-left answer: its newest words stay in view (#271 review) ────
+  b2 = await openBox(page);
+  await page.evaluate(() => Object.assign(window.__askStream, { gate: "writing", writingAfter: 11 }));
+  await b2.getByRole("textbox", { name: "Ask about the selection" }).fill("In Hebrew please");
+  await b2.getByRole("textbox", { name: "Ask about the selection" }).press("Enter");
+  await page.waitForFunction(() => window.__askStream.release !== null, null, { timeout: 10000 });
+  await b2.locator('.sel-ask-status[data-ask-status="writing"]').waitFor({ timeout: 10000 });
+  const heGeo = await page.evaluate(previewGeometry);
+  check(
+    "a Hebrew answer: the line runs right to left, overflows, fades on the right and keeps the newest word inside it",
+    heGeo?.dir === "rtl" && heGeo.overflow === "rtl" && heGeo.lastInside === true && HEBREW.includes(heGeo.lastWord),
+    JSON.stringify(heGeo),
+  );
+  await page.mouse.move(900, 700);
+  await b2.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await page.screenshot({ path: join(SHOTS, "built-writing-rtl.png") });
+  await page.evaluate(() => {
+    window.__askStream.writingAfter = 1;
+    window.__askStreamRelease();
+  });
+  await page.locator('.sel-ask[data-state="answer"]').waitFor({ timeout: 10000 });
+  await b2.getByRole("button", { name: "Done", exact: true }).click();
+  await b2.waitFor({ state: "detached", timeout: 5000 });
+
   // ── A plain question: the answer in the box, the quote in the rail ────────
+  // From a server that answers plain JSON (no stream): the box waits with the helper's name and Stop, as before the first page.
   b2 = await openBox(page);
   const q = b2.getByRole("textbox", { name: "Ask about the selection" });
+  await page.evaluate(() => (window.__askStream.plain = true));
+  const streamedBefore = await page.evaluate(() => window.__askStream.streamed);
   await q.fill("Who approves this?");
   await q.press("Enter");
+  await b2.locator('.sel-ask-preview[data-preview="waiting"]').waitFor({ timeout: 5000 });
+  check(
+    "a plain JSON answer: the box waits with the helper's name, Stop and Thinking…",
+    (await b2.locator(".sel-ask-status").innerText()) === "Peekaboo" && (await b2.locator(".sel-ask-btn.is-stop").count()) === 1 && (await b2.locator(".sel-ask-preview").innerText()) === "Thinking…",
+  );
   await page.locator('.sel-ask[data-state="answer"]').waitFor({ timeout: 10000 });
+  check("…and its answer lands as before, with no stream", (await page.evaluate(() => window.__askStream.streamed)) === streamedBefore && (await b2.locator(".sel-ask-preview").count()) === 0);
+  await page.evaluate(() => (window.__askStream.plain = false));
   check("a typed question is sent as typed, with the selection", asks.at(-1).question === "Who approves this?" && asks.at(-1).selection === SEL);
   check("the answer shows in the box", (await b2.locator(".sel-ask-answer").innerText()).includes("Your manager approves the claim") && (await b2.locator(".web-ask-link").innerText()) === "Expense reimbursement");
   check("…with its sources and no Keep", (await b2.locator(".web-ask-sources-toggle").innerText()).trim() === "2 sources" && (await b2.getByRole("button", { name: "Keep" }).count()) === 0);
   check("…which open to the pages by name, the open page first", (await sourceNames(b2)).join("|") === "Remote work · this page|Expense reimbursement" && (await b2.locator(".web-ask-sources-list button").allInnerTexts()).join("|") === "Expense reimbursement");
   check("…and the note is untouched", (await docText(page)) === baseline);
   await page.mouse.move(900, 700);
+  // The whole box in frame: its answer, Try again and Done, and the box to type in (#271 review).
+  await b2.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const inFrame = await b2.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return r.top >= 0 && r.bottom <= window.innerHeight;
+  });
+  check("…and the whole box is in frame for the screenshot", inFrame);
   await page.screenshot({ path: join(SHOTS, "05-plain-answer-1280.png") });
+  await page.screenshot({ path: join(SHOTS, "built-answer.png") });
   await page.keyboard.press("Escape");
   await b2.waitFor({ state: "detached" });
   await page.locator('[data-drawer-toggle="ask"]').click();
@@ -575,6 +753,7 @@ try {
   const quotes = await panel.locator(".web-ask-quote").allInnerTexts();
   check("the rail shows the selection turns, each with its quote", quotes.length >= 5 && quotes.every((t) => t.includes("Submit receipts within")), String(quotes.length));
   check("…the kept one Applied, the discarded ones Rejected", (await panel.locator(".web-ask-pill", { hasText: "Applied" }).count()) === 1 && (await panel.locator(".web-ask-pill", { hasText: "Rejected" }).count()) >= 3);
+  check("…and the one stopped in the box reads Stopped (one conversation)", (await panel.locator(".web-ask-turn .web-ask-note", { hasText: "Stopped" }).count()) === 1);
   await page.screenshot({ path: join(SHOTS, "rail-quotes-1280.png") });
 
   // ── Stop in the rail while the box waits: the box stays and says so (#263 review) ──
@@ -584,7 +763,7 @@ try {
   const railStop = panel.locator(".web-ask-turn").last().locator(".web-ask-stop");
   await railStop.waitFor({ timeout: 10000 });
   await railStop.click();
-  await b2.locator(".sel-ask-error", { hasText: "Stopped before Peekaboo finished. Nothing was changed." }).waitFor({ timeout: 5000 });
+  await b2.locator(".sel-ask-note", { hasText: "Stopped before Peekaboo finished. Nothing was changed." }).waitFor({ timeout: 5000 });
   check(
     "Stop in the rail is not an outside click: the box stays, says it stopped and offers Try again",
     (await b2.count()) === 1 && (await b2.getByRole("button", { name: "Try again" }).count()) === 1 && (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0,
@@ -630,7 +809,9 @@ try {
   await page.locator(".cm-comment-toolbar").getByRole("button", { name: "Ask" }).click();
   b2 = page.locator(".sel-ask");
   await b2.waitFor();
-  await b2.locator('[data-chip="clearer"]').click();
+  const heldDark = await holdStream(page, () => b2.locator('[data-chip="clearer"]').click(), "built-dark");
+  check("dark: reading and writing as in light", heldDark.reading.status === "Peekaboo · reading 3 pages" && heldDark.writing.preview === "words" && heldDark.writing.overflow === "ltr");
+  await streamToEnd(page, heldDark.read);
   await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
   const dark = await page.evaluate(() => {
     const c = (sel, p) => getComputedStyle(document.querySelector(sel))[p];
@@ -640,9 +821,82 @@ try {
   check("dark mode: the box is dark, the change colours light, Keep inverts", lum(dark.box) < 60 && lum(dark.del) > 140 && lum(dark.ins) > 140 && lum(dark.keep) > 180, JSON.stringify(dark));
   await page.mouse.move(900, 700);
   await page.screenshot({ path: join(SHOTS, "08-dark-tracked-1280.png") });
+  await page.screenshot({ path: join(SHOTS, "built-tracked-dark.png") });
   await b2.getByRole("button", { name: "Discard" }).click();
   await b2.waitFor({ state: "detached" });
+  b2 = await openBox(page);
+  await b2.getByRole("textbox", { name: "Ask about the selection" }).fill("Who approves this?");
+  await b2.getByRole("textbox", { name: "Ask about the selection" }).press("Enter");
+  await page.locator('.sel-ask[data-state="answer"]').waitFor({ timeout: 10000 });
+  await page.mouse.move(900, 700);
+  await b2.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  check("dark: the whole answer box is in frame", await b2.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight && el.getBoundingClientRect().top >= 0));
+  await page.screenshot({ path: join(SHOTS, "built-answer-dark.png") });
+  await page.keyboard.press("Escape");
+  await b2.waitFor({ state: "detached" });
+  b2 = await openBox(page);
+  await page.evaluate(() => (window.__askStream.gate = "writing"));
+  await b2.locator('[data-chip="clearer"]').click();
+  await b2.locator('.sel-ask-status[data-ask-status="writing"]').waitFor({ timeout: 10000 });
+  await b2.getByRole("button", { name: "Stop the answer" }).click();
+  await page.locator('.sel-ask[data-state="stopped"]').waitFor({ timeout: 5000 });
+  await page.evaluate(() => window.__askStreamRelease());
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "built-stopped-dark.png") });
+  await b2.getByRole("button", { name: "Done", exact: true }).click();
+  await b2.waitFor({ state: "detached" });
   await page.evaluate(() => document.documentElement.removeAttribute("data-theme"));
+
+  // ── An error mid-answer, with the helper renamed (option C, #266) ──────────
+  const helperNow = await page.evaluate(() => fetch("/api/me/helper", { credentials: "include" }).then((r) => r.json()));
+  const putHelper = (prefs) =>
+    page.evaluate(
+      (p) => fetch("/api/me/helper", { method: "PUT", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify(p) }).then((r) => r.status),
+      prefs,
+    );
+  const helperBody = ({ name, color, accessory, tone, customInstructions, instructionsDocId }) => ({ name, color, accessory, tone, customInstructions, ...(instructionsDocId ? { instructionsDocId } : {}) });
+  check("the helper can be renamed for the run", (await putHelper({ ...helperBody(helperNow), name: "Ziggy" })) === 200);
+  await page.reload({ waitUntil: "load" });
+  await unlockIfVerified(page);
+  await page.waitForFunction((s) => document.querySelector(".cm-content")?.textContent?.includes(s), SEL, { timeout: 15000 });
+  b2 = await openBox(page);
+  await page.evaluate(() => Object.assign(window.__askStream, { gate: "writing", errorAfter: 3 }));
+  await b2.getByRole("textbox", { name: "Ask about the selection" }).fill("Who approves this?");
+  await b2.getByRole("textbox", { name: "Ask about the selection" }).press("Enter");
+  await b2.locator('.sel-ask-status[data-ask-status="writing"]').waitFor({ timeout: 10000 });
+  check("the status follows the helper's name", (await b2.locator(".sel-ask-status").innerText()) === "Ziggy · writing");
+  await page.evaluate(() => window.__askStreamRelease());
+  await page.locator('.sel-ask[data-state="failed"]').waitFor({ timeout: 10000 });
+  check(
+    "an error mid-answer drops the line and says what failed, with the helper's name",
+    (await b2.locator(".sel-ask-error").innerText()) === "Ziggy couldn't be reached. Try again in a moment." && (await b2.locator(".sel-ask-preview, .sel-ask-status").count()) === 0,
+  );
+  check("…and nothing was drawn or written", (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0 && (await docText(page)) === baseline);
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "built-error.png") });
+  await page.evaluate(() => (window.__askStream.errorAfter = null));
+  await b2.getByRole("button", { name: "Done", exact: true }).click();
+  await b2.waitFor({ state: "detached" });
+  check("…and the helper's name is put back", (await putHelper(helperBody(helperNow))) === 200);
+
+  // ── The classic bar the mockup draws (any preset but Serenity): the request, then the status and Stop ──
+  await page.evaluate(() => localStorage.setItem("noam-theme-preset", "noam"));
+  await page.reload({ waitUntil: "load" });
+  await unlockIfVerified(page);
+  await page.waitForFunction((s) => document.querySelector(".cm-content")?.textContent?.includes(s), SEL, { timeout: 15000 });
+  b2 = await openBox(page);
+  const heldClassic = await holdStream(page, () => b2.locator('[data-chip="clearer"]').click(), "classic");
+  check(
+    "classic bar: the request on the left, the status and Stop on the right, the line under it",
+    (await b2.locator(".sel-ask-bar .sel-ask-label-text").innerText()) === "Rewrite clearer" &&
+      heldClassic.writing.status === "Peekaboo · writing" &&
+      Math.abs(heldClassic.writing.height - heldClassic.reading.height) < 0.5,
+  );
+  await streamToEnd(page, heldClassic.read);
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  await b2.getByRole("button", { name: "Discard" }).click();
+  await b2.waitFor({ state: "detached" });
+  await page.evaluate(() => localStorage.removeItem("noam-theme-preset"));
 
   // ── Read-only: Ask offers answers only, never Keep ────────────────────────
   const hours = ids["Working hours"];
