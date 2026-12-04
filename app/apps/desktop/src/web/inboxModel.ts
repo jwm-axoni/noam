@@ -265,24 +265,6 @@ export function quietRowTitle(row: InboxRow, now: number): string {
   return parts.filter((p): p is string => !!p).join(" · ");
 }
 
-/** Where a phone's row menu opens: above or below its button, and from which of its edges. */
-export interface MenuPlace {
-  up: boolean;
-  align: "start" | "end";
-}
-
-/**
- * A phone's row menu opens on the side of its button with more room in the window, so it fits (it is never taller
- * than half the window), and never over the button; it lines up with the button's edge nearer the window's middle,
- * so it stays inside the window sideways.
- */
-export function phoneMenuPlace(button: { top: number; bottom: number; left: number; right: number }, view: { width: number; height: number }): MenuPlace {
-  return {
-    up: button.top > view.height - button.bottom,
-    align: (button.left + button.right) / 2 <= view.width / 2 ? "start" : "end",
-  };
-}
-
 /** The arrow keys on the quiet column's tabs (All, To sort, To approve): the tab they move to, or null for any other key. */
 export function inboxTabStep(current: InboxTab, key: string): InboxTab | null {
   const tabs = INBOX_TABS.map((t) => t.tab);

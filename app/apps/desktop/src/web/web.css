@@ -19105,8 +19105,9 @@ form.web-kbhome-card.is-add {
 }
 /* Any other row, hovered, focused or working, draws them over the end of its reason line, on its own
    fill, so a hover never changes a row's height and nothing moves under the pointer. The fade lets
-   clicks through to the row; only the words take them. */
-@media (hover: hover) and (pointer: fine) {
+   clicks through to the row; only the words take them. A desktop's only: below 700 px every row shows its actions,
+   as on touch (review round 7: the phone's row menus are main's). */
+@media (hover: hover) and (pointer: fine) and (min-width: 701px) {
   :root[data-theme-preset="serenity"] .web-inbox-row:is(:hover, :focus-within, .is-held):not(.is-selected) .web-inbox-strip {
     display: flex;
     position: absolute;
@@ -19148,30 +19149,22 @@ form.web-kbhome-card.is-add {
   width: 16px;
   height: 16px;
 }
-/* A phone's row menu is the app's own (Inbox.tsx PhoneRowMenu: MenuButton `fixed`), placed on the window on the
-   side of its button with more room, never over it. Layers, bottom to top: the Inbox sheet and its scrim (72),
-   the toasts while it is open (73, so "Filed …" shows over the sheet it was done in), these menus (76), Search
-   (80), so Search still opens over an open menu as it does on main. A menu is never taller than the half of the
-   window it opens into (Choose type lists up to 50 types; it scrolls inside). */
-:root[data-theme-preset="serenity"] .web-inbox-menu-anchor {
-  display: contents;
-}
-:root[data-theme-preset="serenity"] .web-menu.is-fixed.web-inbox-menu {
-  z-index: 76;
-  max-height: calc(50vh - 40px);
-  overflow-y: auto;
-}
+/* Toasts show over the Inbox sheet (72) while it is open, so "Filed …" shows over the sheet it was done in (review
+   round 4: the sheet covered them, and a tap on Dismiss went to a row). */
 :root[data-theme-preset="serenity"]:has(.web-inbox-col.is-sheet) .toast-viewport {
   z-index: 73;
 }
 /* A row's menus (Change, Choose type, Snooze) open from its actions into the column: leftwards from a
    hovered row's, which end at its right edge (the menu's own default), rightwards from the selected
-   row's and from touch rows', which start at its left edge. */
-:root[data-theme-preset="serenity"] .web-inbox-row.is-selected .web-menu.web-inbox-menu {
-  right: auto;
-  left: 0;
+   row's and from touch rows', which start at its left edge. Wider than a phone only: below 700 px a row's
+   menus are main's, placed as main places them (review round 7). */
+@media (min-width: 701px) {
+  :root[data-theme-preset="serenity"] .web-inbox-row.is-selected .web-menu.web-inbox-menu {
+    right: auto;
+    left: 0;
+  }
 }
-@media (hover: none), (pointer: coarse) {
+@media (min-width: 701px) and (hover: none), (min-width: 701px) and (pointer: coarse) {
   :root[data-theme-preset="serenity"] .web-inbox-row .web-menu.web-inbox-menu {
     right: auto;
     left: 0;
@@ -19211,8 +19204,9 @@ form.web-kbhome-card.is-add {
 :root[data-theme-preset="serenity"] .web-btn.web-inbox-btn:focus-visible {
   outline-offset: 2px;
 }
-/* Touch has no hover: every row's actions are always there, under its line, each 40 px or more. */
-@media (hover: none), (pointer: coarse) {
+/* Touch has no hover: every row's actions are always there, under its line, each 40 px or more; so on a phone's
+   width with a mouse. */
+@media (hover: none), (pointer: coarse), (max-width: 700px) {
   :root[data-theme-preset="serenity"] .web-inbox-strip {
     display: flex;
     margin-top: 2px;
@@ -19227,14 +19221,22 @@ form.web-kbhome-card.is-add {
     height: 40px;
     padding: 0 8px;
   }
-  /* …and so is every item in a row's menu (review round 1: they were 30 px). */
-  :root[data-theme-preset="serenity"] .web-menu.web-inbox-menu .web-menu-item {
-    min-height: 44px;
-  }
 }
 
 /* Phone width: every control a finger lands on is 40 px or more. */
 @media (max-width: 700px) {
+  /* A row's actions end at its right edge, as main's do, because a row's menus are main's (review round 7): they
+     line up with their button's right edge, so from a button at the row's left they would open off the screen. */
+  :root[data-theme-preset="serenity"] .web-inbox-strip-actions {
+    margin-right: -8px;
+    margin-left: auto;
+  }
+  /* Room under the last row for the first item of its menu: a menu that opens with its first item below the
+     list's end scrolls the list to show it, which moves that item under the finger that opened it, and a second
+     quick tap then picks it (review round 7: a double tap on the last row's Snooze snoozed it). */
+  :root[data-theme-preset="serenity"] .web-inbox-col .web-inbox-rows {
+    padding-bottom: 40px;
+  }
   :root[data-theme-preset="serenity"] .web-list-col .web-list-head .web-icon-btn {
     flex: none;
     width: 40px;

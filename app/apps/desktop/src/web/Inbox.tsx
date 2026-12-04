@@ -13,7 +13,6 @@ import {
   inboxRows,
   inboxTabStep,
   loadErrorText,
-  phoneMenuPlace,
   quietReason,
   quietRowTitle,
   reviewByLine,
@@ -26,7 +25,6 @@ import {
   suggestionWords,
   type InboxRow,
   type InboxTab,
-  type MenuPlace,
   typeChoices,
   typeShown,
   withoutSort,
@@ -137,27 +135,6 @@ const EMPTY_SORT: ToSortItem[] = [];
 const EMPTY_REVIEW: NeedsReviewItem[] = [];
 
 type RowMenuProps = { label: string; className: string; wrapClassName?: string; content: ReactNode; items: readonly MenuEntry[] };
-
-/**
- * A row's menu on a phone (Serenity): the app's own `MenuButton`, as on main, placed on the window (`fixed`, so
- * neither the list's nor the Inbox sheet's scroll box cuts it off; review round 1: one opened past the window's
- * bottom) on the side of its button with more room, lined up with the button's nearer edge
- * (`inboxModel.ts phoneMenuPlace`). It never covers its button, so the second tap of a double tap lands on the
- * button again (review round 6). Measured as the button is pressed, before the press opens the menu.
- */
-function PhoneRowMenu(menu: RowMenuProps) {
-  const [place, setPlace] = useState<MenuPlace>({ up: false, align: "start" });
-  const measure = (e: { target: EventTarget; currentTarget: Element }) => {
-    const button = e.currentTarget.querySelector<HTMLElement>('[aria-haspopup="menu"]');
-    if (!button || !(e.target instanceof Node) || !button.contains(e.target)) return;
-    setPlace(phoneMenuPlace(button.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }));
-  };
-  return (
-    <span className="web-inbox-menu-anchor" onPointerDownCapture={measure} onKeyDownCapture={measure}>
-      <MenuButton {...menu} fixed align={place.align} menuClassName={`web-inbox-menu${place.up ? " is-up" : ""}`} />
-    </span>
-  );
-}
 
 export function InboxColumn({
   api,
@@ -295,13 +272,15 @@ export function InboxColumn({
   // they can (review round 2): its main action, and a "⋯" standing for the action beside it (the same
   // menu). "Open" goes there, since the whole row opens the page. The selected row and touch keep every word.
   const secondary = quiet ? "is-secondary" : "";
-  // On a phone a row's menu is the app's own, kept inside the window (`PhoneRowMenu`); elsewhere as on main. In the
-  // Inbox sheet it is drawn anew when the sheet goes, so Back, or anything else that puts the sheet away, closes it.
-  // `slot` keeps a row's two menus (the action and its "⋯") apart in that key.
-  const rowMenu = (menu: RowMenuProps, slot = "action") =>
-    quiet && phone ? <PhoneRowMenu key={`${slot}:${sheet ? "in-sheet" : "in-column"}`} {...menu} /> : <MenuButton {...menu} menuClassName="web-inbox-menu" />;
+  // A row's menus are main's `MenuButton`. Below 700 px they are main's call exactly (review round 7: the phone menus
+  // are out of this PR): no `wrapClassName`, which only the desktop's hover overlay uses, and no "⋯". The key draws
+  // them anew when the Inbox sheet comes or goes, so Back, which puts the sheet away, takes an open menu with it as
+  // the sheet's going does on main (the Inbox there is left, not turned into the full-screen list).
+  const rowMenu = (menu: RowMenuProps) => (
+    <MenuButton key={sheet ? "in-sheet" : "in-list"} {...menu} wrapClassName={phone ? undefined : menu.wrapClassName} menuClassName="web-inbox-menu" />
+  );
   const more = (label: string, items: readonly MenuEntry[]) =>
-    quiet && rowMenu({ label, wrapClassName: "is-more", className: "web-btn web-inbox-btn web-inbox-more", content: ICON.more, items }, "more");
+    quiet && !phone && rowMenu({ label, wrapClassName: "is-more", className: "web-btn web-inbox-btn web-inbox-more", content: ICON.more, items });
 
   const sortStrip = (item: ToSortItem) => {
     const words = suggestionWords(item.suggestion);
