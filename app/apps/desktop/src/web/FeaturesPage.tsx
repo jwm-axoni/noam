@@ -237,7 +237,7 @@ export function FeaturesPage({ api, orgId, vaultName }: { api: ApiClient; orgId:
               ))}
             </select>
           </label>
-          <span className="web-features-muted">Owners and admins always see every feature.</span>
+          <span className="web-features-muted">Owners and admins see every feature, unless it is set to Nobody.</span>
           {overrides.length > 0 && (
             <button type="button" className="web-link-btn" aria-expanded={showOverrides} onClick={() => setShowOverrides((v) => !v)}>
               {overrides.length === 1 ? "1 personal override" : `${overrides.length} personal overrides`}

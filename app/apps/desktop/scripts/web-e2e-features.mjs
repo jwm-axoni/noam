@@ -12,7 +12,8 @@
 //    edited preset saves one PUT (checked in the database) and comes back;
 //    a group is given a preset; Preview as shows what Lena's app leaves out
 //    and why; a new preset is renamed and deleted; the no-group default
-//    moves; an Advanced audience hides a feature in the preview. Then Lena
+//    moves; an Advanced audience hides a feature in the preview; Automations
+//    starts as Nobody and Everyone turns it on in the preview. Then Lena
 //    signs in: her Settings link opens her own settings, and Vault settings
 //    sends her there instead. Dark mode and
 //    390 px render without horizontal scroll.
@@ -170,7 +171,7 @@ try {
     JSON.stringify(cardText),
   );
   check("Standard is for people in no group (Lena, until Sales gets a preset)", /1 person \+ everyone else/.test(cardText[1]), cardText[1]);
-  check("…and says owners and admins see everything", (await page.locator(".web-features-default").innerText()).includes("Owners and admins always see every feature"));
+  check("…and says owners and admins see every feature unless it is set to Nobody", (await page.locator(".web-features-default").innerText()).includes("Owners and admins see every feature, unless it is set to Nobody"));
 
   // Edit Simple: one switch, one PUT, stored, and back.
   await page.locator(".web-features-card", { hasText: "Simple" }).click();
@@ -200,7 +201,8 @@ try {
   await page.waitForFunction(() => document.querySelector(".web-features-preview-sub")?.textContent?.includes("Sales"), null, { timeout: 10000 });
   const pv = await previewPane.innerText();
   check("preview names her group and preset", pv.includes("Sales · Simple"), pv);
-  check("…lists what her app leaves out and why", /Not in Lena's app[\s\S]*Automations section\s+Simple/.test(pv), pv);
+  // Automations, Agents and Sources are off by default (issue #249), for her and for admins.
+  check("…lists what her app leaves out and why", /Not in Lena's app[\s\S]*Automations section\s+Hidden for everyone/.test(pv) && /Graph view\s+Simple/.test(pv), pv);
   const sections = () => previewPane.locator(".web-features-mini-section").evaluateAll((els) => els.map((e) => e.textContent));
   const s1 = await sections();
   check("…and her sidebar keeps My notes but not Automations", s1.includes("My notes") && !s1.includes("Automations"), JSON.stringify(s1));
@@ -220,6 +222,21 @@ try {
   await settled(page);
   const { rows: aud2 } = await db.query("SELECT 1 FROM feature_audiences WHERE org_id = $1 AND feature = 'personal_space'", [seed.orgId]);
   check("…and back to presets removes the row", aud2.length === 0);
+
+  // Automations starts hidden for everyone; picking Everyone turns it on, and the preview agrees.
+  const whoAutomations = page.getByLabel("Who sees Automations section");
+  check("Automations starts as Nobody under Advanced", (await whoAutomations.inputValue()) === "nobody");
+  check("…and so do Agents and Sources", (await page.getByLabel("Who sees Agents section").inputValue()) === "nobody" && (await page.getByLabel("Who sees Sources section").inputValue()) === "nobody");
+  await whoAutomations.selectOption("everyone");
+  await settled(page);
+  await page.waitForFunction(() => [...document.querySelectorAll(".web-features-mini-section")].some((e) => e.textContent === "Automations"), null, { timeout: 10000 });
+  const { rows: aud3 } = await db.query("SELECT audience FROM feature_audiences WHERE org_id = $1 AND feature = 'factories_section'", [seed.orgId]);
+  check("Everyone turns Automations on: stored, and in Lena's preview sidebar", aud3[0]?.audience === "everyone" && (await sections()).includes("Automations"));
+  check("…while Agents and Sources stay off", !(await sections()).includes("Agents") && !(await sections()).includes("Sources"));
+  await whoAutomations.selectOption("nobody");
+  await settled(page);
+  await page.waitForFunction(() => ![...document.querySelectorAll(".web-features-mini-section")].some((e) => e.textContent === "Automations"), null, { timeout: 10000 });
+  check("…and Nobody hides it again", true);
 
   // A new preset: rename, then delete.
   await page.getByRole("button", { name: "New preset" }).click();

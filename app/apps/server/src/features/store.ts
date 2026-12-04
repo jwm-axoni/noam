@@ -6,6 +6,7 @@ import {
   DEFAULT_PRESET_ID,
   FEATURE_CATALOG,
   FEATURE_CATALOG_VERSION,
+  OFF_BY_DEFAULT_IDS,
   builtinPreset,
   isFeatureId,
   presetFeatureSet,
@@ -20,7 +21,8 @@ import {
  * import `src/features/`.
  *
  * Resolution, highest precedence first, per feature:
- *   0. an admin audience of `nobody` — off for everyone, admins included;
+ *   0. an admin audience of `nobody` — off for everyone, admins included (the
+ *      catalog's `offByDefault` features start with this one stored);
  *   1. the person's OWN choice (`feature_user_choices`): an opt-out always
  *      applies; an opt-in only while the feature's `userCanOptIn` policy
  *      (`feature_opt_in_policy`, else the catalog default) allows it;
@@ -69,9 +71,16 @@ export async function ensureFeatureDefaults(orgId: string, db: Queryable = defau
       [orgId, p.id, p.name, [...p.features], FEATURE_CATALOG_VERSION],
     );
   }
+  // The settings row marks a workspace as set up, so the off-by-default
+  // features get their `nobody` audience in the same statement, once: an admin
+  // who later picks another audience (or "Set by presets") is never undone.
   await db.query(
-    `INSERT INTO feature_settings (org_id, default_preset_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-    [orgId, DEFAULT_PRESET_ID],
+    `WITH s AS (
+       INSERT INTO feature_settings (org_id, default_preset_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING org_id
+     )
+     INSERT INTO feature_audiences (org_id, feature, audience)
+     SELECT s.org_id, f, 'nobody' FROM s, unnest($3::text[]) AS f ON CONFLICT DO NOTHING`,
+    [orgId, DEFAULT_PRESET_ID, [...OFF_BY_DEFAULT_IDS]],
   );
 }
 
