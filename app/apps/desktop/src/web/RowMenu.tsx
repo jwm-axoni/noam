@@ -8,9 +8,7 @@ import { createPortal } from "react-dom";
 import { Copy, Download, ExternalLink, FolderInput, Link2, PencilLine, Shapes, Star, StarOff, Trash2, Waypoints } from "lucide-react";
 import type { NoteListIcon } from "../lib/sidebarTypes";
 import type { ApiClient } from "../lib/api";
-import { trapTabTarget } from "./drawer";
 import { menuStep } from "./listViewModel";
-import { isSearchShortcut } from "./shell";
 import { renameNote } from "./renameReviewModel";
 import { SHIELD_FILLED } from "./Verification";
 import type { NoteVerification } from "../lib/verificationTypes";
@@ -24,7 +22,6 @@ import {
   planRename,
   renameError,
   rowMenuEntries,
-  sheetItemTapActs,
   type RowAction,
 } from "./rowMenuModel";
 import type { WebTreeNode } from "./tree";
@@ -69,6 +66,8 @@ export function RowMenu({
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   const openedAt = useRef(performance.now());
 
   useLayoutEffect(() => {
@@ -84,7 +83,28 @@ export function RowMenu({
     if (placed) ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
   }, [placed]);
 
-  useMenuLayer(onClose);
+  useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
+    // A resize would leave the menu pointing at nothing.
+    const away = () => closeRef.current();
+    window.addEventListener("resize", away);
+    // On the document, not the menu: a click on a rule or the menu's padding
+    // drops focus to the body, and Esc must still close.
+    const onDocKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeRef.current();
+    };
+    document.addEventListener("keydown", onDocKey, true);
+    return () => {
+      window.removeEventListener("resize", away);
+      document.removeEventListener("keydown", onDocKey, true);
+      // Back to the row. A window the menu opened takes focus right after, and
+      // hands it back to the row when it closes.
+      back?.focus?.();
+    };
+  }, []);
 
   const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Tab") {
@@ -138,206 +158,6 @@ export function RowMenu({
             >
               {ICONS[entry.action](starred)}
               <span>{entry.label}</span>
-            </button>
-          ),
-        )}
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
-/**
- * A menu on its own layer (the row menu, and a phone's sheet of a button's menu): a resize closes it,
- * since it would point at nothing; Esc closes it wherever focus is (on the document, not the menu: a
- * tap on a rule or the menu's padding drops focus); and focus goes back where it was when it closes.
- * A window the menu opened takes focus right after, and hands it back when it closes.
- */
-export function useMenuLayer(onClose: () => void) {
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  useEffect(() => {
-    const back = document.activeElement as HTMLElement | null;
-    const away = () => closeRef.current();
-    window.addEventListener("resize", away);
-    const onDocKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      closeRef.current();
-    };
-    document.addEventListener("keydown", onDocKey, true);
-    return () => {
-      window.removeEventListener("resize", away);
-      document.removeEventListener("keydown", onDocKey, true);
-      back?.focus?.();
-    };
-  }, []);
-}
-
-/** What a sheet menu lists: actions and rules (it also fits `MenuButton`'s `items`). */
-export type SheetMenuEntry = "separator" | { key: string; label: string; disabled?: boolean; onSelect: () => void };
-
-/**
- * A button whose menu is the row menu's sheet from the bottom (a phone's Change, Choose type and Snooze
- * in the Inbox): the row menu's layer, look and keys (`useMenuLayer`), and what a sheet laid over the
- * Inbox's own sheet needs besides (review rounds 2 to 4):
- * - the backdrop closes the menu only on a press and release on it, so a tap on the dim reaches nothing
- *   under it (closed on the press, the tap's click would land on the row beneath);
- * - an item acts only on a press that began on it: a phone moves a tap on a rule or the padding to the
- *   nearest item ("touch adjustment"), which then gets the click;
- * - it holds the keyboard: Tab from anywhere walks its items round, and the menu itself takes focus
- *   when no item can (all of them off while a write is pending);
- * - Ctrl/⌘ K closes it before Search opens, as it closes the sidebar's sheet; it is a dialog
- *   (`aria-modal`), so the shortcuts that leave a dialog alone (Ctrl/⌘ J, Ctrl/⌘ Shift \) do.
- */
-export function MenuSheetButton({
-  label,
-  title,
-  className,
-  wrapClassName = "",
-  content,
-  items,
-  route,
-}: {
-  /** Where the app is: any change (back, forward, a link, the app moving on) closes the menu (review round 5). */
-  route: string;
-  /** The button's and the menu's accessible name. */
-  label: string;
-  /** The line over the items, as the row menu names its page. */
-  title: string;
-  className: string;
-  wrapClassName?: string;
-  content: ReactNode;
-  items: readonly SheetMenuEntry[];
-}) {
-  const [open, setOpen] = useState(false);
-  const buttonRef = useRef<HTMLButtonElement | null>(null);
-  const routeAt = useRef(route);
-  useEffect(() => {
-    if (routeAt.current === route) return;
-    routeAt.current = route;
-    setOpen(false);
-  }, [route]);
-  const openMenu = () => {
-    // Where focus goes back to (a tap does not focus a button on every phone).
-    buttonRef.current?.focus();
-    setOpen(true);
-  };
-  return (
-    <div className={`web-menu-wrap${wrapClassName ? ` ${wrapClassName}` : ""}`}>
-      <button
-        ref={buttonRef}
-        type="button"
-        className={className}
-        aria-label={label}
-        title={label}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={openMenu}
-        onKeyDown={(e) => {
-          if (e.key !== "ArrowDown") return;
-          e.preventDefault();
-          openMenu();
-        }}
-      >
-        {content}
-      </button>
-      {open && <MenuSheet label={label} title={title} items={items} onClose={() => setOpen(false)} />}
-    </div>
-  );
-}
-
-function MenuSheet({
-  label,
-  title,
-  items,
-  onClose,
-}: {
-  label: string;
-  title: string;
-  items: readonly SheetMenuEntry[];
-  onClose: () => void;
-}) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  /** Where the last press in the menu really was: a phone moves its target, not its point. */
-  const pressedAt = useRef<{ x: number; y: number } | null>(null);
-  /** When the sheet came up, as the row menu keeps it (its backdrop's grace). */
-  const openedAt = useRef(performance.now());
-  const pressedBackdrop = useRef(false);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  useMenuLayer(onClose);
-  const enabled = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
-  useEffect(() => {
-    (enabled()[0] ?? ref.current)?.focus();
-    const onDocKey = (e: KeyboardEvent) => {
-      if (isSearchShortcut(e)) {
-        closeRef.current();
-        return;
-      }
-      if (e.key !== "Tab") return;
-      e.preventDefault();
-      e.stopPropagation();
-      const list = enabled();
-      if (list.length === 0) {
-        ref.current?.focus();
-        return;
-      }
-      const at = list.indexOf(document.activeElement as HTMLElement);
-      list[trapTabTarget(at, list.length, e.shiftKey) ?? at + (e.shiftKey ? -1 : 1)]?.focus();
-    };
-    document.addEventListener("keydown", onDocKey, true);
-    return () => document.removeEventListener("keydown", onDocKey, true);
-  }, []);
-  const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const step = menuStep(e.key);
-    if (step === null) return;
-    e.preventDefault();
-    const list = enabled();
-    const i = list.indexOf(document.activeElement as HTMLElement);
-    const next = step === "first" ? 0 : step === "last" ? list.length - 1 : (i + step + list.length) % list.length;
-    list[next]?.focus();
-  };
-  return createPortal(
-    <div
-      className="web-rowmenu-backdrop web-sheet-menu-layer"
-      role="dialog"
-      aria-modal="true"
-      aria-label={label}
-      onPointerDown={(e) => (pressedBackdrop.current = e.target === e.currentTarget)}
-      onClick={(e) => e.target === e.currentTarget && pressedBackdrop.current && onClose()}
-    >
-      <div ref={ref} className="web-rowmenu" role="menu" aria-label={label} tabIndex={-1} onKeyDown={onKey} onPointerDown={(e) => (pressedAt.current = { x: e.clientX, y: e.clientY })}>
-        <p className="web-rowmenu-title" aria-hidden="true">
-          {title}
-        </p>
-        {items.map((item, i) =>
-          item === "separator" ? (
-            <div key={`sep-${i}`} className="web-menu-sep" role="separator" />
-          ) : (
-            <button
-              key={item.key}
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              className="web-rowmenu-item"
-              disabled={item.disabled}
-              onClick={(e) => {
-                // `detail` 0 is the keyboard's click; a pointer's waits out the sheet's first moment and must have
-                // been pressed on this item (rowMenuModel.ts sheetItemTapActs).
-                const acts = sheetItemTapActs({
-                  keyboard: e.detail === 0,
-                  sinceOpenMs: performance.now() - openedAt.current,
-                  press: pressedAt.current,
-                  item: e.currentTarget.getBoundingClientRect(),
-                });
-                if (!acts) return;
-                onClose();
-                item.onSelect();
-              }}
-            >
-              <span>{item.label}</span>
             </button>
           ),
         )}

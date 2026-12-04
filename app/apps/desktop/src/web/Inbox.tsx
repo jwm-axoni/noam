@@ -3,8 +3,7 @@ import type { ApiClient } from "../lib/api";
 import type { NeedsReviewItem, ToSortItem, ToSortList } from "../lib/reviewTypes";
 import { toast } from "../lib/toast";
 import type { ReviewFeedState } from "./ReviewPage";
-import { ICON, MenuButton } from "./WebChrome";
-import { MenuSheetButton, type SheetMenuEntry } from "./RowMenu";
+import { ICON, MenuButton, type MenuEntry } from "./WebChrome";
 import {
   approveErrorText,
   emptyText,
@@ -14,6 +13,7 @@ import {
   inboxRows,
   inboxTabStep,
   loadErrorText,
+  phoneMenuPlace,
   quietReason,
   quietRowTitle,
   reviewByLine,
@@ -26,6 +26,7 @@ import {
   suggestionWords,
   type InboxRow,
   type InboxTab,
+  type MenuPlace,
   typeChoices,
   typeShown,
   withoutSort,
@@ -135,6 +136,29 @@ const HIDE_MS = 15_000;
 const EMPTY_SORT: ToSortItem[] = [];
 const EMPTY_REVIEW: NeedsReviewItem[] = [];
 
+type RowMenuProps = { label: string; className: string; wrapClassName?: string; content: ReactNode; items: readonly MenuEntry[] };
+
+/**
+ * A row's menu on a phone (Serenity): the app's own `MenuButton`, as on main, placed on the window (`fixed`, so
+ * neither the list's nor the Inbox sheet's scroll box cuts it off; review round 1: one opened past the window's
+ * bottom) on the side of its button with more room, lined up with the button's nearer edge
+ * (`inboxModel.ts phoneMenuPlace`). It never covers its button, so the second tap of a double tap lands on the
+ * button again (review round 6). Measured as the button is pressed, before the press opens the menu.
+ */
+function PhoneRowMenu(menu: RowMenuProps) {
+  const [place, setPlace] = useState<MenuPlace>({ up: false, align: "start" });
+  const measure = (e: { target: EventTarget; currentTarget: Element }) => {
+    const button = e.currentTarget.querySelector<HTMLElement>('[aria-haspopup="menu"]');
+    if (!button || !(e.target instanceof Node) || !button.contains(e.target)) return;
+    setPlace(phoneMenuPlace(button.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }));
+  };
+  return (
+    <span className="web-inbox-menu-anchor" onPointerDownCapture={measure} onKeyDownCapture={measure}>
+      <MenuButton {...menu} fixed align={place.align} menuClassName={`web-inbox-menu${place.up ? " is-up" : ""}`} />
+    </span>
+  );
+}
+
 export function InboxColumn({
   api,
   sort,
@@ -151,7 +175,6 @@ export function InboxColumn({
   onFiled,
   onApproved,
   sheet = null,
-  route,
 }: {
   api: ApiClient;
   sort: ToSortState;
@@ -173,8 +196,6 @@ export function InboxColumn({
   onApproved: (docId: string) => void;
   /** Below 700 px over an open page (Serenity): drawn as a bottom sheet; `onClose` puts it away. */
   sheet?: { onClose: () => void } | null;
-  /** Where the app is (path and query): a change closes a row's open phone menu. */
-  route: string;
 }) {
   const quiet = useQuietList();
   const phone = useRailPhone();
@@ -274,18 +295,19 @@ export function InboxColumn({
   // they can (review round 2): its main action, and a "⋯" standing for the action beside it (the same
   // menu). "Open" goes there, since the whole row opens the page. The selected row and touch keep every word.
   const secondary = quiet ? "is-secondary" : "";
-  // On a phone a row's menus are the row menu's sheet (`MenuSheetButton`, review rounds 2 to 4); elsewhere
-  // the usual menu, as on main.
-  const rowMenu = ({ title, ...menu }: { label: string; title: string; className: string; wrapClassName?: string; content: ReactNode; items: readonly SheetMenuEntry[] }) =>
-    quiet && phone ? <MenuSheetButton title={title} route={route} {...menu} /> : <MenuButton {...menu} menuClassName="web-inbox-menu" />;
-  const more = (label: string, title: string, items: readonly SheetMenuEntry[]) =>
-    quiet && rowMenu({ label, title, wrapClassName: "is-more", className: "web-btn web-inbox-btn web-inbox-more", content: ICON.more, items });
+  // On a phone a row's menu is the app's own, kept inside the window (`PhoneRowMenu`); elsewhere as on main. In the
+  // Inbox sheet it is drawn anew when the sheet goes, so Back, or anything else that puts the sheet away, closes it.
+  // `slot` keeps a row's two menus (the action and its "⋯") apart in that key.
+  const rowMenu = (menu: RowMenuProps, slot = "action") =>
+    quiet && phone ? <PhoneRowMenu key={`${slot}:${sheet ? "in-sheet" : "in-column"}`} {...menu} /> : <MenuButton {...menu} menuClassName="web-inbox-menu" />;
+  const more = (label: string, items: readonly MenuEntry[]) =>
+    quiet && rowMenu({ label, wrapClassName: "is-more", className: "web-btn web-inbox-btn web-inbox-more", content: ICON.more, items }, "more");
 
   const sortStrip = (item: ToSortItem) => {
     const words = suggestionWords(item.suggestion);
     const off = busy !== null;
     const name = rowTitle({ kind: "sort", key: "", item });
-    const menu: SheetMenuEntry[] = [
+    const menu: MenuEntry[] = [
       ...typeChoices(types, item.suggestion?.type ?? null).map((t) => ({
         key: `type:${t}`,
         label: typeShown(t),
@@ -309,7 +331,6 @@ export function InboxColumn({
         <span className="web-inbox-strip-actions">
           {rowMenu({
             label: words ? `Change the type for ${name}` : `Choose a type for ${name}`,
-            title: name,
             className: `web-btn web-inbox-btn${words ? "" : " is-main"}`,
             wrapClassName: words ? secondary : "",
             content: words ? "Change" : "Choose type",
@@ -320,7 +341,7 @@ export function InboxColumn({
               File it
             </button>
           )}
-          {words && more(`Change the type for ${name}`, name, menu)}
+          {words && more(`Change the type for ${name}`, menu)}
         </span>
       </div>
     );
@@ -392,7 +413,7 @@ export function InboxColumn({
       );
     }
     const name = rowTitle({ kind: "review", key: "", item });
-    const snoozeItems: SheetMenuEntry[] = SNOOZE_DAYS.map((d) => ({
+    const snoozeItems: MenuEntry[] = SNOOZE_DAYS.map((d) => ({
       key: `snooze:${d}`,
       label: `Snooze ${d} days`,
       disabled: off,
@@ -408,7 +429,6 @@ export function InboxColumn({
         <span className="web-inbox-strip-actions">
           {rowMenu({
             label: `Snooze ${name}`,
-            title: name,
             className: "web-btn web-inbox-btn",
             wrapClassName: secondary,
             content: (
@@ -422,7 +442,7 @@ export function InboxColumn({
           <button type="button" className="web-btn primary-soft web-inbox-btn is-main" disabled={off} onClick={() => void check(item, { action: "still_accurate" })}>
             Still accurate
           </button>
-          {more(`Snooze ${name}`, name, snoozeItems)}
+          {more(`Snooze ${name}`, snoozeItems)}
         </span>
       </div>
     );

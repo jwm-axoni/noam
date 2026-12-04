@@ -9,28 +9,7 @@ import {
   moveError,
   renameError,
   rowMenuEntries,
-  SHEET_TAP_GRACE_MS,
-  sheetItemTapActs,
 } from "../rowMenuModel";
-
-describe("sheetItemTapActs", () => {
-  const item = { left: 0, right: 390, top: 700, bottom: 744 };
-  const on = { x: 195, y: 720 };
-  it("takes a tap on the item once the sheet has been up a moment", () => {
-    expect(sheetItemTapActs({ keyboard: false, sinceOpenMs: SHEET_TAP_GRACE_MS, press: on, item })).toBe(true);
-  });
-  it("takes no tap in the moment after the sheet came up: the second tap of the double tap that opened it", () => {
-    expect(sheetItemTapActs({ keyboard: false, sinceOpenMs: 120, press: on, item })).toBe(false);
-    expect(sheetItemTapActs({ keyboard: false, sinceOpenMs: SHEET_TAP_GRACE_MS - 1, press: on, item })).toBe(false);
-  });
-  it("takes no tap whose press was off the item (a rule's, moved here by the phone), nor one with no press", () => {
-    expect(sheetItemTapActs({ keyboard: false, sinceOpenMs: 2000, press: { x: 195, y: 696 }, item })).toBe(false);
-    expect(sheetItemTapActs({ keyboard: false, sinceOpenMs: 2000, press: null, item })).toBe(false);
-  });
-  it("always takes the keyboard's, at once", () => {
-    expect(sheetItemTapActs({ keyboard: true, sinceOpenMs: 0, press: null, item })).toBe(true);
-  });
-});
 import type { WebTreeNode } from "../tree";
 
 const folder = (id: string | null, path: string, children: WebTreeNode[] = []): WebTreeNode => ({

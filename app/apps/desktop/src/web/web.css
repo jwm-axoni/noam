@@ -19148,26 +19148,21 @@ form.web-kbhome-card.is-add {
   width: 16px;
   height: 16px;
 }
-/* A phone's row menus are the row menu's own sheet (RowMenu.tsx `MenuSheetButton`, its look from
-   `.web-rowmenu`). Layers, bottom to top: the Inbox sheet and its scrim (72), the toasts while it is open
-   (73, so "Filed …" shows over the sheet it was done in), these menus (74), Search (80). */
-:root[data-theme-preset="serenity"] .web-rowmenu-backdrop.web-sheet-menu-layer {
-  z-index: 74;
+/* A phone's row menu is the app's own (Inbox.tsx PhoneRowMenu: MenuButton `fixed`), placed on the window on the
+   side of its button with more room, never over it. Layers, bottom to top: the Inbox sheet and its scrim (72),
+   the toasts while it is open (73, so "Filed …" shows over the sheet it was done in), these menus (76), Search
+   (80), so Search still opens over an open menu as it does on main. A menu is never taller than the half of the
+   window it opens into (Choose type lists up to 50 types; it scrolls inside). */
+:root[data-theme-preset="serenity"] .web-inbox-menu-anchor {
+  display: contents;
+}
+:root[data-theme-preset="serenity"] .web-menu.is-fixed.web-inbox-menu {
+  z-index: 76;
+  max-height: calc(50vh - 40px);
+  overflow-y: auto;
 }
 :root[data-theme-preset="serenity"]:has(.web-inbox-col.is-sheet) .toast-viewport {
   z-index: 73;
-}
-/* Choose type lists every type the workspace has (50 at most): the sheet scrolls rather than run off the top. */
-:root[data-theme-preset="serenity"] .web-sheet-menu-layer .web-rowmenu {
-  max-height: 70vh;
-  overflow-y: auto;
-}
-:root[data-theme-preset="serenity"] .web-sheet-menu-layer .web-rowmenu-item:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-:root[data-theme-preset="serenity"] .web-sheet-menu-layer .web-rowmenu-item:disabled:hover {
-  background: transparent;
 }
 /* A row's menus (Change, Choose type, Snooze) open from its actions into the column: leftwards from a
    hovered row's, which end at its right edge (the menu's own default), rightwards from the selected
@@ -19231,6 +19226,10 @@ form.web-kbhome-card.is-add {
     min-width: 40px;
     height: 40px;
     padding: 0 8px;
+  }
+  /* …and so is every item in a row's menu (review round 1: they were 30 px). */
+  :root[data-theme-preset="serenity"] .web-menu.web-inbox-menu .web-menu-item {
+    min-height: 44px;
   }
 }
 

@@ -6,6 +6,7 @@ import {
   emptyText,
   inboxOpensAsSheet,
   inboxTabStep,
+  phoneMenuPlace,
   quietReason,
   quietRowTitle,
   fileErrorText,
@@ -258,5 +259,21 @@ describe("a list that could not be read", () => {
     expect(loadErrorText("sort", { sort: true, approve: false })).toMatch(/pages to sort/);
     expect(loadErrorText("all", { sort: false, approve: true })).toMatch(/pages to approve/);
     expect(loadErrorText("all", { sort: true, approve: true })).toMatch(/your Inbox/);
+  });
+});
+
+describe("phoneMenuPlace", () => {
+  const view = { width: 390, height: 844 };
+  const button = (top: number, left: number) => ({ top, bottom: top + 40, left, right: left + 60 });
+  it("opens below a button in the upper half and above one in the lower half, never over it", () => {
+    expect(phoneMenuPlace(button(180, 18), view).up).toBe(false);
+    expect(phoneMenuPlace(button(780, 18), view).up).toBe(true);
+    // In the middle, the side with more room: 424 px below against 380 above, then 374 below against 430 above.
+    expect(phoneMenuPlace(button(380, 18), view).up).toBe(false);
+    expect(phoneMenuPlace(button(430, 18), view).up).toBe(true);
+  });
+  it("lines up with the button's edge nearer the middle, so it stays inside the window sideways", () => {
+    expect(phoneMenuPlace(button(300, 18), view).align).toBe("start");
+    expect(phoneMenuPlace(button(300, 310), view).align).toBe("end");
   });
 });
