@@ -95,8 +95,9 @@ function check(name, ok, detail = "") {
   passes++;
 }
 /**
- * WEB_E2E_ONLY (while iterating, and for the mutation runs): the rows are read, then only these of step 4b, comma
- * separated: `class` (slow writes), `reread`, `slow` (another tab); `1` runs the three.
+ * WEB_E2E_ONLY (while iterating, and for the mutation runs): the rows are read, then only these, comma separated:
+ * `class` (slow writes), `reread`, `slow` (another tab), `under` (what is under the finger), `busy` (a busy row's
+ * contrast); `1` runs the first three.
  */
 const ONLY = process.env.WEB_E2E_ONLY ? new Set(process.env.WEB_E2E_ONLY === "1" ? ["class", "reread", "slow"] : process.env.WEB_E2E_ONLY.split(",")) : null;
 class OnlyDone extends Error {}
@@ -476,12 +477,17 @@ const leftOver = (page) =>
     };
   });
 
-/** What is under a spot: the row (its key) and whether it is a write word, read just before a press lands. */
+/**
+ * What is under a spot: the row (its key) and whether it is a write word, read just before a press lands. A write
+ * word of the desktop column (main's strip: File it, Still accurate) counts too, for a rotation past 700 px.
+ */
 const under = (p, at) =>
   p.evaluate(({ x, y }) => {
     const el = document.elementFromPoint(x, y);
     const li = el?.closest(".web-inbox-row");
     const word = el?.closest(".web-inbox-act");
+    const strip = el?.closest(".web-inbox-strip-actions .primary-soft");
+    if (strip) return { key: li?.dataset.key ?? null, word: strip.textContent.trim(), writes: !strip.disabled && /^(File it|Still accurate)$/.test(strip.textContent.trim()), desktop: true };
     return { key: li?.dataset.key ?? null, word: word ? word.textContent.trim() : null, writes: !!word?.matches(".is-main:not(.is-trigger)") && !word.closest("[inert]") };
   }, at);
 /** A row's kind by its action words. */
@@ -610,7 +616,7 @@ async function pixelContrast(page, sel) {
   );
 }
 const lowest = {};
-async function contrastOk(page, sel, label, mode) {
+async function contrastOk(page, sel, label, mode, minRuns = 10) {
   const r = await pixelContrast(page, sel);
   const need = { text: 4.5, icon: 3, handle: 3 };
   const bad = r.filter((x) => x.ratio < need[x.kind]);
@@ -619,7 +625,7 @@ async function contrastOk(page, sel, label, mode) {
   for (const k of ["text", "icon", "handle"]) if (r.some((x) => x.kind === k)) m[k] = Math.min(m[k], min(k));
   check(
     `${mode}: ${label}, text 4.5:1, icons and the handle 3:1, read off the pixels`,
-    bad.length === 0 && r.filter((x) => x.kind === "text").length > 10,
+    bad.length === 0 && r.filter((x) => x.kind === "text").length > minRuns,
     bad.length ? bad.map((x) => `${x.ratio.toFixed(2)}:1 ${x.kind} "${x.label}"`).join(" | ") : `text ${min("text").toFixed(2)}, icons ${r.some((x) => x.kind === "icon") ? min("icon").toFixed(2) : "-"}, handle ${r.some((x) => x.kind === "handle") ? min("handle").toFixed(2) : "-"} over ${r.length} runs`,
   );
 }
@@ -765,12 +771,17 @@ try {
   );
   /** The 400 ms class cases' results, for the README's table. */
   const classTable = [];
+  /** The round 3 cases' results, for the README's table. */
+  const underTable = [];
   if (ONLY) {
     await ctx.close();
     if (ONLY.has("class")) await classCases();
     if (ONLY.has("reread")) await rereadCases();
     if (ONLY.has("slow")) await slowTabs();
+    if (ONLY.has("under")) await underCases();
+    if (ONLY.has("busy")) await busyContrast();
     writeFileSync(join(SHOTS, "class-cases.json"), JSON.stringify(classTable, null, 1));
+    writeFileSync(join(SHOTS, "under-cases.json"), JSON.stringify(underTable, null, 1));
     throw new OnlyDone();
   }
   // Every button a finger lands on (action words, tabs, the header's menu button) is 44 px tall or more; a row's
@@ -1566,6 +1577,489 @@ try {
       await hold.off();
     }
     await c.close();
+  }
+
+  // ── 4d. What is under the finger (review round 3) ─────────────────────────
+  // A press that begins under 400 ms after what is drawn under it changed writes nothing, whatever changed it, and
+  // from 450 ms acts on its first activation. Review round 3 found two: the window shrank and the sheet's next row
+  // slid under the finger (12 to 47 ms later it filed that page), and a toast left and the Publish under the Dismiss
+  // being aimed at took the tap 0.9 ms after it showed. Each source below is replayed in the full-screen list and the
+  // sheet where it exists: the finger's point is a place a write word was before the change, the press is timed on
+  // the page's own clock from the change (for something leaving, from the first moment that point shows the write
+  // word), and the point must hold a write word when pressed (or the case fails), unless it says otherwise.
+  if (!ONLY) {
+    await underCases();
+    writeFileSync(join(SHOTS, "under-cases.json"), JSON.stringify(underTable, null, 1));
+  }
+
+  /**
+   * The centres of the write words in view inside the list (File it, Still accurate by default), top first. `all`:
+   * each word's centre and four points 6 px in from its corners, the places a finger aimed at it can be.
+   */
+  function writeSpots(p, { words = ["File it", "Still accurate"], maxY = Infinity, all = false } = {}) {
+    return p.evaluate(
+      ({ words, maxY, all }) => {
+        const list = document.querySelector(".web-inbox-col .web-inbox-rows")?.getBoundingClientRect();
+        if (!list) return [];
+        return [...document.querySelectorAll(".web-inbox-col .web-inbox-act.is-main:not(.is-trigger)")]
+          .filter((b) => !b.closest("[inert]") && !b.disabled && words.includes(b.textContent.trim()))
+          .map((b) => b.getBoundingClientRect())
+          .filter((r) => r.width > 0 && r.top >= list.top && r.bottom <= Math.min(list.bottom, maxY, innerHeight))
+          .flatMap((r) => {
+            const c = { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+            if (!all) return [c];
+            const [l, rt, tp, b] = [Math.round(r.left + 6), Math.round(r.right - 6), Math.round(r.top + 6), Math.round(r.bottom - 6)];
+            return [c, { x: l, y: tp }, { x: rt, y: tp }, { x: l, y: b }, { x: rt, y: b }];
+          });
+      },
+      { words, maxY, all },
+    );
+  }
+  /**
+   * Page side: when the change happened. "resize": the window's resize event. "now": the change sets it itself.
+   * "exposed": the first moment `spot` shows a write word of the Inbox after showing something else.
+   */
+  function armChange(p, how, spot) {
+    return p.evaluate(
+      ({ how, spot }) => {
+        window.__changedAt = null;
+        window.__downs = [];
+        addEventListener("pointerdown", (e) => window.__downs.push(e.timeStamp), { capture: true });
+        if (how === "resize") addEventListener("resize", () => (window.__changedAt ??= performance.now()), { once: true });
+        if (how !== "exposed") return;
+        const isWord = () => !!document.elementFromPoint(spot.x, spot.y)?.closest(".web-inbox-col .web-inbox-act.is-main");
+        let covered = !isWord();
+        const look = () => {
+          if (window.__changedAt !== null) return;
+          if (!isWord()) covered = true;
+          else if (covered) window.__changedAt = performance.now();
+        };
+        const mo = new MutationObserver(look);
+        mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true });
+        const tick = () => {
+          look();
+          if (window.__changedAt === null) requestAnimationFrame(tick);
+          else mo.disconnect();
+        };
+        requestAnimationFrame(tick);
+      },
+      { how, spot },
+    );
+  }
+
+  /**
+   * Puts the Publish of an "Approve and publish" row under the toast's Dismiss; the toast must be up. The pages sent
+   * for approval come first in All, so this needs a short screen (390 x 560, an iPhone SE's visible area) to scroll
+   * one's Publish down to the foot.
+   */
+  async function publishUnderDismiss(p) {
+    const dismiss = await p.locator(".toast .toast-close").last().boundingBox();
+    if (!dismiss) return { missing: "a toast" };
+    const P = { x: Math.round(dismiss.x + dismiss.width / 2), y: Math.round(dismiss.y + dismiss.height / 2) };
+    const appr = (await rowsNow(p)).filter((r) => r.words.join(",") === KIND_WORDS.appr && !r.done).reverse();
+    if (!appr.length) return { missing: "a page sent for approval" };
+    const r = appr[0];
+    // Bring it into view above the toast, open its question, then scroll its Publish under the Dismiss.
+    await p.evaluate(({ key, y }) => {
+      const ul = document.querySelector(".web-inbox-col .web-inbox-rows");
+      const li = ul.querySelector(`.web-inbox-row[data-key="${CSS.escape(key)}"]`);
+      ul.scrollTop += li.getBoundingClientRect().top - y;
+    }, { key: r.key, y: Math.max(60, P.y - 320) });
+    await sleep(STILL_MS);
+    await hit(rowOf(p, r.name).getByRole("button", { name: "Approve and publish", exact: true }));
+    const publish = rowOf(p, r.name).getByRole("button", { name: "Publish", exact: true });
+    await publish.waitFor({ timeout: 5000 });
+    await sleep(STILL_MS);
+    const b = await publish.boundingBox();
+    await p.evaluate((d) => (document.querySelector(".web-inbox-col .web-inbox-rows").scrollTop += d), b.y + b.height / 2 - P.y);
+    await frames(p);
+    const pb = await publish.boundingBox();
+    const inPublish = pb && P.x > pb.x + 1 && P.x < pb.x + pb.width - 1 && P.y > pb.y + 1 && P.y < pb.y + pb.height - 1;
+    const top = await under(p, P);
+    if (!inPublish || top.key) return { missing: `Publish under the toast's Dismiss (${JSON.stringify({ P, pb, top })})` };
+    return { spot: P, name: r.name };
+  }
+  /** Files the first row with a File it above the toast area, so a toast comes up; until `n` toasts are up. */
+  async function raiseToast(p, n = 1) {
+    const [s] = await writeSpots(p, { words: ["File it"], maxY: (p.viewportSize()?.height ?? 844) - 90 });
+    if (!s) return false;
+    await press(p, s.x, s.y, 0, await isTouch(p));
+    await p.waitForFunction((k) => document.querySelectorAll(".toast").length >= k, n, { timeout: 5000 });
+    return true;
+  }
+
+  function underSources() {
+    return [
+    {
+      key: "resize",
+      id: "the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up)",
+      modes: ["light touch", "dark touch", "light mouse", "dark mouse"],
+      at: { "light touch": [15, 45, 150, 350, 450] },
+      setup: async (p) => ({ spots: await writeSpots(p, { words: ["File it"] }), how: "resize", change: () => p.setViewportSize({ width: 390, height: 490 }) }),
+    },
+    {
+      key: "rotate",
+      id: "a rotation that stays a phone, 390 x 690 to 690 x 390",
+      size: [390, 690],
+      setup: async (p) => ({ spots: await writeSpots(p, { all: true }), how: "resize", change: () => p.setViewportSize({ width: 690, height: 390 }) }),
+    },
+    {
+      key: "rotate-wide",
+      id: "a rotation past 700 px, 390 x 844 to 844 x 390, then the desktop column's File it (the page gate holds it)",
+      setup: async (p) => ({
+        spots: [{ x: 0, y: 0 }],
+        how: "resize",
+        change: () => p.setViewportSize({ width: 844, height: 390 }),
+        // Where the desktop column draws a File it once it is up: something else was there a moment ago.
+        after: async () => {
+          await p.waitForFunction(() => document.querySelector(".web-inbox-strip-actions .primary-soft"), null, { polling: "raf", timeout: 5000 });
+          return p.evaluate(() =>
+            [...document.querySelectorAll(".web-inbox-col .web-inbox-strip-actions .primary-soft")]
+              .filter((b) => !b.disabled && /^(File it|Still accurate)$/.test(b.textContent.trim()))
+              .map((b) => b.getBoundingClientRect())
+              .filter((r) => r.width > 0 && r.top >= 0 && r.bottom <= innerHeight)
+              .map((r) => ({ x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) })),
+          );
+        },
+      }),
+    },
+    {
+      key: "zoom",
+      id: "the page zooms to 105% (no resize event)",
+      setup: async (p) => ({
+        spots: await writeSpots(p, { all: true }),
+        how: "now",
+        change: () =>
+          p.evaluate(() => {
+            document.documentElement.style.zoom = "1.05";
+            window.__changedAt = performance.now();
+          }),
+      }),
+    },
+    {
+      key: "column",
+      id: "the Inbox itself moves: the list pushed 16 px down by a bar above it, the sheet's top 20% lower",
+      setup: async (p, { surface }) => ({
+        spots: await writeSpots(p, { all: true }),
+        how: "now",
+        change: () =>
+          p.evaluate((sheet) => {
+            const root = document.querySelector(".web-inbox-col");
+            if (sheet) root.style.maxHeight = `${Math.round(root.getBoundingClientRect().height * 0.8)}px`;
+            else root.style.marginTop = "16px";
+            window.__changedAt = performance.now();
+          }, surface === "sheet"),
+      }),
+    },
+    {
+      key: "above",
+      id: "something above the list grows: the tabs 16 px taller",
+      setup: async (p) => ({
+        spots: await writeSpots(p, { all: true }),
+        how: "now",
+        change: () =>
+          p.evaluate(() => {
+            document.querySelector(".web-inbox-col .web-inbox-tabs").style.paddingTop = "16px";
+            window.__changedAt = performance.now();
+          }),
+      }),
+    },
+    {
+      key: "page-under",
+      id: "the page under the sheet grows 120 px (nothing on the sheet moves: a press acts at once)",
+      surfaces: ["sheet"],
+      actsAlways: true,
+      setup: async (p) => ({
+        spots: await writeSpots(p, { all: true }),
+        how: "now",
+        change: () =>
+          p.evaluate(() => {
+            const main = document.querySelector("main.web-main");
+            main.prepend(Object.assign(document.createElement("div"), { style: "height:120px" }));
+            window.__changedAt = performance.now();
+          }),
+      }),
+    },
+    {
+      key: "overlay",
+      id: "an overlay over a File it is taken away (any menu, window or layer)",
+      modes: ["light touch", "light mouse"],
+      setup: async (p) => {
+        const [s] = await writeSpots(p, { words: ["File it"] });
+        if (!s) return { missing: "a File it in view" };
+        await p.evaluate((s) => {
+          const d = Object.assign(document.createElement("div"), { className: "probe-overlay" });
+          d.style.cssText = `position:fixed;left:${s.x - 60}px;top:${s.y - 30}px;width:120px;height:60px;z-index:9999;background:#fff;border:1px solid #888`;
+          document.body.append(d);
+        }, s);
+        await sleep(STILL_MS);
+        return { spots: [s], how: "exposed", change: () => p.evaluate(() => document.querySelector(".probe-overlay").remove()) };
+      },
+    },
+    {
+      key: "sidebar",
+      id: "the sidebar sheet over the list closes (Escape)",
+      surfaces: ["list"],
+      setup: async (p) => {
+        const [s] = await writeSpots(p, { words: ["File it"] });
+        if (!s) return { missing: "a File it in view" };
+        await hit(p.locator(".web-inbox-col .web-list-menu"));
+        await p.locator(".web-sidebar.is-sheet-open").waitFor({ timeout: 5000 });
+        await sleep(STILL_MS);
+        if ((await under(p, s)).writes) return { missing: "the File it under the sidebar sheet" };
+        return { spots: [s], how: "exposed", change: () => p.keyboard.press("Escape") };
+      },
+    },
+    {
+      key: "search",
+      id: "the Search window over the list closes (Ctrl/Cmd K, then Escape)",
+      surfaces: ["list"],
+      setup: async (p) => {
+        const spots = await writeSpots(p);
+        await p.keyboard.press(process.platform === "darwin" ? "Meta+K" : "Control+K");
+        await sleep(STILL_MS + 200);
+        const covered = [];
+        for (const s of spots) if (!(await under(p, s)).writes) covered.push(s);
+        if (!covered.length) return { missing: "a write word under the Search window" };
+        return { spots: [covered[0]], how: "exposed", change: () => p.keyboard.press("Escape") };
+      },
+    },
+    {
+      key: "toast",
+      id: "a toast leaves on its own with Publish under its Dismiss (finding 2)",
+      modes: ["light touch", "dark touch", "light mouse"],
+      at: { all: [0, 150, 350, 450] },
+      size: [390, 560],
+      setup: async (p) => {
+        if (!(await raiseToast(p))) return { missing: "a File it to raise a toast" };
+        const r = await publishUnderDismiss(p);
+        return r.missing ? r : { spots: [r.spot], how: "exposed", change: async () => {} };
+      },
+    },
+    {
+      key: "two-toasts",
+      id: "a second toast comes up over the first, then both leave, Publish under the Dismiss",
+      at: { all: [0, 350, 450] },
+      size: [390, 560],
+      setup: async (p) => {
+        if (!(await raiseToast(p))) return { missing: "a File it to raise a toast" };
+        await sleep(1200);
+        if (!(await raiseToast(p, 2))) return { missing: "a second File it" };
+        const r = await publishUnderDismiss(p);
+        return r.missing ? r : { spots: [r.spot], how: "exposed", change: async () => {} };
+      },
+    },
+    {
+      key: "dismiss",
+      id: "a double tap on a toast's Dismiss with Publish under it (the second tap timed from Publish showing)",
+      at: { all: [0, 150, 350, 450] },
+      size: [390, 560],
+      setup: async (p, { touch }) => {
+        if (!(await raiseToast(p))) return { missing: "a File it to raise a toast" };
+        const r = await publishUnderDismiss(p);
+        return r.missing ? r : { spots: [r.spot], how: "exposed", change: () => press(p, r.spot.x, r.spot.y, 0, touch) };
+      },
+    },
+    ];
+  }
+  function modeOf(m) {
+    return { mode: m.split(" ")[0], touch: m.endsWith("touch") };
+  }
+
+  /** One replay of a source: the writes the press after the change sent, when the page saw it, what it landed on. */
+  async function underReplay(p, surface, src, at, touch) {
+    const [w, h] = src.size ?? [390, 844];
+    await p.setViewportSize({ width: w, height: h });
+    await freshInbox(p, ORIGIN, surface);
+    const t = await recorder(p);
+    const s = await src.setup(p, { touch, surface });
+    if (s.missing) return { missing: s.missing };
+    if (!s.spots?.length) return { missing: "a write word in view" };
+    await sleep(STILL_MS);
+    const before = t.writes.length;
+    await armChange(p, s.how, s.spots[0]);
+    await s.change();
+    await p.waitForFunction(() => window.__changedAt !== null, null, { polling: "raf", timeout: 15000 });
+    // The place a write word was that holds one now (a rotation or zoom moves them all), or where one came up.
+    if (s.after) s.spots = await s.after();
+    let spot = s.spots[0];
+    if (!spot) return { missing: "a write word after the change" };
+    for (const c of s.spots) {
+      if ((await under(p, c)).writes) {
+        spot = c;
+        break;
+      }
+    }
+    const lag = await p.evaluate(() => performance.now() - window.__changedAt);
+    if (at > 0) await sleep(Math.max(0, at - lag));
+    const there = await under(p, spot);
+    await press(p, spot.x, spot.y, 0, touch);
+    await settle(p, t);
+    const gap = Math.round(await p.evaluate(() => window.__downs.at(-1) - window.__changedAt));
+    return { writes: t.writes.slice(before), docs: t.docs.slice(before), gap, there, spot };
+  }
+
+  async function underCases() {
+    const SIZE = [390, 844];
+    const ctxs = new Map();
+    const pageFor = async (m, surface) => {
+      const k = `${m} ${surface}`;
+      if (!ctxs.has(k)) {
+        const { mode, touch } = modeOf(m);
+        const c = await newContext({ mode, touch });
+        ctxs.set(k, { c, p: await signIn(c, `under-${k}`) });
+      }
+      return ctxs.get(k).p;
+    };
+    const only = process.env.WEB_E2E_UNDER ? process.env.WEB_E2E_UNDER.split(",") : null;
+    for (const src of underSources().filter((x) => !only || only.includes(x.key))) {
+      for (const m of src.modes ?? ["light touch"]) {
+        const { touch } = modeOf(m);
+        for (const surface of src.surfaces ?? ["list", "sheet"]) {
+          const p = await pageFor(m, surface);
+          for (const at of src.at?.[m] ?? src.at?.all ?? [45, 350, 450]) {
+            const asked = at === 0 ? "as soon as it showed" : `at ${at} ms`;
+            const id = `${m}, ${surface}: ${src.id}, then a press ${asked}`;
+            const expect = (r) => (src.actsAlways ? 1 : r.gap >= 400 && r.there?.writes ? 1 : 0);
+            const r = await timed(() => underReplay(p, surface, src, at, touch), [at === 0 ? 1 : at], (x) => x.writes.length === expect(x));
+            check(`${id}: the gesture found its target`, !r.missing, r.missing ?? "");
+            if (r.missing) continue;
+            if (!src.actsAlways) check(`${id}: …a write word was under the finger when it pressed`, r.there.writes, JSON.stringify(r.there));
+            const want = expect(r);
+            const ok = r.writes.length === want && (!want || r.there.desktop || `${r.there.key?.slice(0, 2)}${r.docs[0]}` === r.there.key);
+            check(
+              `${id}: …seen ${r.gap} ms after the change, ${src.actsAlways ? "it acts at once" : r.gap >= 400 ? "it acts on its first activation, on the word under it" : "it writes nothing"}`,
+              ok && (at === 0 || at >= 400 ? true : r.gap < 400) && (at >= 400 ? r.gap >= 400 : true),
+              `${r.writes.join(", ") || "no writes"}; under ${r.there.word ?? "-"} on ${r.there.key ?? "-"}`,
+            );
+            underTable.push({ mode: m, surface, id: src.id, asked: at, gap: r.gap, writes: r.writes.length, under: r.there.word ?? null });
+          }
+        }
+      }
+    }
+    // The Ask button and card: on a note the floating Ask sits under the sheet and Ctrl/Cmd J opens nothing over it.
+    {
+      const p = await pageFor("light touch", "sheet");
+      await p.setViewportSize({ width: SIZE[0], height: SIZE[1] });
+      await freshInbox(p, ORIGIN, "sheet");
+      const pill = await p.evaluate(() => {
+        const b = document.querySelector("[aria-label='Ask about this page']");
+        const r = b?.getBoundingClientRect();
+        const top = r ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
+        return { there: !!b, underSheet: !!top?.closest(".web-inbox-col.is-sheet") };
+      });
+      await p.keyboard.press(process.platform === "darwin" ? "Meta+J" : "Control+J");
+      await sleep(STILL_MS);
+      const card = await p.locator(".web-page-ask-card").count();
+      check("light touch, sheet: the floating Ask is under the sheet and Ctrl/Cmd J opens no Ask card over it (nothing of the Ask comes or goes over the Inbox)", pill.there && pill.underSheet && card === 0, JSON.stringify({ ...pill, card }));
+    }
+    // Normal use restarts nothing: an idle minute (the page's own motion under the sheet included), then presses, and
+    // a press right after the person's own scroll.
+    for (const surface of ["list", "sheet"]) {
+      const p = await pageFor("light touch", surface);
+      await p.setViewportSize({ width: SIZE[0], height: SIZE[1] });
+      await freshInbox(p, ORIGIN, surface);
+      const t = await recorder(p);
+      const acted = [];
+      for (let k = 0; k < 4; k++) {
+        // Rows with a write word in view (a scroll by the page, not the person; nothing is stamped by it), then 15 s
+        // untouched.
+        for (let y = 0; y < 3000 && !(await writeSpots(p, { maxY: SIZE[1] - 160 })).length; y += 120) {
+          await p.evaluate((d) => (document.querySelector(".web-inbox-col .web-inbox-rows").scrollTop += d), 120);
+        }
+        await sleep(15000);
+        const [s] = await writeSpots(p, { maxY: SIZE[1] - 160 });
+        if (!s) {
+          acted.push("no word");
+          continue;
+        }
+        const n = t.writes.length;
+        await press(p, s.x, s.y, 0, true);
+        await settle(p, t);
+        acted.push(t.writes.length - n);
+      }
+      check(`light touch, ${surface}: a minute left alone, a press every 15 s on a write word acts each time`, acted.join(",") === "1,1,1,1", acted.join(","));
+      underTable.push({ mode: "light touch", surface, id: "a minute left alone, a press every 15 s", writes: acted.filter((x) => x === 1).length, presses: 4 });
+    }
+    for (const m of ["light touch", "light mouse"]) {
+      const { touch } = modeOf(m);
+      for (const surface of ["list", "sheet"]) {
+        const p = await pageFor(m, surface);
+        await p.setViewportSize({ width: SIZE[0], height: SIZE[1] });
+        await freshInbox(p, ORIGIN, surface);
+        const t = await recorder(p);
+        await p.evaluate(() => {
+          window.__scrolledAt = 0;
+          window.__downs = [];
+          document.querySelector(".web-inbox-col .web-inbox-rows").addEventListener("scroll", () => (window.__scrolledAt = performance.now()), { passive: true });
+          addEventListener("pointerdown", (e) => window.__downs.push(e.timeStamp), { capture: true });
+        });
+        const ul = await p.locator(".web-inbox-col .web-inbox-rows").boundingBox();
+        const x = ul.x + ul.width / 2;
+        const y = ul.y + ul.height * 0.7;
+        if (touch) {
+          if (!cdpOf.has(p)) cdpOf.set(p, await p.context().newCDPSession(p));
+          const cdp = cdpOf.get(p);
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+          for (let i = 1; i <= 10; i++) {
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - i * 16 }] });
+            await sleep(16);
+          }
+          await sleep(120);
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        } else {
+          await p.mouse.move(x, y);
+          await p.mouse.wheel(0, 160);
+        }
+        // Until the list has not scrolled for 3 frames, then 100 ms after its last scroll.
+        await p.waitForFunction(
+          () => window.__scrolledAt > 0 && performance.now() - window.__scrolledAt > 50,
+          null,
+          { polling: "raf", timeout: 5000 },
+        );
+        const lag = await p.evaluate(() => performance.now() - window.__scrolledAt);
+        await sleep(Math.max(0, 100 - lag));
+        const [s] = await writeSpots(p, { maxY: SIZE[1] - 160 });
+        const n = t.writes.length;
+        if (s) await press(p, s.x, s.y, 0, touch);
+        await settle(p, t);
+        const gap = Math.round(await p.evaluate(() => window.__downs.at(-1) - window.__scrolledAt));
+        check(`${m}, ${surface}: the person scrolls the list, then a press ${gap} ms after the scroll acts on its first activation`, !!s && t.writes.length - n === 1 && gap < 400, `${t.writes.slice(n).join(", ") || "no writes"}; ${gap} ms`);
+        underTable.push({ mode: m, surface, id: "the person's own scroll, then a press", gap, writes: t.writes.length - n });
+      }
+    }
+    for (const { c } of ctxs.values()) await c.close();
+  }
+
+  // ── 4e. A row whose write is out: its name, reason and time stay 4.5:1 (review round 3) ──
+  if (!ONLY) await busyContrast();
+  async function busyContrast() {
+    for (const mode of ["light", "dark"]) {
+      const c = await newContext({ mode });
+      const p = await signIn(c, `busy-${mode}`);
+      for (const surface of ["list", "sheet"]) {
+        await freshInbox(p, ORIGIN, surface);
+        const pattern = /\/api\/notes\/[^/]+\/property$/;
+        const hold = await holdWrites(p, pattern);
+        const sent = p.waitForRequest((r) => r.method() !== "GET" && pattern.test(new URL(r.url()).pathname), { timeout: 10000 });
+        await hit(rowOf(p, kinds.sortS.name).getByRole("button", { name: "File it", exact: true }));
+        await sent;
+        await p.locator(".web-inbox-row.is-busy").waitFor({ timeout: 5000 });
+        await p.mouse.move(-5, -5);
+        await sleep(300);
+        const words = await p.evaluate(() => {
+          const li = document.querySelector(".web-inbox-row.is-busy");
+          return { busy: li?.getAttribute("aria-busy"), hand: getComputedStyle(li.querySelector(".web-inbox-hand")).opacity, row: getComputedStyle(li).opacity, pageButton: !li.querySelector(".web-inbox-open").disabled };
+        });
+        await contrastOk(p, ".web-inbox-row.is-busy", `${surface}: a row whose write is out (its name, reason and time; its words are inert)`, mode, 2);
+        check(`${mode}, ${surface}: the busy row says so (aria-busy), still opens its page, and only its inert words are drawn quiet`, words.busy === "true" && words.pageButton && words.row === "1" && Number(words.hand) < 1, JSON.stringify(words));
+        const answered = p.waitForResponse((r) => r.request().method() !== "GET" && pattern.test(new URL(r.url()).pathname), { timeout: 10000 });
+        hold.release();
+        await answered;
+        await hold.off();
+      }
+      await c.close();
+    }
   }
 
   // ── 4c. What the phone Inbox sends and says, against main's row menus ─────
