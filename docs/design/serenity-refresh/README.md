@@ -785,7 +785,11 @@ finger aimed at something else. Here that is taken away by structure, plus one r
    (a) and (b) hold every press; (c) holds the presses inside the part of the screen the layer came to, moved over or
    left, so a toast at the list's foot holds nothing at its top. The Inbox's own scroll of opened choices into view is
    stamped where it happens. The phone Inbox coming or going while the Inbox is on screen (a rotation past 700 px, the
-   window widened) holds the page too (`WebApp.tsx pageGate`, which also holds the page after the sheet goes).
+   window widened) holds the page too (`WebApp.tsx pageGate`, which also holds the page after the sheet goes). The
+   watcher runs only while the phone Inbox is on the screen (review round 4): one condition, `shown`, which WebApp
+   takes from the same expression as its `list-up` class, or the sheet. Hidden behind a page it opened, with its sheet
+   closed, unmounted or at 701 px and up, no frame callback and no observer of it is left; shown again, it starts over,
+   and starting counts as a move.
 4. **A written row stays where it was.** It is not taken out of the list: it is drawn done ("Filed under **Meeting**",
    "Snoozed for **14 days**", a check and "Filed" where its action was), at the height it had when the write landed
    (kept as its `min-height`) and with the choices it had open, its buttons inert, until the list is drawn anew
@@ -852,6 +856,14 @@ finger aimed at something else. Here that is taken away by structure, plus one r
   before it clicks).
 - **A busy row keeps its words on screen, drawn quiet.** No "Saving…" in their place (nothing drawn for it), and the
   row still opens its page.
+- **Tab while a toast shows over the sheet** (review round 4). The sheet keeps Tab inside it, and the one thing
+  outside it a keyboard may need then is the toast's Dismiss, so the trap takes it in: Tab goes round the sheet's
+  stops, then the Dismiss of each toast showing (oldest first, as they stack), then back to Close Inbox; Shift+Tab the
+  other way. With no toast, Tab goes round the sheet alone. A written row's words and a busy row's are inert and are
+  no stop: the shared `drawer.ts tabStops` leaves out anything in an `inert`, `hidden` or `aria-hidden` subtree and
+  anything invisible or of no size, which counted made the trap take its last stop for a later one (round 4 found
+  Tab leaving the sheet from a written last row, and Shift+Tab from Close Inbox staying put). Properties, Comments
+  and the sidebar sheet, whose drawers share the helper, Tab exactly as on `main` (below).
 
 ### Parity: option 3, the sheet
 
@@ -932,7 +944,7 @@ single File it or Still accurate): a gesture passes only when this branch sends 
 meant and, where `main` ran it, no more than `main` sent; a gesture `main` cannot run (it has no sheet) may write only
 where the script names that write (Helpful pressed 450 ms or more after the sheet went).
 
-One run's totals (all five runs of review round 3 gave the same counts; every gesture, cell by cell, is in
+One run's totals (all five runs of review round 4 gave the same counts; every gesture, cell by cell, is in
 [proof/phone-inbox-write-counts.md](./proof/phone-inbox-write-counts.md)):
 
 | Gesture | `main`: replays, writes (most in one) | This branch: replays (list + sheet), writes (most in one) |
@@ -965,8 +977,8 @@ One run's totals (all five runs of review round 3 gave the same counts; every ge
 | Double and triple taps on the dim above the sheet, over the page's thumbs | — | 6, 0 (0); the sheet closes |
 | A double tap on the sidebar's Inbox over a page, at 60, 150 and 350 ms | — | 9, 0 (0); the sheet opens and stays open |
 
-Over the five runs the page saw every press asked under 400 ms at most 380 ms after the move, and every press asked at
-450 ms or later at least 460 ms after it. In 603 gestures (282 in the list, 321 in the sheet) this branch sent a write
+Over the five runs the page saw every press asked under 400 ms at most 370 ms after the move, and every press asked at
+450 ms or later at least 461 ms after it. In 603 gestures (282 in the list, 321 in the sheet) this branch sent a write
 only where one was meant, once each: 73 in the list and 82 in the sheet. On the same 282 gestures `main` sent 176, 103 more than the 73
 meant: the second and third taps of a double or triple tap landing on the next row's write once the first row left the
 list, a quick tap landing on an open menu's item, a press made just after a menu closed, and a held Enter choosing a
@@ -1015,23 +1027,23 @@ the point shows the write word again); the point must hold a write word when it 
 
 | What changed | Where | Pressed under 400 ms: presses, writes (seen at) | Pressed at 450 ms: presses, writes (seen at) |
 |---|---|---|---|
-| the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | list and sheet; light touch, dark touch, light mouse, dark mouse | 20, 0 (17 to 368 ms) | 8, 8 (454 to 469 ms) |
-| a rotation that stays a phone, 390 x 690 to 690 x 390 | list and sheet; light touch | 4, 0 (48 to 353 ms) | 2, 2 (454 to 455 ms) |
-| a rotation past 700 px, 390 x 844 to 844 x 390, then the desktop column's File it (the page gate holds it) | list and sheet; light touch | 4, 0 (46 to 353 ms) | 2, 2 (455 to 455 ms) |
-| the page zooms to 105% (no resize event) | list and sheet; light touch | 4, 0 (47 to 354 ms) | 2, 2 (454 to 456 ms) |
-| the Inbox itself moves: the list pushed 16 px down by a bar above it, the sheet's top 20% lower | list and sheet; light touch | 4, 0 (48 to 354 ms) | 2, 2 (454 to 454 ms) |
-| something above the list grows: the tabs 16 px taller | list and sheet; light touch | 4, 0 (48 to 355 ms) | 2, 2 (453 to 456 ms) |
-| the page under the sheet grows 120 px (nothing on the sheet moves: a press acts at once) | sheet; light touch | 2, 2 (50 to 352 ms) | 1, 1 (455 to 455 ms) |
-| an overlay over a File it is taken away (any menu, window or layer) | list and sheet; light touch, light mouse | 8, 0 (48 to 369 ms) | 4, 4 (454 to 467 ms) |
-| the sidebar sheet over the list closes (Escape) | list; light touch | 2, 0 (49 to 355 ms) | 1, 1 (454 to 454 ms) |
-| the Search window over the list closes (Ctrl/Cmd K, then Escape) | list; light touch | 2, 0 (48 to 353 ms) | 1, 1 (453 to 453 ms) |
-| a toast leaves on its own with Publish under its Dismiss (finding 2) | list and sheet; light touch, dark touch, light mouse | 18, 0 (18 to 366 ms) | 6, 6 (453 to 466 ms) |
-| a second toast comes up over the first, then both leave, Publish under the Dismiss | list and sheet; light touch | 4, 0 (18 to 355 ms) | 2, 2 (454 to 455 ms) |
-| a double tap on a toast's Dismiss with Publish under it (the second tap timed from Publish showing) | list and sheet; light touch | 6, 0 (17 to 355 ms) | 2, 2 (454 to 454 ms) |
+| the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | list and sheet; light touch, dark touch, light mouse, dark mouse | 20, 0 (18 to 370 ms) | 8, 8 (452 to 470 ms) |
+| a rotation that stays a phone, 390 x 690 to 690 x 390 | list and sheet; light touch | 4, 0 (48 to 354 ms) | 2, 2 (453 to 454 ms) |
+| a rotation past 700 px, 390 x 844 to 844 x 390, then the desktop column's File it (the page gate holds it) | list and sheet; light touch | 4, 0 (47 to 355 ms) | 2, 2 (455 to 455 ms) |
+| the page zooms to 105% (no resize event) | list and sheet; light touch | 4, 0 (46 to 355 ms) | 2, 2 (454 to 455 ms) |
+| the Inbox itself moves: the list pushed 16 px down by a bar above it, the sheet's top 20% lower | list and sheet; light touch | 4, 0 (49 to 353 ms) | 2, 2 (454 to 455 ms) |
+| something above the list grows: the tabs 16 px taller | list and sheet; light touch | 4, 0 (48 to 356 ms) | 2, 2 (455 to 456 ms) |
+| the page under the sheet grows 120 px (nothing on the sheet moves: a press acts at once) | sheet; light touch | 2, 2 (49 to 355 ms) | 1, 1 (454 to 454 ms) |
+| an overlay over a File it is taken away (any menu, window or layer) | list and sheet; light touch, light mouse | 8, 0 (48 to 370 ms) | 4, 4 (452 to 470 ms) |
+| the sidebar sheet over the list closes (Escape) | list; light touch | 2, 0 (47 to 354 ms) | 1, 1 (453 to 453 ms) |
+| the Search window over the list closes (Ctrl/Cmd K, then Escape) | list; light touch | 2, 0 (49 to 354 ms) | 1, 1 (454 to 454 ms) |
+| a toast leaves on its own with Publish under its Dismiss (finding 2) | list and sheet; light touch, dark touch, light mouse | 18, 0 (18 to 366 ms) | 6, 6 (454 to 466 ms) |
+| a second toast comes up over the first, then both leave, Publish under the Dismiss | list and sheet; light touch | 4, 0 (19 to 354 ms) | 2, 2 (454 to 455 ms) |
+| a double tap on a toast's Dismiss with Publish under it (the second tap timed from Publish showing) | list and sheet; light touch | 6, 0 (18 to 356 ms) | 2, 2 (453 to 454 ms) |
 | a minute left alone, a press every 15 s | list; light touch | 4 presses, 4 acted | |
 | a minute left alone, a press every 15 s | sheet; light touch | 4 presses, 4 acted | |
-| the person's own scroll, then a press | list; light touch | 1 presses, 1 acted (158 ms after) | |
-| the person's own scroll, then a press | sheet; light touch | 1 presses, 1 acted (140 ms after) | |
+| the person's own scroll, then a press | list; light touch | 1 presses, 1 acted (159 ms after) | |
+| the person's own scroll, then a press | sheet; light touch | 1 presses, 1 acted (142 ms after) | |
 | the person's own scroll, then a press | list; light mouse | 1 presses, 1 acted (117 ms after) | |
 | the person's own scroll, then a press | sheet; light mouse | 1 presses, 1 acted (117 ms after) | |
 
@@ -1052,6 +1064,57 @@ Each part was also taken out, alone, to show it is that part that holds:
 Taking (b) out also found a gap in round 2's (a): a `ResizeObserver` watches the content box by default, so the tabs
 growing by their padding fired nothing, and only (b) held those presses (4 more cases failed with (b) out). (a) now
 watches the whole box and holds them alone.
+
+### Only while on the screen, Tab round the sheet, and the timing reruns (review round 4)
+
+The watcher's life, counted in the page (a script installed before the app's own counts the frame callbacks run each
+second and the observers with a target in the Inbox or on the whole document), each state against the same page loaded
+fresh with no Inbox ever shown on it:
+
+| State | Frame callbacks a second | Observers in the Inbox (resize, mutation) | On the whole document | The same page fresh |
+|---|---|---|---|---|
+| The Inbox on the screen (`/review`) | 60 | 1 + 1 | 1 | (the watcher is meant to run) |
+| Hidden behind a page it opened, 5 s on | 0 | 0 + 0 | 0 | 0 a second, 0 + 0, 0 |
+| Its sheet open over a page | 61 | 1 + 1 | 1 | (the watcher is meant to run) |
+| The sheet closed | 0 | 0 + 0 | 0 | 0 a second, 0 + 0, 0 |
+| After 20 opens and closes of the sheet | 0 | 0 + 0 | 0 | 0 a second, 0 + 0, 0 |
+| `/review` widened to 1280 px | 0 | 0 + 0 | 0 | 0 a second, 0 + 0, 0 |
+| Back to 390 px | 61 | 1 + 1 | 1 | (the watcher is meant to run) |
+| Home | 0 | 0 + 0 | 0 | 0 a second, 0 + 0, 0 |
+
+Tab and Shift+Tab right round the sheet, from Close Inbox, the stops worked out by the browser itself (every element of
+the sheet and of the toasts that takes focus when asked): each visits every stop once in order and comes back, never
+lands outside the sheet or on an inert word, and with a toast showing reaches its Dismiss right after the sheet's last
+stop. Round 4's own steps (the last row marked Still accurate, Tab from its name, Shift+Tab from Close Inbox) reach the
+toast's Dismiss both ways.
+
+| The sheet | Stops (Tab visits each once and comes back; Shift+Tab the same backwards) |
+|---|---|
+| a written row first (Call notes - Northwind renewal), a toast showing | 50 (the last is the toast's Dismiss) |
+| a written row first (Call notes - Northwind renewal), the toast gone | 49 |
+| a written row last (Use Postgres for search), a toast showing | 50 (the last is the toast's Dismiss) |
+| a written row last (Use Postgres for search), the toast gone | 49 |
+| a written row middle (Lost or stolen devices), a toast showing | 50 (the last is the toast's Dismiss) |
+| a written row middle (Lost or stolen devices), the toast gone | 49 |
+| a row whose write is out (Competitor teardown - Vantor) | 35 |
+
+The other drawers that share the trap's helper, against `main`'s build at 390 px in Serenity and Graphite: Properties,
+Comments and the sidebar sheet, 37 Tabs and 37 Shift+Tabs each, land on the same element at every step (an editable
+area is told by its class: its text is CodeMirror's of the moment, the frontmatter drawn or its source).
+
+The timing reruns. A timed replay is run again (twice at most) for one reason only: the page saw the press on the
+other side of 400 ms than asked. Before an attempt can be put aside it must have written nothing wrong for the times the
+page saw (no write where none may be, none to a row other than the one aimed at, never more than one); one that did fails
+its case at once. Round 4 found the old helper putting aside a write to the wrong row (asked 450, seen 510) because its
+count was right, then accepting a clean attempt at 455. The run feeds the helper that case first: it keeps the wrong
+attempt and the case fails. Every write the probe, the slow-write, re-read and under-the-finger cases, the idle minute
+and the press after a scroll accept is also checked by the row it went to, not only by count. In the five runs, 0 timed replays were run again, each for a press seen on the other side of 400 ms.
+
+| Build | Cases that fail |
+|---|---|
+| The watcher run whenever the phone Inbox is mounted (round 3) | 1: hidden behind a page it opened, it still runs a frame loop (61 a second) and all three observers. Closing the sheet, Home and 1280 px end it by unmounting it or by width. |
+| `tabStops` as in round 3 (inert words counted) | 8: every round with a written or busy row, and round 4's own steps. |
+| The sheet's trap without the toasts | 4: every round with a toast showing, and round 4's own steps. |
 
 ### Contrast
 
@@ -1074,6 +1137,12 @@ passes 3:1 and is left as it is. The handle measures the same from the tokens (3
 
 ### Known gaps
 
+- A toast's Dismiss pressed from the keyboard leaves focus on the page's body until the next Tab or Shift+Tab, which
+  brings it back to the sheet's first or last stop.
+- On `main` too, not this PR: `LiveNote.tsx` pushes comment ranges into the editor from a React effect (line 372), and
+  once in five runs (review round 4, run 3, the probe's dark full-screen list) that landed while CodeMirror was
+  mid-update: "Calls to EditorView.update are not allowed while an update is in progress". A follow-up, outside the
+  Inbox.
 - On `main` too: the second tap of a double tap on a toast's Dismiss reaches what was under the toast. In the phone
   Inbox that is a row's name or time (it opens the page); the probe measured no write from it, here or on `main`.
 - A press made on purpose under 400 ms after the rows moved (a row opened or closed, a re-read, another tab), or the
@@ -1099,8 +1168,9 @@ passes 3:1 and is left as it is. The handle measures the same from the tokens (3
 
 ### Proof (built, demo workspace, headless Chromium at 2x)
 
-`app/apps/desktop/scripts/web-e2e-inbox-phone-serenity.mjs` (2,609 checks, run five times back to back, every count
-the same each time and no timed press run again for the run's own lag). Against a build of `main`: Serenity at 701 and
+`app/apps/desktop/scripts/web-e2e-inbox-phone-serenity.mjs` (2,633 checks, run five times back to back: every count
+the same each time and no timed press run again for the run's own lag; four runs passed every check, and run 3 failed
+only its last, a page error from `LiveNote.tsx`'s comment placement, which this PR does not touch: see Known gaps). Against a build of `main`: Serenity at 701 and
 1280 px, light and dark, and Graphite and Paper & Ink at 390 and 1280, the Inbox on `/review`, beside a page and the
 whole screen, element for element. Before each read both sides park the pointer off the page and wait until hover and
 transitions are still (`still`): review round 2's one failed run read a Paper & Ink File it as hovered on one side

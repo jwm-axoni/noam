@@ -412,6 +412,12 @@ points on an 8 px screen grid hit-tested whenever anything outside the Inbox cha
 so a toast, the sidebar sheet, the Search window or any layer coming, moving or going). (a) and (b) hold every press
 (`moved`), (c) only presses inside the part of the screen the layer came to, moved over or left (`movedOver`); the
 Inbox's own scroll of opened choices into view is stamped where it happens, and a person's scrolling stamps nothing.
+The watcher runs only while the phone Inbox is on the screen (`InboxColumn` `shown`, from WebApp's `listInFront`, the
+`list-up` class's own expression, or the sheet; review round 4): hidden behind an opened page, closed, unmounted or at
+701 px and up, no frame callback or observer is left, and showing again counts as a move. The sheet's focus trap moves
+focus on every Tab (`drawer.ts cycleTabTarget`) round the sheet's stops and, while a toast shows, its Dismiss after the
+last one; the shared `drawer.ts tabStops` skips anything in an `inert`, `hidden` or `aria-hidden` subtree and anything
+invisible or of no size (a written row's inert words made Tab leave the sheet).
 Once the sheet or the list went, and when the phone Inbox comes or goes with the Inbox on screen (a rotation past
 700 px), a press does nothing on the page beneath (`WebApp.tsx pageGate`, window capture listeners, on at every width);
 from 400 ms a press acts on its first activation, and a key is never held. One clock, `performance.now`, injected into
@@ -425,7 +431,10 @@ land 50 to 450 ms after it, re-reads that take out or add a page above the finge
 column moving, the tabs growing, an overlay, the sidebar sheet, the Search window, a toast leaving on its own, by its
 Dismiss or under a second one) with presses timed from the change, plus an idle minute and the person's own scroll,
 and checks that Serenity's phone rows send and say what `main`'s row menus do; contrast read off the screenshot's
-pixels, a busy row's included; `WEB_E2E_ONLY=class,reread,slow,under,busy` runs those cases alone).
+pixels, a busy row's included; the watcher's frame callbacks and observers counted in seven states against fresh
+pages; Tab and Shift+Tab round the sheet with written, busy rows and toasts, and the other drawers' Tab against `main`;
+a timed replay is rerun only for a press seen on the other side of 400 ms, never past a write to the wrong row;
+`WEB_E2E_ONLY=class,reread,slow,under,busy,life,focus,drawers` runs those cases alone).
 **Home** (`/v/:vault`; its look is the Serenity refresh's PR 2: option A "Morning Briefing" on the desktop,
 option B "Reading Room" below 700 px, mockups + parity list in `docs/design/serenity-refresh/README.md`; the
 content model came from option B "Portal" and homepage option A "Featured + News", `docs/design/home-featured/`;
