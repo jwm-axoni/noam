@@ -396,25 +396,36 @@ the confirm that then appears beside the trigger ("File as Meeting", "Leave it w
 `confirmLabel`). No popup or sheet menu, no overlay. A row sent for approval says who sent it, not what they said
 (`quietReason(row, now, { said: false })`, as the phone board draws it). The rules that keep a stray tap from writing
 (`inHand`, `rowWrites`, `placeSettled`, `pressGate`): while a row is open the other rows' write buttons are grey and do
-nothing; a row whose write is out takes no tap (its words `inert`, `aria-busy`, dimmed) and cannot be opened; a written
+nothing; a row whose write is out takes no tap (its words `inert` and drawn quiet, `aria-busy`; its name, reason and time keep
+their colours, review round 3) and cannot be opened; a written
 row stays where it was, done and inert, at the height it had when the write landed (`min-height`) and with the choices
 it had open, but only in the list it was written from while that list is on screen (`settlesHere`; a write that lands
 after a tab switch draws nothing); and the one rule of time, the owner's call in review round 1 of PR #272: a pointer
-press that BEGINS (pointerdown) under 400 ms (`LAYOUT_SETTLE_MS`) after the layout moved under it writes nothing in the
-Inbox (`Inbox.tsx gate`). What moved is OBSERVED, never listed (review round 2): a `ResizeObserver` on every row and
-on what sits above the list (handle, header, tabs) and a `MutationObserver` on the list's rows stamp it whenever a
-row's height changes or a row comes or goes, whatever the cause (a row opened or closed, a re-read, another tab, a
-font), plus the Inbox's own scroll of opened choices into view; a person's scrolling stamps nothing. Once the sheet or
-the list went, a press does nothing on the page beneath (`WebApp.tsx pageGate`, window capture listeners); from 400 ms
-a press acts on its first activation, and a key is never held. One clock, `performance.now`, injected into
+press that BEGINS (pointerdown) under 400 ms (`LAYOUT_SETTLE_MS`) after what is drawn under it changed writes nothing
+in the Inbox (`Inbox.tsx gate`): a write word that ends up under a point where, less than 400 ms earlier, something
+else was, does not act. What changed is OBSERVED, never listed by cause (`inboxUnderFinger.ts watchUnderFinger`, the
+comparisons pure in `inboxPhoneModel.ts`, review rounds 2 and 3): (a) the rows, a `ResizeObserver` on every row's and on
+what sits above the list's whole box and a `MutationObserver` on the list's rows; (b) the Inbox's place on the screen, read every
+frame (`placeMoved`: its box, its list's box, the window and the visual viewport at its scale, so a resize, rotation,
+on-screen keyboard, zoom or a bar above the list); (c) what lies over its write words (`coverChanges`: each word's
+points on an 8 px screen grid hit-tested whenever anything outside the Inbox changed or animates, and at every press,
+so a toast, the sidebar sheet, the Search window or any layer coming, moving or going). (a) and (b) hold every press
+(`moved`), (c) only presses inside the part of the screen the layer came to, moved over or left (`movedOver`); the
+Inbox's own scroll of opened choices into view is stamped where it happens, and a person's scrolling stamps nothing.
+Once the sheet or the list went, and when the phone Inbox comes or goes with the Inbox on screen (a rotation past
+700 px), a press does nothing on the page beneath (`WebApp.tsx pageGate`, window capture listeners, on at every width);
+from 400 ms a press acts on its first activation, and a key is never held. One clock, `performance.now`, injected into
 `pressGate`. Browser proof:
 `scripts/web-e2e-inbox-phone-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it proves Serenity at 701 and 1280 and
 Graphite and Paper & Ink at 390 and 1280 match `main` element for element, replays every stray-tap gesture on `main`'s
 build counting writes as they are sent (never more than `main`, never one from a single stray tap), times presses
 around the 400 ms line with touch and a mouse, holds each write while its row and a neighbour are tried and presses
 land 50 to 450 ms after it, re-reads that take out or add a page above the finger, holds writes across a tab switch
-(into tabs that list the page too), and checks that Serenity's phone rows send and say what `main`'s row menus do;
-contrast read off the screenshot's pixels; `WEB_E2E_ONLY=class,reread,slow` runs those cases alone).
+(into tabs that list the page too), replays every source of "what is under the finger" (a resize, rotations, zoom, the
+column moving, the tabs growing, an overlay, the sidebar sheet, the Search window, a toast leaving on its own, by its
+Dismiss or under a second one) with presses timed from the change, plus an idle minute and the person's own scroll,
+and checks that Serenity's phone rows send and say what `main`'s row menus do; contrast read off the screenshot's
+pixels, a busy row's included; `WEB_E2E_ONLY=class,reread,slow,under,busy` runs those cases alone).
 **Home** (`/v/:vault`; its look is the Serenity refresh's PR 2: option A "Morning Briefing" on the desktop,
 option B "Reading Room" below 700 px, mockups + parity list in `docs/design/serenity-refresh/README.md`; the
 content model came from option B "Portal" and homepage option A "Featured + News", `docs/design/home-featured/`;

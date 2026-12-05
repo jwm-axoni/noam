@@ -763,25 +763,38 @@ finger aimed at something else. Here that is taken away by structure, plus one r
    or a chip is, and above every chip, so no tap aimed at a row below can reach it.
 2. **While a row is open, the other rows' write buttons do nothing.** Opening it moved every row under it; a quick tap
    aimed at one of them lands on the open row's chips or on a grey button (`aria-disabled`, the quiet grey).
-3. **A press that begins under 400 ms after the layout moved writes nothing.** A pointer press that BEGINS (its
-   `pointerdown`, not its release) less than 400 ms after the rows moved writes nothing in the Inbox, and once the
-   sheet or the list went, does nothing at all on the page that came up under it. It was aimed at a layout that is
-   gone: nobody reads a new one and aims again in under 400 ms. From 400 ms on a press acts on its first activation; a
-   key is never held. One clock, `performance.now`, injected into `inboxPhoneModel.ts pressGate` (`pressActs` is the
-   rule). **What moved is observed, not listed** (review round 2): a `ResizeObserver` on every row and on what sits
-   above the list (the handle, the header, the tabs), and a `MutationObserver` on the list's rows, stamp the clock
-   whenever a row's height changes or a row comes or goes, whatever the cause: a row's choices opened or closed, a
-   re-read that takes out or adds a page, another tab, a font arriving. The Inbox's own scroll of opened choices into
-   view stamps it too; a person's scrolling does not. The page under the sheet has its own stamp for the sheet coming
-   and going (`WebApp.tsx pageGate`).
+3. **A press that begins under 400 ms after what is under the finger changed writes nothing.** A write word that
+   ends up under a point where, less than 400 ms earlier, something else was, does not take the press: a pointer press
+   that BEGINS there (its `pointerdown`, not its release) less than 400 ms after the change writes nothing, and once
+   the sheet or the list went, a press does nothing at all on the page that came up under it. It was aimed at what was
+   there before: nobody reads a new screen and aims again in under 400 ms. From 400 ms on a press acts on its first
+   activation; a key is never held; the person's own scrolling changes nothing. One clock, `performance.now`, injected
+   into `inboxPhoneModel.ts pressGate` (`pressActs` is the rule). **What changed is observed, never listed by cause**
+   (review rounds 2 and 3, `inboxUnderFinger.ts`, the comparisons pure in `inboxPhoneModel.ts`):
+   - (a) **the rows**: a `ResizeObserver` on the whole box (padding and border included) of every row and of what
+     sits above the list (the handle, the header, the tabs), and a `MutationObserver` on the list's rows: a row's
+     height changes or a row comes or goes, whatever the cause (a row's choices opened or closed, a re-read, another
+     tab, a font arriving);
+   - (b) **the Inbox's place on the screen**, read every frame (`placeMoved`): its box, its list's box, the window and
+     the visual viewport at its scale, so a resize, a rotation, the on-screen keyboard, zoom or a bar growing above the
+     list is seen whatever caused it;
+   - (c) **what lies over its write words** (`coverChanges`): each write word's points on an 8 px grid fixed to the
+     screen are hit-tested whenever anything outside the Inbox changed or is animating, and again at every press, so a
+     toast arriving or leaving (on its own or by its Dismiss), a second toast, the sidebar sheet, the Search window or
+     any other layer coming, moving or going is seen.
+   (a) and (b) hold every press; (c) holds the presses inside the part of the screen the layer came to, moved over or
+   left, so a toast at the list's foot holds nothing at its top. The Inbox's own scroll of opened choices into view is
+   stamped where it happens. The phone Inbox coming or going while the Inbox is on screen (a rotation past 700 px, the
+   window widened) holds the page too (`WebApp.tsx pageGate`, which also holds the page after the sheet goes).
 4. **A written row stays where it was.** It is not taken out of the list: it is drawn done ("Filed under **Meeting**",
    "Snoozed for **14 days**", a check and "Filed" where its action was), at the height it had when the write landed
    (kept as its `min-height`) and with the choices it had open, its buttons inert, until the list is drawn anew
    (another tab, page or width, the sheet opened again). So the answer to a write moves nothing, and the second tap of
    a double tap on File it lands on that row. On `main` the next row moves up and the second tap files it.
-5. **A row whose write is out takes no tap.** Its words are `inert` until the answer lands (the row is dimmed and
-   `aria-busy`), so it cannot be opened or written again; review round 2 opened Change on a row whose File it was
-   slow, and when the answer closed it the rows below slid up under the finger.
+5. **A row whose write is out takes no tap.** Its words are `inert` until the answer lands and drawn quiet, and the
+   row is `aria-busy`, so it cannot be opened or written again; review round 2 opened Change on a row whose File it was
+   slow, and when the answer closed it the rows below slid up under the finger. Its name, reason and time keep their
+   colours, since the row still opens its page (review round 3: dimming the whole row put its time at 3.36:1).
 6. **A written row's done marker stays in the list it was written from**, while that list is on screen. A write that
    finishes after another tab, page or width was drawn draws nothing anywhere (`settlesHere`), so no row of To sort
    ever shows up done in To approve or in All, and every tab's rows are as many as its count says.
@@ -824,6 +837,21 @@ finger aimed at something else. Here that is taken away by structure, plus one r
 - **A re-read that changes rows above a scrolled list holds presses too.** The browser's scroll anchoring can keep the
   rows in view where they were while a page above them comes or goes; the observer still sees a row come or go, so a
   press on an unmoved word in the next 400 ms does nothing, and the next one acts.
+- **A layer holds only the presses under it** (review round 3). When the rows or the Inbox itself moved, every press
+  waits; when only something drawn over the write words came, moved or went (a toast, the sidebar sheet, a window),
+  only presses inside the part of the screen it covered or uncovered wait. So the toast an answer brings holds nothing
+  at the top of the list, and "an answer that moves nothing holds nothing" still stands there.
+- **A pinch is the person's** (review round 3). The visual viewport is compared at its scale (its width and height
+  times its zoom), so the on-screen keyboard counts and a person's pinch zoom, or their pan while zoomed, does not,
+  as their own scroll does not.
+- **The page gate listens at every width** (review round 3). A rotation past 700 px swaps the phone Inbox for the
+  desktop column under the finger, so the gate holds the page for 400 ms then, as it does after the sheet goes; with
+  nothing stamped it lets every press through, so the desktop column and every other theme behave as on `main`
+  otherwise. In Serenity that is a change on the desktop side too: a press in the 400 ms after the window crosses
+  700 px with the Inbox on screen does nothing (`web-e2e-list-serenity.mjs` now looks for 450 ms after such a resize
+  before it clicks).
+- **A busy row keeps its words on screen, drawn quiet.** No "Saving…" in their place (nothing drawn for it), and the
+  row still opens its page.
 
 ### Parity: option 3, the sheet
 
@@ -904,7 +932,7 @@ single File it or Still accurate): a gesture passes only when this branch sends 
 meant and, where `main` ran it, no more than `main` sent; a gesture `main` cannot run (it has no sheet) may write only
 where the script names that write (Helpful pressed 450 ms or more after the sheet went).
 
-One run's totals (all five runs of this round gave the same counts; every gesture, cell by cell, is in
+One run's totals (all five runs of review round 3 gave the same counts; every gesture, cell by cell, is in
 [proof/phone-inbox-write-counts.md](./proof/phone-inbox-write-counts.md)):
 
 | Gesture | `main`: replays, writes (most in one) | This branch: replays (list + sheet), writes (most in one) |
@@ -937,8 +965,8 @@ One run's totals (all five runs of this round gave the same counts; every gestur
 | Double and triple taps on the dim above the sheet, over the page's thumbs | — | 6, 0 (0); the sheet closes |
 | A double tap on the sidebar's Inbox over a page, at 60, 150 and 350 ms | — | 9, 0 (0); the sheet opens and stays open |
 
-Over the five runs the page saw every press asked under 400 ms at most 373 ms after the move, and every press asked at
-450 ms or later at least 451 ms after it. In 603 gestures (282 in the list, 321 in the sheet) this branch sent a write
+Over the five runs the page saw every press asked under 400 ms at most 380 ms after the move, and every press asked at
+450 ms or later at least 460 ms after it. In 603 gestures (282 in the list, 321 in the sheet) this branch sent a write
 only where one was meant, once each: 73 in the list and 82 in the sheet. On the same 282 gestures `main` sent 176, 103 more than the 73
 meant: the second and third taps of a double or triple tap landing on the next row's write once the first row left the
 list, a quick tap landing on an open menu's item, a press made just after a menu closed, and a held Enter choosing a
@@ -975,6 +1003,56 @@ Each case was also run against a build with one part taken out, to show it is th
 | Both off | 52, the review's own steps among them: the press 52 to 91 ms after the answer writes, on a write word that came under the finger with the answer. |
 | The view check off (`settlesHere` always true) | 10: every write answered after a switch to a tab that lists the page too draws it done there (To sort showing 6 rows under a count of 5). The 5 switches to a tab without the page pass, as review round 2 found. |
 
+### What is under the finger (review round 3)
+
+Review round 3 found two more ways a write word ended up under a finger aimed at something else. The window shrank,
+the sheet moved up, and a tap 12 to 47 ms later filed the page whose row slid under it (finding 1). A toast left on
+its own, and the Publish under the Dismiss being aimed at took the tap 0.9 ms after it showed (finding 2). The rule is
+now stated by its point (rule 3) and fed from every source rather than two more cases: (a) the rows, (b) the Inbox's
+place on the screen, (c) what lies over the write words. The browser run replays each source in the full-screen list
+and the sheet, with presses timed on the page's own clock from the change (for something leaving, from the first frame
+the point shows the write word again); the point must hold a write word when it is pressed, or the case fails.
+
+| What changed | Where | Pressed under 400 ms: presses, writes (seen at) | Pressed at 450 ms: presses, writes (seen at) |
+|---|---|---|---|
+| the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | list and sheet; light touch, dark touch, light mouse, dark mouse | 20, 0 (17 to 368 ms) | 8, 8 (454 to 469 ms) |
+| a rotation that stays a phone, 390 x 690 to 690 x 390 | list and sheet; light touch | 4, 0 (48 to 353 ms) | 2, 2 (454 to 455 ms) |
+| a rotation past 700 px, 390 x 844 to 844 x 390, then the desktop column's File it (the page gate holds it) | list and sheet; light touch | 4, 0 (46 to 353 ms) | 2, 2 (455 to 455 ms) |
+| the page zooms to 105% (no resize event) | list and sheet; light touch | 4, 0 (47 to 354 ms) | 2, 2 (454 to 456 ms) |
+| the Inbox itself moves: the list pushed 16 px down by a bar above it, the sheet's top 20% lower | list and sheet; light touch | 4, 0 (48 to 354 ms) | 2, 2 (454 to 454 ms) |
+| something above the list grows: the tabs 16 px taller | list and sheet; light touch | 4, 0 (48 to 355 ms) | 2, 2 (453 to 456 ms) |
+| the page under the sheet grows 120 px (nothing on the sheet moves: a press acts at once) | sheet; light touch | 2, 2 (50 to 352 ms) | 1, 1 (455 to 455 ms) |
+| an overlay over a File it is taken away (any menu, window or layer) | list and sheet; light touch, light mouse | 8, 0 (48 to 369 ms) | 4, 4 (454 to 467 ms) |
+| the sidebar sheet over the list closes (Escape) | list; light touch | 2, 0 (49 to 355 ms) | 1, 1 (454 to 454 ms) |
+| the Search window over the list closes (Ctrl/Cmd K, then Escape) | list; light touch | 2, 0 (48 to 353 ms) | 1, 1 (453 to 453 ms) |
+| a toast leaves on its own with Publish under its Dismiss (finding 2) | list and sheet; light touch, dark touch, light mouse | 18, 0 (18 to 366 ms) | 6, 6 (453 to 466 ms) |
+| a second toast comes up over the first, then both leave, Publish under the Dismiss | list and sheet; light touch | 4, 0 (18 to 355 ms) | 2, 2 (454 to 455 ms) |
+| a double tap on a toast's Dismiss with Publish under it (the second tap timed from Publish showing) | list and sheet; light touch | 6, 0 (17 to 355 ms) | 2, 2 (454 to 454 ms) |
+| a minute left alone, a press every 15 s | list; light touch | 4 presses, 4 acted | |
+| a minute left alone, a press every 15 s | sheet; light touch | 4 presses, 4 acted | |
+| the person's own scroll, then a press | list; light touch | 1 presses, 1 acted (158 ms after) | |
+| the person's own scroll, then a press | sheet; light touch | 1 presses, 1 acted (140 ms after) | |
+| the person's own scroll, then a press | list; light mouse | 1 presses, 1 acted (117 ms after) | |
+| the person's own scroll, then a press | sheet; light mouse | 1 presses, 1 acted (117 ms after) | |
+
+Sources that cannot reach the Inbox: the floating Ask button sits under the sheet (z-index 25 against 72) and Ctrl/⌘ J
+opens no Ask card over it, which the run checks; `/review` has no Ask button. The on-screen keyboard changing the
+visual viewport alone was not driven (see Known gaps).
+
+Each part was also taken out, alone, to show it is that part that holds:
+
+| Build | Cases that fail |
+|---|---|
+| (b) off: the Inbox's place not compared | 28: every press under 400 ms after the window shrank (finding 1, light and dark, touch and mouse), a rotation that stays a phone or the column moving writes. Zoom and the tabs growing still hold, through (a): every row resizes with the zoom, and the tabs are watched themselves. |
+| (c) off: what lies over the words not compared | 40: every press under 400 ms after an overlay, the sidebar sheet or the Search window went, or a toast left (on its own, by its Dismiss, under a second toast), writes; Publish among them (finding 2). |
+| (a) off: the rows not observed | 12: every press under 400 ms after a re-read took out or added a page above the finger writes. |
+| The page gate not stamped when the phone Inbox goes | 4: the desktop column's File it, pressed 49 and 353 ms after a rotation past 700 px, writes. |
+| A busy row dimmed whole again (finding 3) | 8: its time 3.36:1 light and 3.81:1 dark, its reason 3.86:1 light, and the check that only its words are drawn quiet. |
+
+Taking (b) out also found a gap in round 2's (a): a `ResizeObserver` watches the content box by default, so the tabs
+growing by their padding fired nothing, and only (b) held those presses (4 more cases failed with (b) out). (a) now
+watches the whole box and holds them alone.
+
 ### Contrast
 
 Read off the screenshot's pixels (2x): for each text run its own glyphs' box, the box's commonest pixel as the
@@ -986,6 +1064,7 @@ the full-screen list, a row open with a chip picked (the grey words included) an
 | `/review`, the full-screen list | 5.32 / 8.44 / — | 4.69 / 9.04 / — |
 | A row open, a chip picked, the other rows' words grey | 4.87 / 7.73 / — | 4.69 / 8.04 / — |
 | The sheet over a page | 4.71 / 8.44 / 3.63 | 5.49 / 9.04 / 3.48 |
+| A row whose write is out: its name, reason and time (its words inert) | 6.67 / — / — | 6.42 / — / — |
 
 The grey of a write word that waits is the quiet ink (between the tertiary and secondary greys), so it reads at 4.5:1
 or more although it does nothing. A chip's outline is not in the pixel run (it is the outline, not the words, that
@@ -1002,6 +1081,17 @@ passes 3:1 and is left as it is. The handle measures the same from the tokens (3
   acted on its first activation.
 - A re-read that changes a page out of view also holds presses for 400 ms when the browser's scroll anchoring keeps
   the rows in view still (see Decisions).
+- The visual viewport alone changing (an on-screen keyboard that does not resize the window, as on iOS and in Chrome
+  by default) is compared but was not driven: headless Chromium has no on-screen keyboard, and
+  `Emulation.setVisibleSize` does not change `visualViewport`. The window shrinking under the keyboard (a page that
+  asks to be resized) is driven, as finding 1's resize.
+- Browser zoom (Ctrl or ⌘ and +) was not driven; zooming the page's CSS stands in (every box moves, no resize event).
+- What lies over the write words is looked at only at points of an 8 px grid inside them: a layer smaller than that
+  can sit between points. A layer that leaves while the person is scrolling the list is not compared (the look after
+  their scroll only replaces the last one).
+- Cost: while the phone Inbox is on screen, every frame reads two boxes and the viewport; the write words are
+  hit-tested (about 3 µs a point, under a millisecond a look) only when something outside the Inbox changed or is
+  animating, and at each press.
 - The rule reads the browser's `performance.now` at the move (the observers' callbacks, a frame at most after the rows
   moved) and at the press's `pointerdown`; a press on a device that delivers `pointerdown` late (a busy main thread) is
   judged by when it was delivered.
@@ -1009,7 +1099,7 @@ passes 3:1 and is left as it is. The handle measures the same from the tokens (3
 
 ### Proof (built, demo workspace, headless Chromium at 2x)
 
-`app/apps/desktop/scripts/web-e2e-inbox-phone-serenity.mjs` (2,246 checks, run five times back to back, every count
+`app/apps/desktop/scripts/web-e2e-inbox-phone-serenity.mjs` (2,609 checks, run five times back to back, every count
 the same each time and no timed press run again for the run's own lag). Against a build of `main`: Serenity at 701 and
 1280 px, light and dark, and Graphite and Paper & Ink at 390 and 1280, the Inbox on `/review`, beside a page and the
 whole screen, element for element. Before each read both sides park the pointer off the page and wait until hover and

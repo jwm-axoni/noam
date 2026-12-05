@@ -1171,6 +1171,8 @@ try {
     for (let i = 0; i < 6; i++) await page.keyboard.down("Enter");
     await page.keyboard.up("Enter");
     await page.setViewportSize(size);
+    // Back past 700 px: a press in the next 400 ms does nothing (`WebApp.tsx pageGate`), so look first.
+    await new Promise((r) => setTimeout(r, 450));
     await page.keyboard.press("Escape");
     if (await exp.locator("[data-strip='confirm']").count()) await exp.getByRole("button", { name: "Cancel" }).click();
     await exp.locator("[data-strip='waiting']").waitFor({ timeout: 5000 });
@@ -1490,6 +1492,9 @@ try {
     await page.setViewportSize({ width, height: 800 });
     await frames(page);
     await frames(page);
+    // Crossing 700 px swaps the phone Inbox and the quiet column under the pointer, and a press that begins in the
+    // next 400 ms does nothing (`WebApp.tsx pageGate`, review round 3 of the phone Inbox): look before pressing.
+    await new Promise((r) => setTimeout(r, 450));
   };
   /** A menu still open after a resize must be on screen and close with Escape; then none is left. */
   const settleMenu = async (where) => {

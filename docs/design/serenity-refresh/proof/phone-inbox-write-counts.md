@@ -160,11 +160,135 @@ The same run's `class-cases.json`: 390 × 844 with touch, light. Each write is h
 | Publish: the row above's write word, a row two away open, at 50/100/200/350 ms | 4 | 0 | 0 |
 | Publish: nothing open, the row below's Still accurate at 50 ms | 1 | 1 (writes that row) | 1 (writes that row) |
 | Publish: nothing open, the row below's Still accurate at 450 ms | 1 | 1 (writes that row) | 1 (writes that row) |
-| a re-read takes out a page above the finger, Still accurate pressed at 60 ms | 1 | 0, seen at 64 ms | 0, seen at 62 ms |
-| a re-read takes out a page above the finger, Still accurate pressed at 150 ms | 1 | 0, seen at 156 ms | 0, seen at 153 ms |
-| a re-read takes out a page above the finger, Still accurate pressed at 350 ms | 1 | 0, seen at 356 ms | 0, seen at 352 ms |
-| a re-read takes out a page above the finger, Still accurate pressed at 450 ms | 1 | 1, seen at 453 ms | 1, seen at 455 ms |
-| a re-read adds a page above the finger, Still accurate pressed at 60 ms | 1 | 0, seen at 63 ms | 0, seen at 62 ms |
-| a re-read adds a page above the finger, Still accurate pressed at 150 ms | 1 | 0, seen at 152 ms | 0, seen at 152 ms |
-| a re-read adds a page above the finger, Still accurate pressed at 350 ms | 1 | 0, seen at 353 ms | 0, seen at 353 ms |
-| a re-read adds a page above the finger, Still accurate pressed at 450 ms | 1 | 1, seen at 453 ms | 1, seen at 453 ms |
+| a re-read takes out a page above the finger, Still accurate pressed at 60 ms | 1 | 0, seen at 63 ms | 0, seen at 63 ms |
+| a re-read takes out a page above the finger, Still accurate pressed at 150 ms | 1 | 0, seen at 156 ms | 0, seen at 157 ms |
+| a re-read takes out a page above the finger, Still accurate pressed at 350 ms | 1 | 0, seen at 355 ms | 0, seen at 355 ms |
+| a re-read takes out a page above the finger, Still accurate pressed at 450 ms | 1 | 1, seen at 455 ms | 1, seen at 455 ms |
+| a re-read adds a page above the finger, Still accurate pressed at 60 ms | 1 | 0, seen at 63 ms | 0, seen at 64 ms |
+| a re-read adds a page above the finger, Still accurate pressed at 150 ms | 1 | 0, seen at 155 ms | 0, seen at 156 ms |
+| a re-read adds a page above the finger, Still accurate pressed at 350 ms | 1 | 0, seen at 355 ms | 0, seen at 355 ms |
+| a re-read adds a page above the finger, Still accurate pressed at 450 ms | 1 | 1, seen at 456 ms | 1, seen at 455 ms |
+
+## What is under the finger (review round 3)
+
+The same run's `under-cases.json`: each press, the time the page saw it after the change, the writes it sent and the word it landed on. See `../README.md`, "What is under the finger".
+
+| Mode | Where | What changed | Asked | Seen | Writes | Under the finger |
+|---|---|---|---|---|---|---|
+| light touch | list | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 15 ms | 20 ms | 0 | File it |
+| light touch | list | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 45 ms | 50 ms | 0 | File it |
+| light touch | list | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 150 ms | 155 ms | 0 | File it |
+| light touch | list | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 350 ms | 355 ms | 0 | File it |
+| light touch | list | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 450 ms | 455 ms | 1 | File it |
+| light touch | sheet | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 15 ms | 17 ms | 0 | File it |
+| light touch | sheet | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 45 ms | 50 ms | 0 | File it |
+| light touch | sheet | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 150 ms | 156 ms | 0 | File it |
+| light touch | sheet | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 350 ms | 355 ms | 0 | File it |
+| light touch | sheet | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 450 ms | 456 ms | 1 | File it |
+| dark touch | list | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 45 ms | 51 ms | 0 | File it |
+| dark touch | list | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 350 ms | 355 ms | 0 | File it |
+| dark touch | list | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 450 ms | 454 ms | 1 | File it |
+| dark touch | sheet | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 45 ms | 49 ms | 0 | File it |
+| dark touch | sheet | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 350 ms | 355 ms | 0 | File it |
+| dark touch | sheet | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 450 ms | 456 ms | 1 | File it |
+| light mouse | list | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 45 ms | 51 ms | 0 | File it |
+| light mouse | list | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 350 ms | 368 ms | 0 | File it |
+| light mouse | list | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 450 ms | 468 ms | 1 | File it |
+| light mouse | sheet | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 45 ms | 66 ms | 0 | File it |
+| light mouse | sheet | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 350 ms | 368 ms | 0 | File it |
+| light mouse | sheet | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 450 ms | 468 ms | 1 | File it |
+| dark mouse | list | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 45 ms | 68 ms | 0 | File it |
+| dark mouse | list | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 350 ms | 368 ms | 0 | File it |
+| dark mouse | list | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 450 ms | 469 ms | 1 | File it |
+| dark mouse | sheet | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 45 ms | 67 ms | 0 | File it |
+| dark mouse | sheet | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 350 ms | 366 ms | 0 | File it |
+| dark mouse | sheet | the window shrinks from 844 to 490 px tall (finding 1: the sheet moves up) | 450 ms | 463 ms | 1 | File it |
+| light touch | list | a rotation that stays a phone, 390 x 690 to 690 x 390 | 45 ms | 49 ms | 0 | File it |
+| light touch | list | a rotation that stays a phone, 390 x 690 to 690 x 390 | 350 ms | 353 ms | 0 | File it |
+| light touch | list | a rotation that stays a phone, 390 x 690 to 690 x 390 | 450 ms | 455 ms | 1 | File it |
+| light touch | sheet | a rotation that stays a phone, 390 x 690 to 690 x 390 | 45 ms | 48 ms | 0 | File it |
+| light touch | sheet | a rotation that stays a phone, 390 x 690 to 690 x 390 | 350 ms | 353 ms | 0 | File it |
+| light touch | sheet | a rotation that stays a phone, 390 x 690 to 690 x 390 | 450 ms | 454 ms | 1 | File it |
+| light touch | list | a rotation past 700 px, 390 x 844 to 844 x 390, then the desktop column's File it (the page gate holds it) | 45 ms | 46 ms | 0 | File it |
+| light touch | list | a rotation past 700 px, 390 x 844 to 844 x 390, then the desktop column's File it (the page gate holds it) | 350 ms | 352 ms | 0 | File it |
+| light touch | list | a rotation past 700 px, 390 x 844 to 844 x 390, then the desktop column's File it (the page gate holds it) | 450 ms | 455 ms | 1 | File it |
+| light touch | sheet | a rotation past 700 px, 390 x 844 to 844 x 390, then the desktop column's File it (the page gate holds it) | 45 ms | 48 ms | 0 | File it |
+| light touch | sheet | a rotation past 700 px, 390 x 844 to 844 x 390, then the desktop column's File it (the page gate holds it) | 350 ms | 353 ms | 0 | File it |
+| light touch | sheet | a rotation past 700 px, 390 x 844 to 844 x 390, then the desktop column's File it (the page gate holds it) | 450 ms | 455 ms | 1 | File it |
+| light touch | list | the page zooms to 105% (no resize event) | 45 ms | 49 ms | 0 | File it |
+| light touch | list | the page zooms to 105% (no resize event) | 350 ms | 352 ms | 0 | File it |
+| light touch | list | the page zooms to 105% (no resize event) | 450 ms | 456 ms | 1 | File it |
+| light touch | sheet | the page zooms to 105% (no resize event) | 45 ms | 47 ms | 0 | File it |
+| light touch | sheet | the page zooms to 105% (no resize event) | 350 ms | 354 ms | 0 | File it |
+| light touch | sheet | the page zooms to 105% (no resize event) | 450 ms | 454 ms | 1 | File it |
+| light touch | list | the Inbox itself moves: the list pushed 16 px down by a bar above it, the sheet's top 20% lower | 45 ms | 48 ms | 0 | File it |
+| light touch | list | the Inbox itself moves: the list pushed 16 px down by a bar above it, the sheet's top 20% lower | 350 ms | 353 ms | 0 | File it |
+| light touch | list | the Inbox itself moves: the list pushed 16 px down by a bar above it, the sheet's top 20% lower | 450 ms | 454 ms | 1 | File it |
+| light touch | sheet | the Inbox itself moves: the list pushed 16 px down by a bar above it, the sheet's top 20% lower | 45 ms | 49 ms | 0 | File it |
+| light touch | sheet | the Inbox itself moves: the list pushed 16 px down by a bar above it, the sheet's top 20% lower | 350 ms | 354 ms | 0 | File it |
+| light touch | sheet | the Inbox itself moves: the list pushed 16 px down by a bar above it, the sheet's top 20% lower | 450 ms | 454 ms | 1 | File it |
+| light touch | list | something above the list grows: the tabs 16 px taller | 45 ms | 48 ms | 0 | File it |
+| light touch | list | something above the list grows: the tabs 16 px taller | 350 ms | 352 ms | 0 | File it |
+| light touch | list | something above the list grows: the tabs 16 px taller | 450 ms | 456 ms | 1 | File it |
+| light touch | sheet | something above the list grows: the tabs 16 px taller | 45 ms | 48 ms | 0 | File it |
+| light touch | sheet | something above the list grows: the tabs 16 px taller | 350 ms | 355 ms | 0 | File it |
+| light touch | sheet | something above the list grows: the tabs 16 px taller | 450 ms | 453 ms | 1 | File it |
+| light touch | sheet | the page under the sheet grows 120 px (nothing on the sheet moves: a press acts at once) | 45 ms | 50 ms | 1 | File it |
+| light touch | sheet | the page under the sheet grows 120 px (nothing on the sheet moves: a press acts at once) | 350 ms | 352 ms | 1 | File it |
+| light touch | sheet | the page under the sheet grows 120 px (nothing on the sheet moves: a press acts at once) | 450 ms | 455 ms | 1 | File it |
+| light touch | list | an overlay over a File it is taken away (any menu, window or layer) | 45 ms | 48 ms | 0 | File it |
+| light touch | list | an overlay over a File it is taken away (any menu, window or layer) | 350 ms | 354 ms | 0 | File it |
+| light touch | list | an overlay over a File it is taken away (any menu, window or layer) | 450 ms | 454 ms | 1 | File it |
+| light touch | sheet | an overlay over a File it is taken away (any menu, window or layer) | 45 ms | 49 ms | 0 | File it |
+| light touch | sheet | an overlay over a File it is taken away (any menu, window or layer) | 350 ms | 354 ms | 0 | File it |
+| light touch | sheet | an overlay over a File it is taken away (any menu, window or layer) | 450 ms | 454 ms | 1 | File it |
+| light mouse | list | an overlay over a File it is taken away (any menu, window or layer) | 45 ms | 53 ms | 0 | File it |
+| light mouse | list | an overlay over a File it is taken away (any menu, window or layer) | 350 ms | 369 ms | 0 | File it |
+| light mouse | list | an overlay over a File it is taken away (any menu, window or layer) | 450 ms | 467 ms | 1 | File it |
+| light mouse | sheet | an overlay over a File it is taken away (any menu, window or layer) | 45 ms | 63 ms | 0 | File it |
+| light mouse | sheet | an overlay over a File it is taken away (any menu, window or layer) | 350 ms | 359 ms | 0 | File it |
+| light mouse | sheet | an overlay over a File it is taken away (any menu, window or layer) | 450 ms | 460 ms | 1 | File it |
+| light touch | list | the sidebar sheet over the list closes (Escape) | 45 ms | 49 ms | 0 | File it |
+| light touch | list | the sidebar sheet over the list closes (Escape) | 350 ms | 355 ms | 0 | File it |
+| light touch | list | the sidebar sheet over the list closes (Escape) | 450 ms | 454 ms | 1 | File it |
+| light touch | list | the Search window over the list closes (Ctrl/Cmd K, then Escape) | 45 ms | 48 ms | 0 | File it |
+| light touch | list | the Search window over the list closes (Ctrl/Cmd K, then Escape) | 350 ms | 353 ms | 0 | File it |
+| light touch | list | the Search window over the list closes (Ctrl/Cmd K, then Escape) | 450 ms | 453 ms | 1 | File it |
+| light touch | list | a toast leaves on its own with Publish under its Dismiss (finding 2) | at once | 19 ms | 0 | Publish |
+| light touch | list | a toast leaves on its own with Publish under its Dismiss (finding 2) | 150 ms | 154 ms | 0 | Publish |
+| light touch | list | a toast leaves on its own with Publish under its Dismiss (finding 2) | 350 ms | 354 ms | 0 | Publish |
+| light touch | list | a toast leaves on its own with Publish under its Dismiss (finding 2) | 450 ms | 454 ms | 1 | Publish |
+| light touch | sheet | a toast leaves on its own with Publish under its Dismiss (finding 2) | at once | 21 ms | 0 | Publish |
+| light touch | sheet | a toast leaves on its own with Publish under its Dismiss (finding 2) | 150 ms | 155 ms | 0 | Publish |
+| light touch | sheet | a toast leaves on its own with Publish under its Dismiss (finding 2) | 350 ms | 353 ms | 0 | Publish |
+| light touch | sheet | a toast leaves on its own with Publish under its Dismiss (finding 2) | 450 ms | 455 ms | 1 | Publish |
+| dark touch | list | a toast leaves on its own with Publish under its Dismiss (finding 2) | at once | 18 ms | 0 | Publish |
+| dark touch | list | a toast leaves on its own with Publish under its Dismiss (finding 2) | 150 ms | 154 ms | 0 | Publish |
+| dark touch | list | a toast leaves on its own with Publish under its Dismiss (finding 2) | 350 ms | 354 ms | 0 | Publish |
+| dark touch | list | a toast leaves on its own with Publish under its Dismiss (finding 2) | 450 ms | 457 ms | 1 | Publish |
+| dark touch | sheet | a toast leaves on its own with Publish under its Dismiss (finding 2) | at once | 18 ms | 0 | Publish |
+| dark touch | sheet | a toast leaves on its own with Publish under its Dismiss (finding 2) | 150 ms | 154 ms | 0 | Publish |
+| dark touch | sheet | a toast leaves on its own with Publish under its Dismiss (finding 2) | 350 ms | 353 ms | 0 | Publish |
+| dark touch | sheet | a toast leaves on its own with Publish under its Dismiss (finding 2) | 450 ms | 453 ms | 1 | Publish |
+| light mouse | list | a toast leaves on its own with Publish under its Dismiss (finding 2) | at once | 31 ms | 0 | Publish |
+| light mouse | list | a toast leaves on its own with Publish under its Dismiss (finding 2) | 150 ms | 166 ms | 0 | Publish |
+| light mouse | list | a toast leaves on its own with Publish under its Dismiss (finding 2) | 350 ms | 366 ms | 0 | Publish |
+| light mouse | list | a toast leaves on its own with Publish under its Dismiss (finding 2) | 450 ms | 464 ms | 1 | Publish |
+| light mouse | sheet | a toast leaves on its own with Publish under its Dismiss (finding 2) | at once | 29 ms | 0 | Publish |
+| light mouse | sheet | a toast leaves on its own with Publish under its Dismiss (finding 2) | 150 ms | 164 ms | 0 | Publish |
+| light mouse | sheet | a toast leaves on its own with Publish under its Dismiss (finding 2) | 350 ms | 362 ms | 0 | Publish |
+| light mouse | sheet | a toast leaves on its own with Publish under its Dismiss (finding 2) | 450 ms | 466 ms | 1 | Publish |
+| light touch | list | a second toast comes up over the first, then both leave, Publish under the Dismiss | at once | 19 ms | 0 | Publish |
+| light touch | list | a second toast comes up over the first, then both leave, Publish under the Dismiss | 350 ms | 355 ms | 0 | Publish |
+| light touch | list | a second toast comes up over the first, then both leave, Publish under the Dismiss | 450 ms | 455 ms | 1 | Publish |
+| light touch | sheet | a second toast comes up over the first, then both leave, Publish under the Dismiss | at once | 18 ms | 0 | Publish |
+| light touch | sheet | a second toast comes up over the first, then both leave, Publish under the Dismiss | 350 ms | 355 ms | 0 | Publish |
+| light touch | sheet | a second toast comes up over the first, then both leave, Publish under the Dismiss | 450 ms | 454 ms | 1 | Publish |
+| light touch | list | a double tap on a toast's Dismiss with Publish under it (the second tap timed from Publish showing) | at once | 17 ms | 0 | Publish |
+| light touch | list | a double tap on a toast's Dismiss with Publish under it (the second tap timed from Publish showing) | 150 ms | 155 ms | 0 | Publish |
+| light touch | list | a double tap on a toast's Dismiss with Publish under it (the second tap timed from Publish showing) | 350 ms | 355 ms | 0 | Publish |
+| light touch | list | a double tap on a toast's Dismiss with Publish under it (the second tap timed from Publish showing) | 450 ms | 454 ms | 1 | Publish |
+| light touch | sheet | a double tap on a toast's Dismiss with Publish under it (the second tap timed from Publish showing) | at once | 18 ms | 0 | Publish |
+| light touch | sheet | a double tap on a toast's Dismiss with Publish under it (the second tap timed from Publish showing) | 150 ms | 155 ms | 0 | Publish |
+| light touch | sheet | a double tap on a toast's Dismiss with Publish under it (the second tap timed from Publish showing) | 350 ms | 354 ms | 0 | Publish |
+| light touch | sheet | a double tap on a toast's Dismiss with Publish under it (the second tap timed from Publish showing) | 450 ms | 454 ms | 1 | Publish |
