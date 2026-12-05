@@ -97,7 +97,8 @@ function check(name, ok, detail = "") {
 /**
  * WEB_E2E_ONLY (while iterating, and for the mutation runs): the rows are read, then only these, comma separated:
  * `class` (slow writes), `reread`, `slow` (another tab), `under` (what is under the finger), `busy` (a busy row's
- * contrast); `1` runs the first three.
+ * contrast), `life` (the watcher only while the Inbox is on the screen), `focus` (Tab round the sheet), `drawers` (the
+ * other drawers' Tab, against main); `1` runs the first three.
  */
 const ONLY = process.env.WEB_E2E_ONLY ? new Set(process.env.WEB_E2E_ONLY === "1" ? ["class", "reread", "slow"] : process.env.WEB_E2E_ONLY.split(",")) : null;
 class OnlyDone extends Error {}
@@ -487,8 +488,9 @@ const under = (p, at) =>
     const li = el?.closest(".web-inbox-row");
     const word = el?.closest(".web-inbox-act");
     const strip = el?.closest(".web-inbox-strip-actions .primary-soft");
-    if (strip) return { key: li?.dataset.key ?? null, word: strip.textContent.trim(), writes: !strip.disabled && /^(File it|Still accurate)$/.test(strip.textContent.trim()), desktop: true };
-    return { key: li?.dataset.key ?? null, word: word ? word.textContent.trim() : null, writes: !!word?.matches(".is-main:not(.is-trigger)") && !word.closest("[inert]") };
+    const name = li?.querySelector(".web-inbox-name")?.textContent ?? null;
+    if (strip) return { key: li?.dataset.key ?? null, name, word: strip.textContent.trim(), writes: !strip.disabled && /^(File it|Still accurate)$/.test(strip.textContent.trim()), desktop: true };
+    return { key: li?.dataset.key ?? null, name, word: word ? word.textContent.trim() : null, writes: !!word?.matches(".is-main:not(.is-trigger)") && !word.closest("[inert]") };
   }, at);
 /** A row's kind by its action words. */
 const KIND_WORDS = { sortS: "Change,File it", sortN: "Choose type", check: "Snooze,Still accurate", appr: "Approve and publish" };
@@ -736,6 +738,8 @@ try {
   check("the theme is Serenity", (await page.evaluate(() => document.documentElement.getAttribute("data-theme-preset"))) === "serenity");
   const sort = await page.evaluate(async (v) => (await fetch(`/api/vaults/${v}/to-sort`)).json(), vault.id);
   const feed = await page.evaluate(async (o) => (await fetch(`/api/orgs/${o}/needs-review`)).json(), org.id);
+  /** Each Inbox row's page by the name it shows (the file's name), so a write is told by the row it went to. */
+  const docByName = new Map([...sort.items, ...feed.items].map((i) => [i.relPath.split("/").pop().replace(/\.md$/, ""), i.docId]));
   const ALL = sort.total + feed.counts.total - sort.items.filter((i) => feed.items.some((f) => f.docId === i.docId)).length;
   await freshInbox(page, ORIGIN, "list");
   check("on /review the Inbox is the full-screen list, drawn as the phone Inbox", await page.locator(".web-inbox-col.is-phone:not(.is-sheet)").isVisible());
@@ -773,6 +777,35 @@ try {
   const classTable = [];
   /** The round 3 cases' results, for the README's table. */
   const underTable = [];
+  /** Every timed replay run again, and why (`timed`). */
+  const reruns = [];
+  /** Round 4: what the watcher left live in each state, and the sheet's Tab rounds. */
+  const lifeTable = [];
+  const focusTable = [];
+  /** Whether a replay wrote nothing it may not have: at most `max` writes, every one to the page `doc`. */
+  const wroteNothingWrong = (r, { max, doc }) => r.writes.length <= max && r.docs.every((d) => d === doc);
+  {
+    // Review round 4's case, fed to the helper: asked 450, the page saw 510 and it wrote one page, the wrong one; a
+    // second attempt would have pressed at 455 and written the right one. The helper must return the first.
+    const aimed = "aimed-page";
+    const attempts = [
+      { gap: 510, writes: ["PUT /api/notes/<id>/property"], docs: ["the-next-page"] },
+      { gap: 455, writes: ["PUT /api/notes/<id>/property"], docs: [aimed] },
+    ];
+    let tries = 0;
+    const got = await timed(async () => attempts[tries++], [450], () => ({ max: 1, doc: aimed }));
+    const caseOk = got.writes.length === 1 && got.docs.every((d) => d === aimed);
+    check("the retry helper: an attempt that wrote to the wrong row (asked 450, seen 510) is returned, not run again, and its case fails", got === attempts[0] && tries === 1 && !caseOk, JSON.stringify({ tries, caseOk }));
+    // An extra write fails the same way, and only a press seen on the other side of 400 that wrote nothing wrong is run again.
+    tries = 0;
+    const extra = [{ gap: 350, writes: ["PUT a"], docs: [aimed] }, { gap: 352, writes: [], docs: [] }];
+    const got2 = await timed(async () => extra[tries++], [350], () => ({ max: 0, doc: aimed }));
+    tries = 0;
+    const side = [{ gap: 404, writes: [], docs: [] }, { gap: 351, writes: [], docs: [] }];
+    const got3 = await timed(async () => side[tries++], [350], (x) => ({ max: x.gap >= 400 ? 1 : 0, doc: aimed }));
+    check("…a write where none may be (asked 350) is returned at once; a clean press seen at 404, asked 350, is run again once", got2 === extra[0] && got3 === side[1] && tries === 2, JSON.stringify({ tries }));
+    reruns.length = 0;
+  }
   if (ONLY) {
     await ctx.close();
     if (ONLY.has("class")) await classCases();
@@ -780,8 +813,13 @@ try {
     if (ONLY.has("slow")) await slowTabs();
     if (ONLY.has("under")) await underCases();
     if (ONLY.has("busy")) await busyContrast();
+    if (ONLY.has("life")) await watcherLife();
+    if (ONLY.has("focus")) await sheetFocus();
+    if (ONLY.has("drawers") && mainServer) await drawersAgainstMain();
+    writeFileSync(join(SHOTS, "round4.json"), JSON.stringify({ lifeTable, focusTable }, null, 1));
     writeFileSync(join(SHOTS, "class-cases.json"), JSON.stringify(classTable, null, 1));
     writeFileSync(join(SHOTS, "under-cases.json"), JSON.stringify(underTable, null, 1));
+    console.log(`timed replays run again: ${reruns.length}${reruns.length ? ` (${reruns.join("; ")})` : ""}`);
     throw new OnlyDone();
   }
   // Every button a finger lands on (action words, tabs, the header's menu button) is 44 px tall or more; a row's
@@ -1070,7 +1108,7 @@ try {
       } else await p.keyboard.press(process.platform === "darwin" ? "Meta+K" : "Control+K");
     }
     await settle(p, t);
-    return { writes: t.writes, gaps, left: await leftOver(p) };
+    return { writes: t.writes, docs: t.docs, gaps, left: await leftOver(p) };
   }
 
   /** The sheet over a page, closed by its handle, then the page's Helpful thumb pressed `after` ms later (held `hold`). */
@@ -1093,7 +1131,7 @@ try {
     await press(p, tb.x + tb.width / 2, tb.y + tb.height / 2, s.hold, touch);
     await settle(p, t);
     const gap = Math.round(await p.evaluate(() => window.__pressAt - window.__closedAt));
-    return { writes: t.writes, gaps: [gap], left: await leftOver(p) };
+    return { writes: t.writes, docs: t.docs, gaps: [gap], left: await leftOver(p) };
   }
   const sheetCloses = [[60, 0], [150, 0], [250, 0], [350, 0], [350, 150], [450, 0], [1500, 0], [5000, 0]].map(([after, hold]) => ({
     id: `close the sheet by its handle, then the page's Helpful pressed at ${after} ms${hold ? `, released at ${after + hold} ms` : ""}`,
@@ -1116,10 +1154,12 @@ try {
     table.push({ mode, where, id: s.id, main: mainN, branch: r.writes.length, named: !!s.named, gaps: r.gaps });
     // The branch writes only the meant write, and only where main makes it too; with no main to compare with, only
     // a write this script names as meant (`named`). No other exemption.
+    // …and every write this branch sends goes to the row the gesture aimed at (the sheet's page, for its Helpful).
+    const aimedDoc = s.run ? docByName.get(T[s.k]) : sheetDoc;
     check(
-      `${mode}, ${where}: ${s.id}: ${s.meant ? "only the meant write" : "nothing"} is sent${mainN === null ? "" : `, never more than main (${mainN})`}`,
-      r.writes.length === s.meant && (mainN === null ? r.writes.length === 0 || !!s.named : r.writes.length <= mainN),
-      `${r.writes.join(", ") || "no writes"}${r.gaps?.length ? `; gaps ${r.gaps.join("/")} ms` : ""}`,
+      `${mode}, ${where}: ${s.id}: ${s.meant ? "only the meant write, to the row aimed at," : "nothing"} is sent${mainN === null ? "" : `, never more than main (${mainN})`}`,
+      r.writes.length === s.meant && r.docs.every((d) => d === aimedDoc) && (mainN === null ? r.writes.length === 0 || !!s.named : r.writes.length <= mainN),
+      `${r.writes.join(", ") || "no writes"}${r.gaps?.length ? `; gaps ${r.gaps.join("/")} ms` : ""}${r.docs.some((d) => d !== aimedDoc) ? "; a write to another row" : ""}`,
     );
     if (s.run === "around") check(`${mode}, ${where}: …after ${s.act}, nothing is left open, inert or focused on a write`, r.left.open === 0 && r.left.menus === 0 && r.left.inert === 0 && !r.left.focusOnWrite, JSON.stringify(r.left));
   };
@@ -1339,17 +1379,23 @@ try {
   }
 
   /**
-   * Runs a timed replay again (twice at most) when the page saw a press more than 40 ms off the time asked, or on the
-   * other side of 400 ms: the run's own lag, not the Inbox. Only a replay whose outcome was right for the times the
-   * page saw (`ok`) is run again; a wrong one is returned at once and fails.
+   * Runs a timed replay again, at most twice, for ONE reason only: the page saw a press on the other side of 400 ms
+   * than asked (its own measured time), which is the run's lag and not the Inbox. Never because of what it wrote:
+   * every attempt must first have written nothing wrong for the times the page saw (`allowed(r)`: at most `max`
+   * writes, all to the page `doc`); one that did is returned at once and fails its case, whatever its timing (review
+   * round 4: a write to the wrong row at 510 ms, asked 450, was run again because its count was right). Each rerun is
+   * counted in `reruns`.
    */
-  async function timed(replay, asked, ok) {
+  async function timed(replay, asked, allowed) {
     let r;
     for (let i = 0; i < 3; i++) {
       r = await replay();
+      if (r.missing || !wroteNothingWrong(r, allowed(r))) return r;
       const gaps = r.gaps ?? [r.gap];
-      if (r.missing || !ok(r) || gaps.every((g, j) => g >= asked[j] - 5 && g <= asked[j] + 40 && g < 400 === asked[j] < 400)) break;
-      console.log(`again: the page saw the presses at ${gaps.join("/")} ms, asked ${asked.join("/")}`);
+      if (gaps.every((g, j) => g < 400 === asked[j] < 400)) return r;
+      if (i === 2) return r;
+      reruns.push(`${gaps.join("/")} ms seen, ${asked.join("/")} asked`);
+      console.log(`again: the page saw the presses at ${gaps.join("/")} ms, asked ${asked.join("/")}: the other side of 400`);
     }
     return r;
   }
@@ -1362,7 +1408,7 @@ try {
         const opensOnRow = label === "Leave without a type" || label === "Snooze";
         // A row two away open while the answer lands: the rows around the written one do nothing until it closes.
         for (const aim of ["a", "b", "c"]) {
-          const r = await timed(() => classReplay(p, surface, label, { closed: false, aim, at: [50, 100, 200, 350] }), [50, 100, 200, 350], (x) => x.writes.length === 0);
+          const r = await timed(() => classReplay(p, surface, label, { closed: false, aim, at: [50, 100, 200, 350] }), [50, 100, 200, 350], () => ({ max: 0, doc: null }));
           const id = `${surface}: ${label} held, its row tried again, a row two away opened, the answer let through, then presses on ${{ a: "where its write was", b: "the row below's write word", c: "the row above's write word" }[aim]} at 50/100/200/350 ms`;
           check(`${id}: the gesture found its target`, !r.missing, r.missing ?? "");
           if (r.missing) continue;
@@ -1374,7 +1420,7 @@ try {
         // Nothing open when the answer lands: nothing moved, so a press on the row below's write word acts at once, on
         // that row, whether 50 ms or 450 ms after.
         for (const ms of [50, 450]) {
-          const r = await timed(() => classReplay(p, surface, label, { closed: true, aim: "b", at: [ms] }), [ms], () => true);
+          const r = await timed(() => classReplay(p, surface, label, { closed: true, aim: "b", at: [ms] }), [ms], (x) => ({ max: 1, doc: x.plan.below.doc }));
           const id = `${surface}: ${label} held, a row two away opened and closed, the answer let through, then the row below's write word at ${ms} ms`;
           check(`${id}: the gesture found its target`, !r.missing, r.missing ?? "");
           if (r.missing) continue;
@@ -1396,7 +1442,7 @@ try {
         // under the finger with the answer does nothing for 400 ms.
         if (label === "File it" || label === "Still accurate") {
           for (const ms of [50, 87]) {
-            const r = await timed(() => classReplay(p, surface, label, { reviewer: true, at: [ms] }), [ms], () => true);
+            const r = await timed(() => classReplay(p, surface, label, { reviewer: true, at: [ms] }), [ms], (x) => ({ max: 1, doc: x.presses[0].key?.slice(2) ?? null }));
             const id = `${surface}: the review's steps: ${label} held, its row's trigger pressed, the answer let through, then the spot below it at ${ms} ms`;
             check(`${id}: the gesture found its target`, !r.missing, r.missing ?? "");
             if (r.missing) continue;
@@ -1495,7 +1541,7 @@ try {
     for (const surface of ["list", "sheet"]) {
       for (const change of ["removed", "added"]) {
         for (const at of [60, 150, 350, 450]) {
-          const r = await timed(() => rereadReplay(p, surface, change, at), [at], (x) => x.writes.length === (x.gap >= 400 ? 1 : 0));
+          const r = await timed(() => rereadReplay(p, surface, change, at), [at], (x) => ({ max: x.gap >= 400 ? 1 : 0, doc: x.there.key?.slice(2) ?? null }));
           const id = `${surface}: a re-read ${change === "removed" ? "takes out a page above" : "puts a new page above"} the finger, then Still accurate on ${r.aimRow?.name ?? "?"} pressed at ${at} ms`;
           check(`${id}: the gesture found its target`, !r.missing, r.missing ?? "");
           if (r.missing) continue;
@@ -1899,6 +1945,11 @@ try {
     return { writes: t.writes.slice(before), docs: t.docs.slice(before), gap, there, spot };
   }
 
+  /** The page a replay's press aimed at: the row under the finger (a desktop row by its name). */
+  function aimedOf(r) {
+    return (r.there?.desktop ? docByName.get(r.there.name) : r.there?.key?.slice(2)) ?? null;
+  }
+
   async function underCases() {
     const SIZE = [390, 844];
     const ctxs = new Map();
@@ -1921,12 +1972,12 @@ try {
             const asked = at === 0 ? "as soon as it showed" : `at ${at} ms`;
             const id = `${m}, ${surface}: ${src.id}, then a press ${asked}`;
             const expect = (r) => (src.actsAlways ? 1 : r.gap >= 400 && r.there?.writes ? 1 : 0);
-            const r = await timed(() => underReplay(p, surface, src, at, touch), [at === 0 ? 1 : at], (x) => x.writes.length === expect(x));
+            const r = await timed(() => underReplay(p, surface, src, at, touch), [at === 0 ? 1 : at], (x) => ({ max: expect(x), doc: aimedOf(x) }));
             check(`${id}: the gesture found its target`, !r.missing, r.missing ?? "");
             if (r.missing) continue;
             if (!src.actsAlways) check(`${id}: …a write word was under the finger when it pressed`, r.there.writes, JSON.stringify(r.there));
             const want = expect(r);
-            const ok = r.writes.length === want && (!want || r.there.desktop || `${r.there.key?.slice(0, 2)}${r.docs[0]}` === r.there.key);
+            const ok = r.writes.length === want && r.docs.every((d) => d === aimedOf(r));
             check(
               `${id}: …seen ${r.gap} ms after the change, ${src.actsAlways ? "it acts at once" : r.gap >= 400 ? "it acts on its first activation, on the word under it" : "it writes nothing"}`,
               ok && (at === 0 || at >= 400 ? true : r.gap < 400) && (at >= 400 ? r.gap >= 400 : true),
@@ -1974,9 +2025,11 @@ try {
           continue;
         }
         const n = t.writes.length;
+        const aimed = (await under(p, s)).key?.slice(2);
         await press(p, s.x, s.y, 0, true);
         await settle(p, t);
-        acted.push(t.writes.length - n);
+        // One write, to the row pressed.
+        acted.push(t.docs.slice(n).every((d) => d === aimed) ? t.writes.length - n : "another row");
       }
       check(`light touch, ${surface}: a minute left alone, a press every 15 s on a write word acts each time`, acted.join(",") === "1,1,1,1", acted.join(","));
       underTable.push({ mode: "light touch", surface, id: "a minute left alone, a press every 15 s", writes: acted.filter((x) => x === 1).length, presses: 4 });
@@ -2021,10 +2074,11 @@ try {
         await sleep(Math.max(0, 100 - lag));
         const [s] = await writeSpots(p, { maxY: SIZE[1] - 160 });
         const n = t.writes.length;
+        const aimed = s ? (await under(p, s)).key?.slice(2) : null;
         if (s) await press(p, s.x, s.y, 0, touch);
         await settle(p, t);
         const gap = Math.round(await p.evaluate(() => window.__downs.at(-1) - window.__scrolledAt));
-        check(`${m}, ${surface}: the person scrolls the list, then a press ${gap} ms after the scroll acts on its first activation`, !!s && t.writes.length - n === 1 && gap < 400, `${t.writes.slice(n).join(", ") || "no writes"}; ${gap} ms`);
+        check(`${m}, ${surface}: the person scrolls the list, then a press ${gap} ms after the scroll acts on its first activation, on the row pressed`, !!s && t.writes.length - n === 1 && t.docs[n] === aimed && gap < 400, `${t.writes.slice(n).join(", ") || "no writes"}; ${gap} ms`);
         underTable.push({ mode: m, surface, id: "the person's own scroll, then a press", gap, writes: t.writes.length - n });
       }
     }
@@ -2059,6 +2113,357 @@ try {
         await hold.off();
       }
       await c.close();
+    }
+  }
+
+  // ── 4f. The watcher runs only while the phone Inbox is on the screen (review round 4) ──
+  if (!ONLY) await watcherLife();
+  /**
+   * Counts, in the page, what the watcher of `inboxUnderFinger.ts` leaves running: frame callbacks run per second
+   * (anything that asks for every frame), ResizeObservers with a target in the Inbox, MutationObservers with a target in
+   * the Inbox, and MutationObservers on the whole document (the watcher's look outside the Inbox). Installed before the
+   * app's own scripts.
+   */
+  function countLive() {
+    const ro = new Set();
+    const mo = new Set();
+    const R = window.ResizeObserver;
+    window.ResizeObserver = class extends R {
+      constructor(cb) {
+        super(cb);
+        this.__targets = new Set();
+      }
+      observe(t, o) {
+        this.__targets.add(t);
+        ro.add(this);
+        return super.observe(t, o);
+      }
+      unobserve(t) {
+        this.__targets.delete(t);
+        return super.unobserve(t);
+      }
+      disconnect() {
+        this.__targets.clear();
+        ro.delete(this);
+        return super.disconnect();
+      }
+    };
+    const M = window.MutationObserver;
+    window.MutationObserver = class extends M {
+      constructor(cb) {
+        super(cb);
+        this.__targets = [];
+      }
+      observe(t, o) {
+        this.__targets.push([t, o]);
+        mo.add(this);
+        return super.observe(t, o);
+      }
+      disconnect() {
+        this.__targets = [];
+        mo.delete(this);
+        return super.disconnect();
+      }
+    };
+    let frames = 0;
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (cb) => raf((time) => {
+      frames += 1;
+      cb(time);
+    });
+    window.__live = () => {
+      const col = document.querySelector(".web-inbox-col");
+      const inCol = (n) => !!col && n.isConnected && col.contains(n);
+      return {
+        frames,
+        inboxRO: [...ro].filter((o) => [...o.__targets].some(inCol)).length,
+        inboxMO: [...mo].filter((o) => o.__targets.some(([n]) => inCol(n))).length,
+        pageMO: [...mo].filter((o) => o.__targets.some(([n, opts]) => n === document.documentElement && opts?.subtree)).length,
+        shown: !!col && col.getClientRects().length > 0,
+      };
+    };
+  }
+  /** What is live now, with the frame callbacks run over the next second. */
+  async function liveNow(p) {
+    const a = await p.evaluate(() => window.__live());
+    await sleep(1000);
+    const b = await p.evaluate(() => window.__live());
+    return { ...b, perSecond: b.frames - a.frames };
+  }
+  async function watcherLife() {
+    const c = await newContext({ mode: "light" });
+    await c.addInitScript(countLive);
+    const p = await signIn(c, "watcher-life");
+    const noteUrl = `${ORIGIN}/v/demo-vault/n/${sheetDoc}`;
+    const on = (l) => l.inboxRO >= 1 && l.inboxMO >= 1 && l.pageMO >= 1 && l.perSecond >= 40;
+    const off = (l, base) => l.inboxRO === 0 && l.inboxMO === 0 && l.pageMO === base.pageMO && Math.abs(l.perSecond - base.perSecond) <= 15;
+    const baseOf = async (url, width = 390) => {
+      await p.setViewportSize({ width, height: 844 });
+      await p.goto(url, { waitUntil: "load" });
+      await sleep(5000);
+      return liveNow(p);
+    };
+    const seen = {};
+    // The pages as they are with no watcher ever started on them.
+    const baseNote = await baseOf(noteUrl);
+    const baseHome = await baseOf(`${ORIGIN}/v/demo-vault`);
+    const baseWide = await baseOf(`${ORIGIN}/v/demo-vault/review`, 1280);
+    await p.setViewportSize({ width: 390, height: 844 });
+    // Visible: /review.
+    await p.goto(`${ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
+    await inboxReady(p);
+    await sleep(STILL_MS);
+    seen.visible = await liveNow(p);
+    check("watcher: the Inbox on the screen (/review): one frame loop and its observers", seen.visible.shown && on(seen.visible), JSON.stringify(seen.visible));
+    // Hidden behind a note opened from it, five seconds on.
+    await hit(rowOf(p, SHEET_PAGE).locator(".web-inbox-name"));
+    await p.waitForURL(/\/n\//, { timeout: 15000 });
+    await sleep(5000);
+    seen.hidden = await liveNow(p);
+    check("watcher: hidden behind a note it opened, 5 s on: no frame loop, no observer (as the note loaded fresh)", !seen.hidden.shown && off(seen.hidden, baseNote), JSON.stringify({ hidden: seen.hidden, fresh: baseNote }));
+    // The sheet over that note, then closed by its handle.
+    const openSheet = async () => {
+      await openSidebar(p);
+      await sleep(STILL_MS);
+      await hit(sideRow(p, "Inbox"));
+      await p.locator(".web-inbox-col.is-sheet").waitFor({ timeout: 10000 });
+      await inboxReady(p);
+      await sleep(STILL_MS);
+    };
+    const closeSheet = async () => {
+      await hit(p.locator(".web-inbox-handle"));
+      await p.locator(".web-inbox-col.is-sheet").waitFor({ state: "detached", timeout: 5000 });
+      await sleep(STILL_MS);
+    };
+    await openSheet();
+    seen.sheet = await liveNow(p);
+    check("watcher: the sheet open over a note: one frame loop and its observers", seen.sheet.shown && on(seen.sheet), JSON.stringify(seen.sheet));
+    await closeSheet();
+    await sleep(1000);
+    seen.closed = await liveNow(p);
+    check("watcher: the sheet closed: no frame loop, no observer left", !seen.closed.shown && off(seen.closed, baseNote), JSON.stringify({ closed: seen.closed, fresh: baseNote }));
+    for (let i = 0; i < 20; i++) {
+      await openSheet();
+      await closeSheet();
+    }
+    await sleep(1000);
+    seen.cycled = await liveNow(p);
+    check("watcher: after 20 opens and closes of the sheet: none left", off(seen.cycled, baseNote), JSON.stringify({ cycled: seen.cycled, fresh: baseNote }));
+    // Across 700 px, and on Home.
+    await p.goto(`${ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
+    await inboxReady(p);
+    await sleep(STILL_MS);
+    await p.setViewportSize({ width: 1280, height: 844 });
+    await sleep(2000);
+    seen.wide = await liveNow(p);
+    check("watcher: /review widened to 1280 px (the desktop column): none left", off(seen.wide, baseWide), JSON.stringify({ wide: seen.wide, fresh: baseWide }));
+    await p.setViewportSize({ width: 390, height: 844 });
+    await sleep(STILL_MS + 500);
+    seen.back = await liveNow(p);
+    check("watcher: back to 390 px: one frame loop and its observers again", on(seen.back), JSON.stringify(seen.back));
+    await openSidebar(p);
+    await sleep(STILL_MS);
+    await hit(sideRow(p, "Home"));
+    await p.waitForURL(/\/v\/demo-vault\/?$/, { timeout: 15000 });
+    await sleep(2000);
+    seen.home = await liveNow(p);
+    check("watcher: on Home: none left", off(seen.home, baseHome), JSON.stringify({ home: seen.home, fresh: baseHome }));
+    lifeTable.push({ baseNote, baseHome, baseWide, ...seen });
+    await c.close();
+  }
+
+  // ── 4g. Tab round the sheet: written, busy and toasts (review round 4) ──
+  if (!ONLY) await sheetFocus();
+  /**
+   * The stops Tab must visit in the sheet, worked out by the browser itself: every focusable-looking element of the
+   * sheet, then of the toasts, that takes focus when asked and is in the Tab order. Kept in the page as `__stops`.
+   */
+  function stopsNow(p) {
+    return p.evaluate(() => {
+      const sel = "button, [href], input, select, textarea, [tabindex]";
+      const back = document.activeElement;
+      const take = (root) =>
+        root
+          ? [...root.querySelectorAll(sel)].filter((el) => {
+              if (el.tabIndex < 0) return false;
+              el.focus({ preventScroll: true });
+              return document.activeElement === el;
+            })
+          : [];
+      window.__stops = [...take(document.querySelector(".web-inbox-col.is-sheet")), ...take(document.querySelector(".toast-viewport"))];
+      back?.focus?.({ preventScroll: true });
+      return window.__stops.map((el) => (el.closest(".toast") ? "toast:" : "") + (el.getAttribute("aria-label") || el.textContent.trim().slice(0, 24)));
+    });
+  }
+  /** Tab (or Shift+Tab) `n` times from the first stop: where focus was after each, as indexes into `__stops` (-1: elsewhere). */
+  async function walk(p, n, shift) {
+    await p.evaluate(() => window.__stops[0].focus({ preventScroll: true }));
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      await p.keyboard.press(shift ? "Shift+Tab" : "Tab");
+      out.push(await p.evaluate(() => window.__stops.indexOf(document.activeElement)));
+    }
+    return out;
+  }
+  async function sheetFocus() {
+    // A mouse at 390 px: the sheet as on a phone, and a toast that stays while the pointer rests on it.
+    const c = await newContext({ mode: "light", touch: false });
+    const p = await signIn(c, "sheet-focus");
+    const round = async (label, { toast }) => {
+      if (toast) {
+        const tb = await p.locator(".toast").last().boundingBox();
+        await p.mouse.move(tb.x + 20, tb.y + tb.height / 2);
+      } else {
+        await p.mouse.move(195, 30);
+        await p.waitForFunction(() => !document.querySelector(".toast"), null, { timeout: 15000 });
+      }
+      const names = await stopsNow(p);
+      const n = names.length;
+      const fwd = await walk(p, n, false);
+      const back = await walk(p, n, true);
+      const wantFwd = names.map((_, i) => (i + 1) % n);
+      const wantBack = names.map((_, i) => (n - 1 - i + n) % n);
+      const toastAt = names.findIndex((x) => x.startsWith("toast:"));
+      check(
+        `sheet focus, ${label}: Tab visits all ${n} stops in order and comes back to the first; Shift+Tab the same backwards; never outside, never an inert word${toast ? "; the toast's Dismiss right after the sheet's last stop" : ""}`,
+        JSON.stringify(fwd) === JSON.stringify(wantFwd) && JSON.stringify(back) === JSON.stringify(wantBack) && (toast ? toastAt === n - 1 : toastAt === -1),
+        `${n} stops (${names[n - 2]} | ${names[n - 1]}); Tab ${fwd.join(",")}; Shift+Tab ${back.join(",")}`,
+      );
+      focusTable.push({ label, stops: n, toast });
+    };
+    const fresh = async () => {
+      await freshInbox(p, ORIGIN, "sheet");
+      return recorder(p);
+    };
+    const writeRow = async (which) => {
+      const rows = await rowsNow(p);
+      const writable = rows.filter((r) => r.main && !r.done && /^(File it|Still accurate)$/.test(r.words.at(-1)));
+      const r = which === "first" ? writable[0] : which === "last" ? writable.at(-1) : writable[Math.floor(writable.length / 2)];
+      await p.evaluate((key) => document.querySelector(`.web-inbox-row[data-key="${CSS.escape(key)}"]`).scrollIntoView({ block: "center" }), r.key);
+      await sleep(STILL_MS);
+      await hit(rowOf(p, r.name).getByRole("button", { name: r.words.at(-1), exact: true }));
+      await p.locator(`.web-inbox-row.is-done[data-key="${r.key}"]`).waitFor({ timeout: 5000 });
+      await p.locator(".toast").first().waitFor({ timeout: 5000 });
+      return r;
+    };
+    for (const which of ["first", "last", "middle"]) {
+      await fresh();
+      const r = await writeRow(which);
+      await round(`a written row ${which} (${r.name}), a toast showing`, { toast: true });
+      await round(`a written row ${which} (${r.name}), the toast gone`, { toast: false });
+    }
+    // A row whose write is out: its words are inert until the answer lands.
+    {
+      await freshInbox(p, ORIGIN, "sheet");
+      const pattern = /\/api\/notes\/[^/]+\/property$/;
+      const hold = await holdWrites(p, pattern);
+      const sent = p.waitForRequest((r) => r.method() !== "GET" && pattern.test(new URL(r.url()).pathname), { timeout: 10000 });
+      await hit(rowOf(p, kinds.sortS.name).getByRole("button", { name: "File it", exact: true }));
+      await sent;
+      await p.locator(".web-inbox-row.is-busy").waitFor({ timeout: 5000 });
+      await round(`a row whose write is out (${kinds.sortS.name})`, { toast: false });
+      const answered = p.waitForResponse((r) => r.request().method() !== "GET" && pattern.test(new URL(r.url()).pathname), { timeout: 10000 });
+      hold.release();
+      await answered;
+      await hold.off();
+    }
+    // The review's own steps: the last row marked Still accurate, then Tab from its name and Shift+Tab from Close Inbox.
+    {
+      await fresh();
+      const r = await writeRow("last");
+      const tb = await p.locator(".toast").last().boundingBox();
+      await p.mouse.move(tb.x + 20, tb.y + tb.height / 2);
+      await stopsNow(p);
+      const fromTitle = await p.evaluate((key) => {
+        document.querySelector(`.web-inbox-row[data-key="${CSS.escape(key)}"] .web-inbox-open`).focus();
+        return true;
+      }, r.key);
+      await p.keyboard.press("Tab");
+      const afterTitle = await p.evaluate(() => (document.activeElement?.closest(".toast") ? "the toast's Dismiss" : document.activeElement?.closest(".web-inbox-col.is-sheet") ? "the sheet" : "outside"));
+      await p.keyboard.press("Tab");
+      const afterDismiss = await p.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
+      await p.locator(".web-inbox-handle").focus();
+      await p.keyboard.press("Shift+Tab");
+      const fromClose = await p.evaluate(() => (document.activeElement?.closest(".toast") ? "the toast's Dismiss" : document.activeElement?.getAttribute("aria-label") ?? "outside"));
+      check(
+        "sheet focus, the review's steps: Tab from the written last row's name reaches the toast's Dismiss, Tab again Close Inbox; Shift+Tab from Close Inbox the toast's Dismiss",
+        fromTitle && afterTitle === "the toast's Dismiss" && afterDismiss === "Close Inbox" && fromClose === "the toast's Dismiss",
+        JSON.stringify({ afterTitle, afterDismiss, fromClose }),
+      );
+      await p.mouse.move(195, 30);
+    }
+    await c.close();
+  }
+
+  // ── 4h. The other drawers' focus, against main (review round 4: the shared trap helper changed) ──
+  if (!ONLY && mainServer) await drawersAgainstMain();
+  async function drawersAgainstMain() {
+    const frozen = Date.now();
+    for (const preset of ["serenity", "graphite"]) {
+      const pages = {};
+      const ctxs = {};
+      for (const [who, origin] of [
+        ["branch", ORIGIN],
+        ["main", MAIN_ORIGIN],
+      ]) {
+        ctxs[who] = await newContext({ preset, frozen });
+        pages[who] = await signIn(ctxs[who], `${preset}-${who}-drawers`, origin, who === "branch");
+      }
+      for (const drawer of ["Properties", "Comments", "the sidebar sheet"]) {
+        const got = {};
+        for (const who of ["branch", "main"]) {
+          const p = pages[who];
+          const seq = [];
+          for (const shift of [false, true]) {
+            await p.goto(`${who === "branch" ? ORIGIN : MAIN_ORIGIN}/v/demo-vault/n/${sheetDoc}`, { waitUntil: "load" });
+            await p.locator(".web-topbar .web-sheet-open").first().waitFor({ timeout: 15000 });
+            // The note drawn out (its properties and text): Tab out of the sidebar sheet walks into it.
+            await p.locator(".cm-content").first().waitFor({ timeout: 15000 });
+            await p.evaluate(
+              () =>
+                new Promise((done) => {
+                  let timer = setTimeout(finish, 800);
+                  const mo = new MutationObserver(() => {
+                    clearTimeout(timer);
+                    timer = setTimeout(finish, 800);
+                  });
+                  function finish() {
+                    mo.disconnect();
+                    done();
+                  }
+                  mo.observe(document.body, { subtree: true, childList: true, characterData: true });
+                  setTimeout(finish, 10000);
+                }),
+            );
+            if (drawer === "the sidebar sheet") await openSidebar(p);
+            else {
+              await hit(p.getByRole("button", { name: "More", exact: true }));
+              await hit(p.locator('[role="menu"] [role^="menuitem"]', { hasText: new RegExp(`^\\s*${drawer}\\s*$`) }).first());
+              await p.locator(".web-drawer").waitFor({ timeout: 10000 });
+            }
+            await sleep(800);
+            for (let i = 0; i < 37; i++) {
+              await p.keyboard.press(shift ? "Shift+Tab" : "Tab");
+              seq.push(
+                await p.evaluate(() => {
+                  const a = document.activeElement;
+                  if (!a || a === document.body) return "body";
+                  const where = a.closest(".web-drawer") ? "drawer" : a.closest(".web-sidebar") ? "sidebar" : a.closest(".web-topbar") ? "topbar" : "page";
+                  // An editable area by its class: its text is CodeMirror's of the moment (the frontmatter drawn as
+                  // the Properties row, or as its source once focus moves into it), a race in either build.
+                  if (a.isContentEditable) return `${where}:${a.tagName}.${a.classList[0] ?? ""}`;
+                  return `${where}:${a.tagName}:${(a.getAttribute("aria-label") || a.textContent || "").trim().replace(/\s+/g, " ").slice(0, 28)}`;
+                }),
+              );
+            }
+          }
+          got[who] = seq;
+        }
+        const diff = got.branch.findIndex((x, i) => x !== got.main[i]);
+        check(`${preset} at 390: ${drawer}, 37 Tabs and 37 Shift+Tabs land where main's do`, diff === -1 && got.branch.length === 74, diff === -1 ? `${new Set(got.branch).size} distinct stops` : `#${diff}: branch ${got.branch[diff]} | main ${got.main[diff]}`);
+      }
+      await ctxs.branch.close();
+      await ctxs.main.close();
     }
   }
 
@@ -2380,6 +2785,8 @@ try {
       copyFileSync(join(SHOTS, f), join(proof, f));
   }
   for (const m of Object.keys(lowest)) console.log(`lowest contrast, ${m}: text ${lowest[m].text.toFixed(2)}:1, icons ${lowest[m].icon.toFixed(2)}:1, handle ${lowest[m].handle.toFixed(2)}:1`);
+  console.log(`timed replays run again: ${reruns.length}${reruns.length ? ` (${reruns.join("; ")})` : ""}`);
+  writeFileSync(join(SHOTS, "round4.json"), JSON.stringify({ lifeTable, focusTable }, null, 1));
   check("no page or console errors, no layout problems", problems.length === 0, problems.join(" | "));
   if (fails) exitCode = 1;
 } catch (e) {
