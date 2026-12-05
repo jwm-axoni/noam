@@ -98,7 +98,9 @@ function check(name, ok, detail = "") {
  * WEB_E2E_ONLY (while iterating, and for the mutation runs): the rows are read, then only these, comma separated:
  * `class` (slow writes), `reread`, `slow` (another tab), `under` (what is under the finger), `busy` (a busy row's
  * contrast), `life` (the watcher only while the Inbox is on the screen), `focus` (Tab round the sheet), `drawers` (the
- * other drawers' Tab, against main); `1` runs the first three.
+ * other drawers' Tab, against main); `1` runs the first three. Inside `under`: WEB_E2E_UNDER names the sources to run
+ * (`search,toast,…`), WEB_E2E_UNDER_AT the press times in ms for all of them (`380,395`) and WEB_E2E_UNDER_REPEAT how
+ * many times each time is replayed (round 5's 60 Search-close replays).
  */
 const ONLY = process.env.WEB_E2E_ONLY ? new Set(process.env.WEB_E2E_ONLY === "1" ? ["class", "reread", "slow"] : process.env.WEB_E2E_ONLY.split(",")) : null;
 class OnlyDone extends Error {}
@@ -422,6 +424,8 @@ async function recorder(page) {
   );
   return t;
 }
+/** The page a write request goes to (`/api/notes/<id>/…`), or null. */
+const docOfRequest = (req) => /\/api\/notes\/([^/]+)\//.exec(new URL(req.url()).pathname)?.[1] ?? null;
 /** Until nothing is out and three frame pairs pass with nothing new sent. */
 async function settle(page, t) {
   for (let calm = 0, i = 0; calm < 3 && i < 150; i++) {
@@ -785,25 +789,54 @@ try {
   /** Whether a replay wrote nothing it may not have: at most `max` writes, every one to the page `doc`. */
   const wroteNothingWrong = (r, { max, doc }) => r.writes.length <= max && r.docs.every((d) => d === doc);
   {
-    // Review round 4's case, fed to the helper: asked 450, the page saw 510 and it wrote one page, the wrong one; a
-    // second attempt would have pressed at 455 and written the right one. The helper must return the first.
+    // The helper, fed attempts it must not put aside. Each fixture isolates one rule: a validator blind to that rule
+    // would put its first attempt aside (seen on the other side of 400 than asked, so a rerun is due) and accept the
+    // clean second, and its case would pass; the real one returns the first and the case fails (review round 5).
     const aimed = "aimed-page";
-    const attempts = [
-      { gap: 510, writes: ["PUT /api/notes/<id>/property"], docs: ["the-next-page"] },
-      { gap: 455, writes: ["PUT /api/notes/<id>/property"], docs: [aimed] },
-    ];
-    let tries = 0;
-    const got = await timed(async () => attempts[tries++], [450], () => ({ max: 1, doc: aimed }));
-    const caseOk = got.writes.length === 1 && got.docs.every((d) => d === aimed);
-    check("the retry helper: an attempt that wrote to the wrong row (asked 450, seen 510) is returned, not run again, and its case fails", got === attempts[0] && tries === 1 && !caseOk, JSON.stringify({ tries, caseOk }));
-    // An extra write fails the same way, and only a press seen on the other side of 400 that wrote nothing wrong is run again.
-    tries = 0;
-    const extra = [{ gap: 350, writes: ["PUT a"], docs: [aimed] }, { gap: 352, writes: [], docs: [] }];
-    const got2 = await timed(async () => extra[tries++], [350], () => ({ max: 0, doc: aimed }));
-    tries = 0;
-    const side = [{ gap: 404, writes: [], docs: [] }, { gap: 351, writes: [], docs: [] }];
-    const got3 = await timed(async () => side[tries++], [350], (x) => ({ max: x.gap >= 400 ? 1 : 0, doc: aimed }));
-    check("…a write where none may be (asked 350) is returned at once; a clean press seen at 404, asked 350, is run again once", got2 === extra[0] && got3 === side[1] && tries === 2, JSON.stringify({ tries }));
+    // One write is allowed at a press seen at 405, to the aimed page: the case is right only for that page.
+    const allowed = (x) => ({ max: x.gap >= 400 ? 1 : 0, doc: aimed });
+    const caseOk = (r) => r.writes.length === (r.gap >= 400 ? 1 : 0) && r.docs.every((d) => d === aimed);
+    const run = async (attempts, asked) => {
+      let tries = 0;
+      const got = await timed(async () => attempts[tries++], [asked], allowed);
+      return { got, tries, first: got === attempts[0], caseOk: caseOk(got) };
+    };
+    // Identity: asked 350, seen 405, exactly one write (allowed there) but to another page.
+    const identity = await run(
+      [
+        { gap: 405, writes: ["PUT /api/notes/<id>/property"], docs: ["the-next-page"] },
+        { gap: 352, writes: [], docs: [] },
+      ],
+      350,
+    );
+    check("the retry helper, identity: one write seen at 405 (asked 350) to another page is returned, not put aside, and its case fails", identity.first && identity.tries === 1 && !identity.caseOk, JSON.stringify({ tries: identity.tries, caseOk: identity.caseOk }));
+    // Count: asked 350, seen 405, two writes, both to the aimed page, where one is allowed.
+    const count = await run(
+      [
+        { gap: 405, writes: ["PUT /api/notes/<id>/property", "PUT /api/notes/<id>/property"], docs: [aimed, aimed] },
+        { gap: 352, writes: [], docs: [] },
+      ],
+      350,
+    );
+    check("the retry helper, count: two writes seen at 405 (asked 350), where one is allowed, are returned, not put aside, and the case fails", count.first && count.tries === 1 && !count.caseOk, JSON.stringify({ tries: count.tries, caseOk: count.caseOk }));
+    // Setup: asked 350, seen 405, the replay wrote nothing, but its setup press wrote another page.
+    const setupWrite = await run(
+      [
+        { gap: 405, writes: [], docs: [], setupOk: false },
+        { gap: 352, writes: [], docs: [], setupOk: true },
+      ],
+      350,
+    );
+    check("the retry helper, setup: an attempt whose setup press wrote another page (seen 405, asked 350) is returned, not put aside", setupWrite.first && setupWrite.tries === 1, JSON.stringify({ tries: setupWrite.tries }));
+    // A clean press on the other side of 400 is run again, once.
+    const side = await run(
+      [
+        { gap: 404, writes: [], docs: [] },
+        { gap: 351, writes: [], docs: [] },
+      ],
+      350,
+    );
+    check("…a press seen at 404 (asked 350) that wrote nothing is run again once, and the second kept", !side.first && side.tries === 2 && side.caseOk, JSON.stringify({ tries: side.tries }));
     reruns.length = 0;
   }
   if (ONLY) {
@@ -1316,6 +1349,8 @@ try {
     const sent = p.waitForRequest((r) => r.method() !== "GET" && pattern.test(new URL(r.url()).pathname), { timeout: 10000 });
     await w.act(rowOf(p, plan0.r.name));
     await sent;
+    // The held write: one, to its own row (checked by the case as `held`).
+    const held = [...t.docs];
     let rows = await rowsNow(p);
     const busy = find(rows, plan0.r.key);
     const closedSpot = find(rows, plan0.below.key).main;
@@ -1324,7 +1359,7 @@ try {
     await frames(p);
     rows = await rowsNow(p);
     const busyAfter = find(rows, plan0.r.key);
-    const triedSent = t.writes.length - 1;
+    const triedSent = t.writes.length - held.length;
     const nb = find(rows, plan0.nb.key);
     if (!reviewer) await press(p, nb.trigger.x, nb.trigger.y, 0, true);
     if (!reviewer) await rowOf(p, nb.name).locator(".web-inbox-choices").waitFor({ timeout: 5000 });
@@ -1375,7 +1410,7 @@ try {
       return !n || n.top !== r.top || n.height !== r.height;
     });
     await hold.off();
-    return { plan: plan0, busyBefore: busy, busyAfter, triedSent, writes: t.writes.slice(1), docs: t.docs.slice(1), gaps, presses, pre, moved: moved.map((r) => r.name), below: plan0.below, rows: after };
+    return { plan: plan0, held, setupOk: JSON.stringify(held) === JSON.stringify([plan0.r.doc]), busyBefore: busy, busyAfter, triedSent, writes: t.writes.slice(held.length), docs: t.docs.slice(held.length), gaps, presses, pre, moved: moved.map((r) => r.name), below: plan0.below, rows: after };
   }
 
   /**
@@ -1390,7 +1425,8 @@ try {
     let r;
     for (let i = 0; i < 3; i++) {
       r = await replay();
-      if (r.missing || !wroteNothingWrong(r, allowed(r))) return r;
+      // A setup press that wrote anything but its own page is never put aside either (review round 5).
+      if (r.missing || r.setupOk === false || !wroteNothingWrong(r, allowed(r))) return r;
       const gaps = r.gaps ?? [r.gap];
       if (gaps.every((g, j) => g < 400 === asked[j] < 400)) return r;
       if (i === 2) return r;
@@ -1412,6 +1448,7 @@ try {
           const id = `${surface}: ${label} held, its row tried again, a row two away opened, the answer let through, then presses on ${{ a: "where its write was", b: "the row below's write word", c: "the row above's write word" }[aim]} at 50/100/200/350 ms`;
           check(`${id}: the gesture found its target`, !r.missing, r.missing ?? "");
           if (r.missing) continue;
+          check(`${id}: …the held write was one, to its own row (${r.plan.r.name})`, JSON.stringify(r.held) === JSON.stringify([r.plan.r.doc]), JSON.stringify(r.held));
           check(`${id}: …while the write was out, its row's words did nothing (no new open row, nothing sent), and it showed it was busy`, r.triedSent === 0 && r.busyAfter.busy && r.busyAfter.open === opensOnRow && !r.busyAfter.done, JSON.stringify({ sent: r.triedSent, busy: r.busyAfter.busy, open: r.busyAfter.open }));
           check(`${id}: …the answer moved no row (every row's box is the same)`, r.moved.length === 0, r.moved.join(", "));
           check(`${id}: …the presses, seen ${r.gaps.join("/")} ms after the row turned done, sent nothing`, r.writes.length === 0 && r.gaps.length === 4 && r.gaps.every((g, i) => g >= [50, 100, 200, 350][i] - 5 && g < 400), `${r.writes.join(", ") || "no writes"}; under: ${r.presses.map((x) => x.word ?? "-").join("/")}`);
@@ -1424,6 +1461,7 @@ try {
           const id = `${surface}: ${label} held, a row two away opened and closed, the answer let through, then the row below's write word at ${ms} ms`;
           check(`${id}: the gesture found its target`, !r.missing, r.missing ?? "");
           if (r.missing) continue;
+          check(`${id}: …the held write was one, to its own row (${r.plan.r.name})`, JSON.stringify(r.held) === JSON.stringify([r.plan.r.doc]), JSON.stringify(r.held));
           check(`${id}: …while the write was out, its row's words did nothing and it showed it was busy`, r.triedSent === 0 && r.busyAfter.busy && r.busyAfter.open === opensOnRow && !r.busyAfter.done, JSON.stringify({ sent: r.triedSent, busy: r.busyAfter.busy, open: r.busyAfter.open }));
           check(`${id}: …the answer moved no row`, r.moved.length === 0, r.moved.join(", "));
           const word = r.presses[0];
@@ -1446,6 +1484,7 @@ try {
             const id = `${surface}: the review's steps: ${label} held, its row's trigger pressed, the answer let through, then the spot below it at ${ms} ms`;
             check(`${id}: the gesture found its target`, !r.missing, r.missing ?? "");
             if (r.missing) continue;
+            check(`${id}: …the held write was one, to its own row (${r.plan.r.name})`, JSON.stringify(r.held) === JSON.stringify([r.plan.r.doc]), JSON.stringify(r.held));
             const post = r.presses[0];
             const same = r.pre.key === post.key && r.pre.word === post.word;
             const acts = same || r.gaps[0] >= 400;
@@ -1511,6 +1550,8 @@ try {
     const trig = rows.find((r) => r.key === trigger.key);
     await press(p, trig.main.x, trig.main.y, 0, true);
     await intercepted;
+    // The Still accurate that set off the re-read: one write, to its own row.
+    const setup = [...t.docs];
     await sleep(STILL_MS);
     rows = await rowsNow(p);
     const aim = rows.find((r) => r.key === aimRow.key).main;
@@ -1532,7 +1573,7 @@ try {
     await settle(p, t);
     const gap = Math.round(await p.evaluate(() => window.__downs[0] - window.__movedAt));
     await p.unroute(re, handler);
-    return { aimRow, there, gap, writes: t.writes.slice(1), docs: t.docs.slice(1), first: t.writes.length };
+    return { aimRow, there, gap, writes: t.writes.slice(setup.length), docs: t.docs.slice(setup.length), setup, triggerDoc: trigger.doc, setupOk: JSON.stringify(setup) === JSON.stringify([trigger.doc]) };
   }
 
   async function rereadCases() {
@@ -1545,7 +1586,7 @@ try {
           const id = `${surface}: a re-read ${change === "removed" ? "takes out a page above" : "puts a new page above"} the finger, then Still accurate on ${r.aimRow?.name ?? "?"} pressed at ${at} ms`;
           check(`${id}: the gesture found its target`, !r.missing, r.missing ?? "");
           if (r.missing) continue;
-          check(`${id}: …the page sent the Still accurate that set off the re-read`, r.first >= 1);
+          check(`${id}: …the Still accurate that set off the re-read went to its own row, once`, JSON.stringify(r.setup) === JSON.stringify([r.triggerDoc]), JSON.stringify({ setup: r.setup, trigger: r.triggerDoc }));
           // The point of the case: when the press began, another page's write word was under the finger.
           check(`${id}: …the press, seen ${r.gap} ms after the rows changed, landed on another page's write word`, r.there.writes && r.there.key !== `r:${r.aimRow.doc}`, JSON.stringify(r.there));
           const meant = at >= 400 ? 1 : 0;
@@ -1599,7 +1640,7 @@ try {
       const hold = await holdWrites(p, pattern);
       const sentReq = p.waitForRequest((r) => r.method() !== "GET" && pattern.test(new URL(r.url()).pathname), { timeout: 10000 });
       await w.act(rowOf(p, name));
-      await sentReq;
+      const heldDoc = docOfRequest(await sentReq);
       await hit(p.locator('.web-inbox-col [role="tab"]', { hasText: to }));
       const listsIt = await p.evaluate((n) => [...document.querySelectorAll(".web-inbox-col .web-inbox-name")].some((x) => x.textContent === n), name);
       hold.release();
@@ -1617,7 +1658,7 @@ try {
       }, to);
       check(
         `${label} in ${from}, answered after a switch to ${to}${includes ? ", which lists that page too" : ""}: no done row there, its rows as many as its count`,
-        after.selected === "true" && after.done.length === 0 && after.rows === after.count && listsIt === includes,
+        after.selected === "true" && after.done.length === 0 && after.rows === after.count && listsIt === includes && heldDoc === docByName.get(name),
         JSON.stringify({ ...after, listsIt }),
       );
       await hold.off();
@@ -1725,13 +1766,40 @@ try {
     if (!inPublish || top.key) return { missing: `Publish under the toast's Dismiss (${JSON.stringify({ P, pb, top })})` };
     return { spot: P, name: r.name };
   }
-  /** Files the first row with a File it above the toast area, so a toast comes up; until `n` toasts are up. */
+  /**
+   * Files the first row with a File it above the toast area, so a toast comes up; until `n` toasts are up. Returns the
+   * page it aimed at (its write is checked against it), or null.
+   */
   async function raiseToast(p, n = 1) {
     const [s] = await writeSpots(p, { words: ["File it"], maxY: (p.viewportSize()?.height ?? 844) - 90 });
-    if (!s) return false;
+    if (!s) return null;
+    const aimed = (await under(p, s)).key?.slice(2) ?? null;
     await press(p, s.x, s.y, 0, await isTouch(p));
     await p.waitForFunction((k) => document.querySelectorAll(".toast").length >= k, n, { timeout: 5000 });
-    return true;
+    return aimed;
+  }
+
+  /** A white box over a File it, there until the change takes it away. */
+  async function overlaySetup(p) {
+    const [s] = await writeSpots(p, { words: ["File it"] });
+    if (!s) return { missing: "a File it in view" };
+    await p.evaluate((s) => {
+      const d = Object.assign(document.createElement("div"), { className: "probe-overlay" });
+      d.style.cssText = `position:fixed;left:${s.x - 60}px;top:${s.y - 30}px;width:120px;height:60px;z-index:9999;background:#fff;border:1px solid #888`;
+      document.body.append(d);
+    }, s);
+    await sleep(STILL_MS);
+    return { spots: [s], how: "exposed", change: () => p.evaluate(() => document.querySelector(".probe-overlay").remove()) };
+  }
+  /** The Search window over the list, there until the change closes it with Escape. */
+  async function searchSetup(p) {
+    const spots = await writeSpots(p);
+    await p.keyboard.press(process.platform === "darwin" ? "Meta+K" : "Control+K");
+    await sleep(STILL_MS + 200);
+    const covered = [];
+    for (const s of spots) if (!(await under(p, s)).writes) covered.push(s);
+    if (!covered.length) return { missing: "a write word under the Search window" };
+    return { spots: [covered[0]], how: "exposed", change: () => p.keyboard.press("Escape") };
   }
 
   function underSources() {
@@ -1830,17 +1898,14 @@ try {
       key: "overlay",
       id: "an overlay over a File it is taken away (any menu, window or layer)",
       modes: ["light touch", "light mouse"],
-      setup: async (p) => {
-        const [s] = await writeSpots(p, { words: ["File it"] });
-        if (!s) return { missing: "a File it in view" };
-        await p.evaluate((s) => {
-          const d = Object.assign(document.createElement("div"), { className: "probe-overlay" });
-          d.style.cssText = `position:fixed;left:${s.x - 60}px;top:${s.y - 30}px;width:120px;height:60px;z-index:9999;background:#fff;border:1px solid #888`;
-          document.body.append(d);
-        }, s);
-        await sleep(STILL_MS);
-        return { spots: [s], how: "exposed", change: () => p.evaluate(() => document.querySelector(".probe-overlay").remove()) };
-      },
+      setup: overlaySetup,
+    },
+    {
+      key: "overlay-busy",
+      id: "an overlay over a File it is taken away, then a press with the page busy for 30 ms as it begins (its handler runs late)",
+      block: 30,
+      at: { all: [380, 450] },
+      setup: overlaySetup,
     },
     {
       key: "sidebar",
@@ -1860,15 +1925,15 @@ try {
       key: "search",
       id: "the Search window over the list closes (Ctrl/Cmd K, then Escape)",
       surfaces: ["list"],
-      setup: async (p) => {
-        const spots = await writeSpots(p);
-        await p.keyboard.press(process.platform === "darwin" ? "Meta+K" : "Control+K");
-        await sleep(STILL_MS + 200);
-        const covered = [];
-        for (const s of spots) if (!(await under(p, s)).writes) covered.push(s);
-        if (!covered.length) return { missing: "a write word under the Search window" };
-        return { spots: [covered[0]], how: "exposed", change: () => p.keyboard.press("Escape") };
-      },
+      setup: searchSetup,
+    },
+    {
+      key: "search-busy",
+      id: "the Search window over the list closes, then a press with the page busy for 30 ms as it begins (finding 1: its handler runs past 400 ms)",
+      surfaces: ["list"],
+      block: 30,
+      at: { all: [380, 450] },
+      setup: searchSetup,
     },
     {
       key: "toast",
@@ -1877,9 +1942,10 @@ try {
       at: { all: [0, 150, 350, 450] },
       size: [390, 560],
       setup: async (p) => {
-        if (!(await raiseToast(p))) return { missing: "a File it to raise a toast" };
+        const filed = await raiseToast(p);
+        if (!filed) return { missing: "a File it to raise a toast" };
         const r = await publishUnderDismiss(p);
-        return r.missing ? r : { spots: [r.spot], how: "exposed", change: async () => {} };
+        return r.missing ? r : { spots: [r.spot], how: "exposed", change: async () => {}, setupDocs: [filed] };
       },
     },
     {
@@ -1888,11 +1954,13 @@ try {
       at: { all: [0, 350, 450] },
       size: [390, 560],
       setup: async (p) => {
-        if (!(await raiseToast(p))) return { missing: "a File it to raise a toast" };
+        const first = await raiseToast(p);
+        if (!first) return { missing: "a File it to raise a toast" };
         await sleep(1200);
-        if (!(await raiseToast(p, 2))) return { missing: "a second File it" };
+        const second = await raiseToast(p, 2);
+        if (!second) return { missing: "a second File it" };
         const r = await publishUnderDismiss(p);
-        return r.missing ? r : { spots: [r.spot], how: "exposed", change: async () => {} };
+        return r.missing ? r : { spots: [r.spot], how: "exposed", change: async () => {}, setupDocs: [first, second] };
       },
     },
     {
@@ -1901,9 +1969,10 @@ try {
       at: { all: [0, 150, 350, 450] },
       size: [390, 560],
       setup: async (p, { touch }) => {
-        if (!(await raiseToast(p))) return { missing: "a File it to raise a toast" };
+        const filed = await raiseToast(p);
+        if (!filed) return { missing: "a File it to raise a toast" };
         const r = await publishUnderDismiss(p);
-        return r.missing ? r : { spots: [r.spot], how: "exposed", change: () => press(p, r.spot.x, r.spot.y, 0, touch) };
+        return r.missing ? r : { spots: [r.spot], how: "exposed", change: () => press(p, r.spot.x, r.spot.y, 0, touch), setupDocs: [filed] };
       },
     },
     ];
@@ -1923,6 +1992,8 @@ try {
     if (!s.spots?.length) return { missing: "a write word in view" };
     await sleep(STILL_MS);
     const before = t.writes.length;
+    // The setup's own writes (a toast's File it) went to the pages it aimed at, one each.
+    const setupWrong = JSON.stringify(t.docs.slice(0, before)) !== JSON.stringify(s.setupDocs ?? []);
     await armChange(p, s.how, s.spots[0]);
     await s.change();
     await p.waitForFunction(() => window.__changedAt !== null, null, { polling: "raf", timeout: 15000 });
@@ -1936,13 +2007,30 @@ try {
         break;
       }
     }
+    // A busy page: the main thread held `block` ms as soon as the press begins, so its handlers run that much later
+    // (the window's capture listener runs before the app's; the document's after it notes when they could run).
+    if (src.block) {
+      await p.evaluate((ms) => {
+        window.__handledAt = null;
+        addEventListener(
+          "pointerdown",
+          () => {
+            const from = performance.now();
+            while (performance.now() - from < ms);
+          },
+          { capture: true, once: true },
+        );
+        document.addEventListener("pointerdown", () => (window.__handledAt = performance.now()), { capture: true, once: true });
+      }, src.block);
+    }
     const lag = await p.evaluate(() => performance.now() - window.__changedAt);
     if (at > 0) await sleep(Math.max(0, at - lag));
     const there = await under(p, spot);
     await press(p, spot.x, spot.y, 0, touch);
     await settle(p, t);
     const gap = Math.round(await p.evaluate(() => window.__downs.at(-1) - window.__changedAt));
-    return { writes: t.writes.slice(before), docs: t.docs.slice(before), gap, there, spot };
+    const handled = src.block ? Math.round(await p.evaluate(() => window.__handledAt - window.__changedAt)) : null;
+    return { writes: t.writes.slice(before), docs: t.docs.slice(before), gap, handled, there, spot, setupWrong, setupOk: !setupWrong, setupDocs: t.docs.slice(0, before) };
   }
 
   /** The page a replay's press aimed at: the row under the finger (a desktop row by its name). */
@@ -1968,7 +2056,8 @@ try {
         const { touch } = modeOf(m);
         for (const surface of src.surfaces ?? ["list", "sheet"]) {
           const p = await pageFor(m, surface);
-          for (const at of src.at?.[m] ?? src.at?.all ?? [45, 350, 450]) {
+          const ats = process.env.WEB_E2E_UNDER_AT ? process.env.WEB_E2E_UNDER_AT.split(",").map(Number) : (src.at?.[m] ?? src.at?.all ?? [45, 350, 450]);
+          for (const at of ats.flatMap((a) => Array(Number(process.env.WEB_E2E_UNDER_REPEAT || 1)).fill(a))) {
             const asked = at === 0 ? "as soon as it showed" : `at ${at} ms`;
             const id = `${m}, ${surface}: ${src.id}, then a press ${asked}`;
             const expect = (r) => (src.actsAlways ? 1 : r.gap >= 400 && r.there?.writes ? 1 : 0);
@@ -1976,6 +2065,9 @@ try {
             check(`${id}: the gesture found its target`, !r.missing, r.missing ?? "");
             if (r.missing) continue;
             if (!src.actsAlways) check(`${id}: …a write word was under the finger when it pressed`, r.there.writes, JSON.stringify(r.there));
+            check(`${id}: …the setup's own writes went to the pages they aimed at`, !r.setupWrong, JSON.stringify(r.setupDocs));
+            if (src.block && at < 400) check(`${id}: …the press began ${r.gap} ms after the change and its handler ran at ${r.handled} ms, past 400`, r.gap < 400 && r.handled >= 400, `${r.gap} / ${r.handled} ms`);
+            if (src.block && at >= 400) check(`${id}: …the press began ${r.gap} ms after the change and its handler ran at ${r.handled} ms`, r.handled > r.gap + 20, `${r.gap} / ${r.handled} ms`);
             const want = expect(r);
             const ok = r.writes.length === want && r.docs.every((d) => d === aimedOf(r));
             check(
@@ -1983,7 +2075,7 @@ try {
               ok && (at === 0 || at >= 400 ? true : r.gap < 400) && (at >= 400 ? r.gap >= 400 : true),
               `${r.writes.join(", ") || "no writes"}; under ${r.there.word ?? "-"} on ${r.there.key ?? "-"}`,
             );
-            underTable.push({ mode: m, surface, id: src.id, asked: at, gap: r.gap, writes: r.writes.length, under: r.there.word ?? null });
+            underTable.push({ mode: m, surface, id: src.id, asked: at, gap: r.gap, handled: r.handled, writes: r.writes.length, under: r.there.word ?? null });
           }
         }
       }
@@ -2097,7 +2189,7 @@ try {
         const hold = await holdWrites(p, pattern);
         const sent = p.waitForRequest((r) => r.method() !== "GET" && pattern.test(new URL(r.url()).pathname), { timeout: 10000 });
         await hit(rowOf(p, kinds.sortS.name).getByRole("button", { name: "File it", exact: true }));
-        await sent;
+        check(`${mode}, ${surface}: the held File it is ${kinds.sortS.name}'s`, docOfRequest(await sent) === docByName.get(kinds.sortS.name));
         await p.locator(".web-inbox-row.is-busy").waitFor({ timeout: 5000 });
         await p.mouse.move(-5, -5);
         await sleep(300);
@@ -2331,9 +2423,11 @@ try {
       );
       focusTable.push({ label, stops: n, toast });
     };
+    let rec = null;
     const fresh = async () => {
       await freshInbox(p, ORIGIN, "sheet");
-      return recorder(p);
+      rec = await recorder(p);
+      return rec;
     };
     const writeRow = async (which) => {
       const rows = await rowsNow(p);
@@ -2341,9 +2435,12 @@ try {
       const r = which === "first" ? writable[0] : which === "last" ? writable.at(-1) : writable[Math.floor(writable.length / 2)];
       await p.evaluate((key) => document.querySelector(`.web-inbox-row[data-key="${CSS.escape(key)}"]`).scrollIntoView({ block: "center" }), r.key);
       await sleep(STILL_MS);
+      const n = rec.docs.length;
       await hit(rowOf(p, r.name).getByRole("button", { name: r.words.at(-1), exact: true }));
       await p.locator(`.web-inbox-row.is-done[data-key="${r.key}"]`).waitFor({ timeout: 5000 });
       await p.locator(".toast").first().waitFor({ timeout: 5000 });
+      await settle(p, rec);
+      check(`sheet focus: the ${which} row's ${r.words.at(-1)} went to ${r.name}, once`, JSON.stringify(rec.docs.slice(n)) === JSON.stringify([r.doc]), JSON.stringify(rec.docs.slice(n)));
       return r;
     };
     for (const which of ["first", "last", "middle"]) {
@@ -2359,7 +2456,7 @@ try {
       const hold = await holdWrites(p, pattern);
       const sent = p.waitForRequest((r) => r.method() !== "GET" && pattern.test(new URL(r.url()).pathname), { timeout: 10000 });
       await hit(rowOf(p, kinds.sortS.name).getByRole("button", { name: "File it", exact: true }));
-      await sent;
+      check(`sheet focus: the held File it is ${kinds.sortS.name}'s`, docOfRequest(await sent) === docByName.get(kinds.sortS.name));
       await p.locator(".web-inbox-row.is-busy").waitFor({ timeout: 5000 });
       await round(`a row whose write is out (${kinds.sortS.name})`, { toast: false });
       const answered = p.waitForResponse((r) => r.request().method() !== "GET" && pattern.test(new URL(r.url()).pathname), { timeout: 10000 });
@@ -2573,7 +2670,7 @@ try {
           await hit(p.locator(".toast .toast-close").first());
           await t.waitFor({ state: "detached", timeout: 5000 });
         }
-        check(`${tag}: ${label} sends what main's menu pick or File it sends, and says what it says`, said.branch === said.main && /^PUT \/api\/notes\/[^/]+\/property \{"key":"type"/.test(said.branch), `${said.branch} | main: ${said.main}`);
+        check(`${tag}: ${label} sends what main's menu pick or File it sends, to that row's page, and says what it says`, said.branch === said.main && /^PUT \/api\/notes\/[^/]+\/property \{"key":"type"/.test(said.branch) && said.branch.startsWith(`PUT /api/notes/${docByName.get(label === "File it" ? sortName : bareName)}/`), `${said.branch} | main: ${said.main}`);
       }
       await ctxs.branch.close();
       await ctxs.main.close();
@@ -2603,9 +2700,15 @@ try {
   const live = await newContext({ mode: "light" });
   const lp = await signIn(live, "writes");
   const sent = [];
+  /** The page of each write in `sent`, so every real write is checked against the row it was made on. */
+  const sentDocs = [];
+  const onlyTo = (name) => sentDocs.length === 1 && sentDocs[0] === docByName.get(name);
   lp.on("request", (r) => {
     const u = new URL(r.url());
-    if (r.method() !== "GET" && /\/api\/notes\/[^/]+\/(property|inbox|review|approvals)$/.test(u.pathname)) sent.push(`${r.method()} ${u.pathname.replace(/[0-9a-f-]{36}/g, "<id>")} ${r.postData() ?? ""}`);
+    if (r.method() !== "GET" && /\/api\/notes\/[^/]+\/(property|inbox|review|approvals)$/.test(u.pathname)) {
+      sent.push(`${r.method()} ${u.pathname.replace(/[0-9a-f-]{36}/g, "<id>")} ${r.postData() ?? ""}`);
+      sentDocs.push(docOfRequest(r));
+    }
   });
   const typeOf = async (n) => (await one(`SELECT ni.content FROM notes n JOIN note_index ni ON ni.doc_id = n.id WHERE n.vault_id = $1 AND n.rel_path LIKE $2`, [vault.id, `%/${n}.md`]))?.content.match(/^type:\s*(.+)$/m)?.[1]?.trim() ?? null;
   const untilType = async (n, want) => {
@@ -2634,7 +2737,7 @@ try {
   await center(lp, fileName);
   await rowOf(lp, fileName).getByRole("button", { name: "File it", exact: true }).tap();
   check("File it, in the sheet: the toast shows over the sheet, and its Dismiss is what a tap there reaches", await toastOk(lp, /^Filed “/), "");
-  check("…it sent one PUT of the type", sent.length === 1 && sent[0].includes(`"key":"type"`) && sent[0].includes(JSON.stringify(suggested)), sent.join(", "));
+  check("…it sent one PUT of the type, to that row's page", sent.length === 1 && onlyTo(fileName) && sent[0].includes(`"key":"type"`) && sent[0].includes(JSON.stringify(suggested)), sent.join(", "));
   const done = await rowOf(lp, fileName).evaluate((li) => ({ cls: li.className, reason: li.querySelector(".web-inbox-reason").textContent, inert: li.querySelector(".web-inbox-hand")?.inert, h: li.getBoundingClientRect().height }));
   check("…the row stays where it was, at its height, done: “Filed under …”, nothing on it to tap", /is-done/.test(done.cls) && /^Filed under /.test(done.reason) && done.inert === true && Math.abs(done.h - heightBefore) < 1, JSON.stringify(done));
   check("…and the page has its type in the database", await untilType(fileName, suggested));
@@ -2649,10 +2752,11 @@ try {
   await pickBtn.tap();
   const tallOpen = (await rowOf(lp, chooseName).boundingBox()).height;
   sent.length = 0;
+  sentDocs.length = 0;
   await sleep(STILL_MS);
   await rowOf(lp, chooseName).getByRole("button", { name: `File as ${pickType}` }).tap();
   check("Choose type, a chip, then its confirm: one PUT of that type", await toastOk(lp, /^Filed “/), "");
-  check("…the request", sent.length === 1 && sent[0].includes(`"key":"type"`), sent.join(", "));
+  check("…the request, to that row's page", sent.length === 1 && onlyTo(chooseName) && sent[0].includes(`"key":"type"`), sent.join(", "));
   check("…the row stays open and done, at the height it had, so nothing under the finger moved", Math.abs((await rowOf(lp, chooseName).boundingBox()).height - tallOpen) < 1);
   check("…and the database has it", await untilType(chooseName, pickType.toLowerCase()) || (await untilType(chooseName, pickType)));
   // Leave without a type.
@@ -2662,9 +2766,10 @@ try {
   await rowOf(lp, leaveName).getByRole("button", { name: /^(Choose type|Change)$/ }).tap();
   await rowOf(lp, leaveName).getByRole("button", { name: "Leave without a type" }).tap();
   sent.length = 0;
+  sentDocs.length = 0;
   await sleep(STILL_MS);
   await rowOf(lp, leaveName).getByRole("button", { name: "Leave it without a type" }).tap();
-  check("Leave without a type, then its confirm: one PUT to this person's Inbox", (await toastOk(lp, /^Left “/)) && sent.length === 1 && /\/inbox \{"dismissed":true\}/.test(sent[0]), sent.join(", "));
+  check("Leave without a type, then its confirm: one PUT to this person's Inbox", (await toastOk(lp, /^Left “/)) && sent.length === 1 && onlyTo(leaveName) && /\/inbox \{"dismissed":true\}/.test(sent[0]), sent.join(", "));
   // Snooze 14 days, Still accurate.
   const checks = feed.items.filter((i) => !i.request && i.state !== "in_review").map((i) => i.relPath.split("/").pop().replace(/\.md$/, ""));
   await lp.locator('.web-inbox-col [role="tab"]', { hasText: "To approve" }).tap();
@@ -2673,14 +2778,16 @@ try {
   await rowOf(lp, checks[0]).getByRole("button", { name: "Snooze" }).tap();
   await rowOf(lp, checks[0]).getByRole("button", { name: "14 days" }).tap();
   sent.length = 0;
+  sentDocs.length = 0;
   await sleep(STILL_MS);
   await rowOf(lp, checks[0]).getByRole("button", { name: "Snooze 14 days" }).tap();
-  check("Snooze, 14 days, then its confirm: one POST of a 14 day snooze", (await toastOk(lp, /^Snoozed “/)) && sent.length === 1 && /\/review \{"action":"snooze","days":14\}/.test(sent[0]), sent.join(", "));
+  check("Snooze, 14 days, then its confirm: one POST of a 14 day snooze", (await toastOk(lp, /^Snoozed “/)) && sent.length === 1 && onlyTo(checks[0]) && /\/review \{"action":"snooze","days":14\}/.test(sent[0]), sent.join(", "));
   await center(lp, checks[1]);
   sent.length = 0;
+  sentDocs.length = 0;
   // Right after another row's write (it settled in place, so nothing moved), a write acts on the first tap.
   await rowOf(lp, checks[1]).getByRole("button", { name: "Still accurate", exact: true }).tap();
-  check("Still accurate: one POST", (await toastOk(lp, /still accurate/)) && sent.length === 1 && /\/review \{"action":"still_accurate"\}/.test(sent[0]), sent.join(", "));
+  check("Still accurate: one POST", (await toastOk(lp, /still accurate/)) && sent.length === 1 && onlyTo(checks[1]) && /\/review \{"action":"still_accurate"\}/.test(sent[0]), sent.join(", "));
   const reviewed = await one(`SELECT count(*)::int AS n FROM note_reviews r JOIN notes n ON n.id = r.doc_id WHERE n.vault_id = $1 AND n.rel_path LIKE $2`, [vault.id, `%/${checks[1]}.md`]);
   check("…recorded in the database", reviewed.n >= 1, JSON.stringify(reviewed));
   // Approve and publish asks first; Publish approves.
@@ -2694,8 +2801,9 @@ try {
   const ask = await rowOf(lp, apprName).evaluate((li) => ({ q: li.querySelector(".web-inbox-ask")?.textContent, btns: [...li.querySelectorAll(".web-inbox-act")].map((b) => ({ t: b.textContent.trim(), l: b.getBoundingClientRect().left })) }));
   check("Approve and publish asks first: “Publish this version?” where it was, Cancel and Publish at the line's end", ask.q === "Publish this version?" && ask.btns.map((b) => b.t).join(",") === "Cancel,Publish" && ask.btns[0].l > askAt.x + askAt.w / 2, JSON.stringify(ask));
   sent.length = 0;
+  sentDocs.length = 0;
   await rowOf(lp, apprName).getByRole("button", { name: "Publish", exact: true }).tap();
-  check("…Publish approves it", (await toastOk(lp, /^Approved and published/)) && sent.length === 1 && /\/approvals /.test(sent[0]), sent.join(", "));
+  check("…Publish approves it", (await toastOk(lp, /^Approved and published/)) && sent.length === 1 && onlyTo(apprName) && /\/approvals /.test(sent[0]), sent.join(", "));
   const approved = await one(`SELECT count(*)::int AS n FROM note_approvals a JOIN notes n ON n.id = a.doc_id WHERE n.vault_id = $1 AND n.rel_path LIKE $2`, [vault.id, `%/${apprName}.md`]);
   check("…in the database", approved.n >= 1);
 
