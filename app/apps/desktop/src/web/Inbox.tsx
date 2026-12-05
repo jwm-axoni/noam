@@ -54,6 +54,7 @@ import {
   type RowsInHand,
   type SettledPlace,
 } from "./inboxPhoneModel";
+import { watchUnderFinger, type UnderFinger } from "./inboxUnderFinger";
 
 // The Inbox (picked option A): one list in the middle column with three chips.
 // "To sort" is this person's new pages with no type, each with a suggested
@@ -246,8 +247,8 @@ export function InboxColumn({
   const handRef = useRef(hand);
   handRef.current = hand;
   /**
-   * A press that begins under 400 ms after the rows moved writes nothing (`pressGate`). One clock: `performance.now`.
-   * What moved is observed, never listed: the observers on the list below stamp it.
+   * A press that begins under 400 ms after what is under it changed writes nothing (`pressGate`). One clock:
+   * `performance.now`. What changed is observed, never listed: the watcher below stamps it.
    */
   const gate = useMemo(() => pressGate(() => performance.now()), []);
   const go = (ev: InHandEvent) => setHand((h) => inHand(h, ev));
@@ -270,43 +271,18 @@ export function InboxColumn({
     setHand(NOTHING_IN_HAND);
     setSettled([]);
   }, [tab, phone, resetKey, !!sheet]);
-  // The 400 ms rule's clock starts again whenever the rows move under the finger, whatever moved them: a row's
-  // height changes (its choices opened or closed, its text re-wrapped, a font arrived) or a row comes or goes (a tab,
-  // a re-read, a page filed elsewhere). Scrolling moves nothing here. The first sight of each row counts too, so the
-  // list appearing (the sheet opening, /review drawn) starts it.
+  // The 400 ms rule's clock starts again whenever what a finger would land on changes without the person scrolling:
+  // the rows, the Inbox's place on the screen, or what lies over its write words (`inboxUnderFinger.ts`).
   const [listEl, setListEl] = useState<HTMLUListElement | null>(null);
+  const underFinger = useRef<UnderFinger | null>(null);
   useEffect(() => {
-    if (!phone || !listEl) return;
-    const heights = new WeakMap<Element, number>();
-    const sizes = new ResizeObserver((entries) => {
-      let moved = false;
-      for (const e of entries) {
-        const h = e.borderBoxSize?.[0]?.blockSize ?? e.contentRect.height;
-        if (heights.get(e.target) !== h) moved = true;
-        heights.set(e.target, h);
-      }
-      if (moved) gate.moved();
-    });
-    const watch = (n: Node) => {
-      if (n instanceof Element) sizes.observe(n);
-    };
-    listEl.childNodes.forEach(watch);
-    // And whatever sits above the list in the column (the handle, the header, the tabs): growing, it moves every row.
-    for (let el: Element | null = listEl; el && el !== rootRef.current; el = el.parentElement) {
-      for (let above = el.previousElementSibling; above; above = above.previousElementSibling) sizes.observe(above);
-    }
-    const rows = new MutationObserver((records) => {
-      for (const r of records) {
-        r.addedNodes.forEach(watch);
-        r.removedNodes.forEach((n) => n instanceof Element && sizes.unobserve(n));
-      }
-      gate.moved();
-    });
-    rows.observe(listEl, { childList: true });
-    gate.moved();
+    const root = rootRef.current;
+    if (!phone || !listEl || !root) return;
+    const watch = watchUnderFinger(root, listEl, gate);
+    underFinger.current = watch;
     return () => {
-      sizes.disconnect();
-      rows.disconnect();
+      watch.stop();
+      underFinger.current = null;
     };
   }, [phone, listEl, gate]);
   // Search over the list: an open row closes in place, as Escape closes it, and the written rows stay, so the list is
@@ -916,8 +892,16 @@ export function InboxColumn({
       className={`web-list-col web-inbox-col${phone ? " is-phone" : ""}${sheet ? " is-sheet" : ""}`}
       aria-label="Inbox"
       {...(sheet ? { role: "dialog", "aria-modal": true } : {})}
-      // The 400 ms rule's inputs: when a pointer press begins, and that a key or a finished click leaves none under way.
-      onPointerDownCapture={phone ? () => gate.pressed() : undefined}
+      // The 400 ms rule's inputs: when a pointer press begins (after one more look at what is under it), and that a
+      // key or a finished click leaves none under way.
+      onPointerDownCapture={
+        phone
+          ? (e) => {
+              underFinger.current?.flush();
+              gate.pressed([e.clientX, e.clientY]);
+            }
+          : undefined
+      }
       onPointerCancelCapture={phone ? () => gate.ended() : undefined}
       onKeyDownCapture={phone ? () => gate.ended() : undefined}
       onClick={phone ? () => gate.ended() : undefined}

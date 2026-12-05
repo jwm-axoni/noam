@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { ApiClient, type CommentAnchor, type SessionInfo } from "../lib/api";
 import "../App.css";
 import "../components/file-tree.css";
@@ -1247,8 +1247,15 @@ function WebWorkspace({
   // press that BEGINS under 400 ms after that does nothing at all: it was aimed at what was there before
   // (`inboxPhoneModel.ts pressGate`). From 400 ms on, a press acts on its first activation; a key is never held.
   const pageGate = useMemo(() => pressGate(() => performance.now()), []);
+  // The phone Inbox coming or going while the Inbox is on screen (a rotation past 700 px, the window widened, another
+  // theme) draws another Inbox under the finger, so the gate holds then too. Its listeners therefore stay on at every
+  // width: with nothing stamped they let every press through.
+  const wasPhoneInbox = useRef(phoneInboxOn);
+  useLayoutEffect(() => {
+    if (wasPhoneInbox.current !== phoneInboxOn && showInbox) pageGate.moved();
+    wasPhoneInbox.current = phoneInboxOn;
+  }, [phoneInboxOn, showInbox, pageGate]);
   useEffect(() => {
-    if (!phoneInboxOn) return;
     let held = false;
     const hold = (e: Event) => {
       if (!held) return;
@@ -1283,7 +1290,7 @@ function WebWorkspace({
       window.removeEventListener("pointercancel", cancel, true);
       window.removeEventListener("keydown", cancel, true);
     };
-  }, [phoneInboxOn, pageGate]);
+  }, [pageGate]);
   const closeInboxSheet = useCallback(() => {
     pageGate.moved();
     setInboxSheet(false);

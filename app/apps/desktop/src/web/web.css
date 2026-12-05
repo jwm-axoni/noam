@@ -19405,6 +19405,15 @@ form.web-kbhome-card.is-add {
   width: 14px;
   height: 14px;
 }
+/* A row whose write is out: only its words, inert until the answer lands, are drawn quiet. Its name, reason and time
+   keep their colours, since the row still opens its page (review round 3: dimming the whole row, as the desktop
+   column does, put them under 4.5:1). */
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-row.is-busy {
+  opacity: 1;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-row.is-busy .web-inbox-hand {
+  opacity: 0.5;
+}
 /* A written row keeps its place and its height; what it offered is drawn quiet. */
 :root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-row.is-done .web-inbox-act,
 :root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-row.is-done .web-inbox-act .web-inbox-caret {

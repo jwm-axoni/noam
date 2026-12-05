@@ -3,6 +3,9 @@ import type { NeedsReviewItem, ToSortItem } from "../../lib/reviewTypes";
 import type { InboxRow } from "../inboxModel";
 import {
   confirmLabel,
+  COVER_STEP,
+  coverChanges,
+  coverPoints,
   doneReason,
   doneWord,
   inboxOpensAsSheet,
@@ -12,11 +15,14 @@ import {
   phoneActions,
   phoneInbox,
   pickedWrite,
+  placeMoved,
   placeSettled,
   pressActs,
   pressGate,
   rowWrites,
   settlesHere,
+  type Box,
+  type InboxPlace,
   type RowsInHand,
 } from "../inboxPhoneModel";
 
@@ -202,6 +208,72 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
     expect(gate.acts()).toBe(false);
     t = 1000;
     gate.pressed();
+    expect(gate.acts()).toBe(true);
+  });
+});
+
+describe("what is under the finger", () => {
+  const place = (over: Partial<InboxPlace> = {}): InboxPlace => ({ root: [0, 236, 390, 608], list: [0, 280, 390, 564], viewport: [390, 844, 390, 844], ...over });
+
+  it("the Inbox's place: a move, a resize or another viewport is a move; the same place read again is not", () => {
+    expect(placeMoved(null, place())).toBe(false);
+    expect(placeMoved(place(), place())).toBe(false);
+    expect(placeMoved(place(), place({ root: [0, 236.3, 390, 608] }))).toBe(false);
+    // The sheet when the window shrinks to 490 px: higher and shorter, its list with it (review round 3).
+    expect(placeMoved(place(), place({ root: [0, 137, 390, 353], list: [0, 181, 390, 309], viewport: [390, 490, 390, 490] }))).toBe(true);
+    expect(placeMoved(place(), place({ list: [0, 320, 390, 524] }))).toBe(true);
+    // The on-screen keyboard shrinks the visual viewport alone.
+    expect(placeMoved(place(), place({ viewport: [390, 844, 390, 508] }))).toBe(true);
+  });
+
+  it("the points a look tests sit on a grid fixed to the screen, inside the word", () => {
+    const pts = coverPoints([301.5, 760.2, 52, 44]);
+    expect(pts.length).toBeGreaterThan(20);
+    for (const [x, y] of pts) {
+      expect(x % COVER_STEP).toBe(0);
+      expect(y % COVER_STEP).toBe(0);
+      expect(x > 302.5 && x < 352.5 && y > 761.2 && y < 803.2).toBe(true);
+    }
+    // A 22 px square that overlaps a word by 11 px each way (a finger aimed at its centre lands in the word) holds a point.
+    const hits = (sq: Box) => pts.some(([x, y]) => x >= sq[0] && x <= sq[0] + sq[2] && y >= sq[1] && y <= sq[1] + sq[3]);
+    for (let dx = 0; dx < 8; dx++) for (let dy = 0; dy < 8; dy++) expect(hits([301.5 + 41 + dx / 8, 760.2 + 33 + dy / 8, 22, 22])).toBe(true);
+  });
+
+  const box = (x: number, y: number): Box => [x, y, 120, 40];
+  const gone = () => null;
+
+  it("what lies over the words: where something came, moved or went is where presses wait", () => {
+    const toast = box(16, 780);
+    expect(coverChanges(new Map(), new Map([["toast", toast]]), gone)).toEqual([toast]);
+    expect(coverChanges(new Map([["toast", toast]]), new Map([["toast", box(40, 780)]]), gone)).toEqual([toast, box(40, 780)]);
+    expect(coverChanges(new Map([["toast", toast]]), new Map(), gone)).toEqual([toast]);
+    // Still drawn but moved off the words: where it was and where it is.
+    expect(coverChanges(new Map([["toast", toast]]), new Map(), () => box(16, 900))).toEqual([toast, box(16, 900)]);
+    expect(coverChanges(new Map([["toast", toast]]), new Map([["toast", toast]]), gone)).toEqual([]);
+  });
+
+  it("the person's own scroll: an element still there, unmoved, that no word is under any more, changes nothing", () => {
+    const toast = box(16, 780);
+    expect(coverChanges(new Map([["toast", toast]]), new Map(), () => toast)).toEqual([]);
+  });
+
+  it("a press inside a part of the screen something left under 400 ms ago waits; one elsewhere acts", () => {
+    let t = 0;
+    const gate = pressGate(() => t);
+    gate.movedOver(box(16, 780));
+    t = 50;
+    gate.pressed([60, 800]);
+    expect(gate.acts()).toBe(false);
+    gate.pressed([60, 300]);
+    expect(gate.acts()).toBe(true);
+    // A key, or a press whose point is unknown (the page under the sheet), is judged by whole moves only.
+    gate.pressed();
+    expect(gate.acts()).toBe(true);
+    t = 399;
+    gate.pressed([60, 800]);
+    expect(gate.acts()).toBe(false);
+    t = 400;
+    gate.pressed([60, 800]);
     expect(gate.acts()).toBe(true);
   });
 });
