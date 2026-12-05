@@ -1,0 +1,339 @@
+// The Inbox on a phone in Serenity (the refresh's phone Inbox: board option 3 "Peek sheet" for where it
+// opens, row actions option A "opens inside the row"; docs/design/serenity-refresh/). Pure decisions,
+// no DOM. Every other theme, and Serenity wider than 700 px, never reach this file.
+//
+// The rule every decision here serves: a stray tap never writes. A tap that lands somewhere it was not
+// aimed (the list moved under the finger, the second tap of a double tap) may select a chip or open a
+// row's choices, never send a request.
+// - A chip only selects. The write is a separate confirm that appears after a pick, on the row's action
+//   line to the right of the trigger: never where the trigger or a chip is, and above every row below,
+//   so a tap aimed at a lower row can't reach it.
+// - While a row's choices are open, every other row's write buttons do nothing (the open row moved them).
+// - A row that was written settles in place at the height it had (it is not taken out of the list), so
+//   the second tap of a double tap lands on it, never on the row that would have moved up.
+// - A pointer press that BEGINS less than 400 ms after what is drawn under the finger changed writes nothing, and
+//   once the sheet went, does not reach the page under it (`pressGate`): a write word that ends up under a point
+//   where, less than 400 ms earlier, something else was, does not act. Such a press was aimed at what was there
+//   before: nobody reads a new screen and aims again that fast. A press that begins later acts on its first
+//   activation; a key press is never held; the person's own scrolling changes nothing. What changed is observed,
+//   never listed by cause (`placeMoved`, `coverChanged`; `inboxUnderFinger.ts` watches), so a cause nobody
+//   thought of starts the clock too.
+
+import { reviewStrip, typeChoices, typeShown, type InboxRow, type ReasonPart } from "./inboxModel";
+import { SNOOZE_DAYS } from "./reviewModel";
+
+/** Serenity at the app's phone width (`sidebarRail.ts RAIL_PHONE_QUERY`, 700 px and under) draws the phone Inbox. */
+export function phoneInbox(preset: string | null, phone: boolean): boolean {
+  return preset === "serenity" && phone;
+}
+
+/**
+ * The sidebar's Inbox over an open page is a bottom sheet over that page, and picking a row closes it.
+ * With no page open (Home, settings, the Inbox itself) it is the full-screen list, as before.
+ */
+export function inboxOpensAsSheet(at: { phoneInbox: boolean; onNote: boolean }): boolean {
+  return at.phoneInbox && at.onNote;
+}
+
+/** One chip inside an open row: a type, "Leave without a type", or a snooze length. */
+export interface Choice {
+  value: string;
+  label: string;
+  /** Drawn dashed: the choice that is not a type. */
+  quiet?: true;
+}
+
+export type MainAction = "file" | "still_accurate" | "ask_publish";
+
+/** What a phone row offers: a trigger that opens its choices, and the one-tap action beside it. */
+export interface PhoneActions {
+  trigger: "Change" | "Choose type" | "Snooze" | null;
+  main: { does: MainAction; label: string } | null;
+  choices: readonly Choice[];
+  /** The reason line while the choices are open, as drawn ("File under…"). */
+  heading: string;
+}
+
+const NONE: PhoneActions = { trigger: null, main: null, choices: [], heading: "" };
+
+export function phoneActions(row: InboxRow, types: readonly string[], now: number): PhoneActions {
+  if (row.kind === "sort") {
+    const suggested = row.item.suggestion?.type ?? null;
+    const choices: Choice[] = [
+      ...typeChoices(types, suggested).map((t) => ({ value: `type:${t}`, label: typeShown(t) })),
+      { value: "leave", label: "Leave without a type", quiet: true },
+    ];
+    return suggested
+      ? { trigger: "Change", main: { does: "file", label: "File it" }, choices, heading: "File under…" }
+      : { trigger: "Choose type", main: null, choices, heading: "File under…" };
+  }
+  const strip = reviewStrip(row.item, now);
+  if (strip.kind === "waiting") {
+    return { ...NONE, main: strip.stillAccurate ? { does: "still_accurate", label: "Still accurate" } : { does: "ask_publish", label: "Approve and publish" } };
+  }
+  // Waiting on someone else: the row opens the page, and there is nothing to do here.
+  if (strip.kind === "in_review") return NONE;
+  return {
+    trigger: "Snooze",
+    main: { does: "still_accurate", label: "Still accurate" },
+    choices: SNOOZE_DAYS.map((d) => ({ value: `snooze:${d}`, label: `${d} days` })),
+    heading: "Snooze for…",
+  };
+}
+
+/** The write a picked chip stands for. */
+export type PickedWrite = { kind: "file"; type: string } | { kind: "leave" } | { kind: "snooze"; days: number };
+
+export function pickedWrite(value: string): PickedWrite | null {
+  if (value === "leave") return { kind: "leave" };
+  if (value.startsWith("type:") && value.length > 5) return { kind: "file", type: value.slice(5) };
+  const days = /^snooze:(\d+)$/.exec(value);
+  return days ? { kind: "snooze", days: Number(days[1]) } : null;
+}
+
+/** The confirm that appears once a chip is picked: "File as Meeting", "Leave it without a type", "Snooze 7 days". */
+export function confirmLabel(value: string): string {
+  const w = pickedWrite(value);
+  if (!w) return "";
+  if (w.kind === "file") return `File as ${typeShown(w.type)}`;
+  if (w.kind === "leave") return "Leave it without a type";
+  return `Snooze ${w.days} days`;
+}
+
+// ---- The row in hand ----
+
+export interface RowsInHand {
+  /** The row whose choices are open, and the chip picked in it. One at a time. */
+  open: { key: string; pick: string | null } | null;
+}
+
+export const NOTHING_IN_HAND: RowsInHand = { open: null };
+
+export type InHandEvent =
+  /** A row's trigger: opens its choices (closing another's), or closes them when they are open. */
+  | { type: "toggle"; key: string }
+  /** A chip: selects it, nothing else. */
+  | { type: "pick"; key: string; value: string }
+  /** Escape, Search over the list, or the open row left the list: its choices close in place. */
+  | { type: "close" }
+  /** The open row's confirm wrote: the row settles at the height it has, so nothing moves. */
+  | { type: "settle"; key: string }
+  /** The list is drawn anew (another tab, page or width, the sheet opened or closed). */
+  | { type: "reset" };
+
+export function inHand(state: RowsInHand, ev: InHandEvent): RowsInHand {
+  switch (ev.type) {
+    case "toggle":
+      // Another row's choices take the place of these: the new row is in hand, so every other row still waits.
+      return { open: state.open?.key === ev.key ? null : { key: ev.key, pick: null } };
+    case "pick":
+      return state.open?.key === ev.key ? { open: { key: ev.key, pick: ev.value } } : state;
+    case "close":
+      return state.open ? NOTHING_IN_HAND : state;
+    case "settle":
+      return state.open?.key === ev.key ? NOTHING_IN_HAND : state;
+    case "reset":
+      return NOTHING_IN_HAND;
+  }
+}
+
+/** Whether the open row (if any) leaves row `key`'s write buttons working: its own do, every other row's wait. */
+export function rowWrites(state: RowsInHand, key: string): boolean {
+  return !state.open || state.open.key === key;
+}
+
+// ---- The press that began on a layout that has since moved ----
+
+/** How long after the layout moved a pointer press that begins is taken as aimed at the old layout. */
+export const LAYOUT_SETTLE_MS = 400;
+
+/**
+ * Whether the pointer press under way may act. Measured when the press BEGINS (pointerdown), never at its
+ * release: a press that began 350 ms after the move and released at 500 was still aimed at what was there before.
+ * `pressAt` null: no pointer press is under way (a key, or a click with no press, such as assistive technology),
+ * which is never held. `movedAt` null: nothing moved yet.
+ */
+export function pressActs(movedAt: number | null, pressAt: number | null): boolean {
+  return pressAt === null || movedAt === null || pressAt - movedAt >= LAYOUT_SETTLE_MS;
+}
+
+export interface PressGate {
+  /** Everything under the pointer changed: the rows moved, or the Inbox moved or resized on the screen. */
+  moved(): void;
+  /** What is drawn over this part of the screen changed (something came, moved or went): a press inside it waits. */
+  movedOver(box: Box): void;
+  /** A pointer press began (pointerdown), at this point of the screen when it is known. */
+  pressed(at?: readonly [number, number]): void;
+  /** No pointer press is under way any more: it ended in an activation or was cancelled, or a key was pressed. */
+  ended(): void;
+  /** Whether the activation being handled may act (`pressActs`). */
+  acts(): boolean;
+}
+
+/** The 400 ms rule over one clock (`now`, injected: `performance.now` in the app, a counter in the tests). */
+export function pressGate(now: () => number): PressGate {
+  let movedAt: number | null = null;
+  let pressAt: number | null = null;
+  let pressPoint: readonly [number, number] | null = null;
+  /** The parts of the screen something was drawn over, came to or left, and when: kept for 400 ms. */
+  let over: Array<{ box: Box; at: number }> = [];
+  const inside = ([x, y]: readonly [number, number], [left, top, width, height]: Box) => x >= left && x <= left + width && y >= top && y <= top + height;
+  return {
+    moved: () => {
+      movedAt = now();
+    },
+    movedOver: (box) => {
+      const t = now();
+      over = [...over.filter((o) => t - o.at < LAYOUT_SETTLE_MS), { box, at: t }];
+    },
+    pressed: (at) => {
+      pressAt = now();
+      pressPoint = at ?? null;
+    },
+    ended: () => {
+      pressAt = null;
+      pressPoint = null;
+    },
+    acts: () => {
+      if (!pressActs(movedAt, pressAt)) return false;
+      const point = pressPoint;
+      const began = pressAt;
+      return point === null || began === null || !over.some((o) => !pressActs(o.at, began) && inside(point, o.box));
+    },
+  };
+}
+
+// ---- What is under the finger ----
+//
+// Three things change what a finger on the Inbox lands on without the person scrolling, and each one starts the
+// 400 ms again (`inboxUnderFinger.ts watchUnderFinger` looks at them):
+// (a) the rows: a row's height changes, or a row comes or goes (a re-read, another tab, a font arriving);
+// (b) the Inbox's place on the screen: its box or its list's box moves or resizes, or the viewport does (the
+//     window, a rotation, the on-screen keyboard, zoom, anything above the list growing), read every frame;
+// (c) what is drawn over a write word: a toast, a dim, a menu, a window, the sidebar sheet, anything, found by
+//     hit-testing the write words whenever something outside the Inbox changed or moves. Only presses inside the
+//     part of the screen it came to, moved over or left wait (`movedOver`): a toast that arrives at the foot of the
+//     list holds nothing at its top.
+// The person's own scrolling moves the rows inside the list and changes none of the three. The Inbox's own scroll
+// of opened choices into view is stamped where it happens.
+
+/** A box on the screen: left, top, width, height, in CSS px. */
+export type Box = readonly [number, number, number, number];
+
+/** Where the Inbox is drawn, at one look. */
+export interface InboxPlace {
+  /** The Inbox's own box, and its list's (the list's own scroll does not move it). */
+  root: Box;
+  list: Box;
+  /**
+   * The window's inner size, then the visual viewport's size at its scale: the on-screen keyboard changes the second
+   * pair, a person's pinch zoom does not (its width and height shrink as its scale grows).
+   */
+  viewport: Box;
+}
+
+/** Less than this between two looks is the same place (a box read twice can differ in its last bits). */
+const SAME_PX = 0.5;
+
+const sameBox = (a: Box, b: Box) => a.every((v, i) => Math.abs(v - b[i]) < SAME_PX);
+
+/** Whether the Inbox moved or resized on the screen between two looks. The first look is not a move. */
+export function placeMoved(before: InboxPlace | null, now: InboxPlace): boolean {
+  return !!before && !(sameBox(before.root, now.root) && sameBox(before.list, now.list) && sameBox(before.viewport, now.viewport));
+}
+
+/** The points a look tests inside a write word: an 8 px grid fixed to the screen, so a scroll lines them up again. */
+export const COVER_STEP = 8;
+
+/** The grid points inside `box`, 1 px in from its edges. */
+export function coverPoints(box: Box, step = COVER_STEP): Array<[number, number]> {
+  const [left, top, width, height] = box;
+  const out: Array<[number, number]> = [];
+  const x0 = Math.ceil((left + 1) / step) * step;
+  const y0 = Math.ceil((top + 1) / step) * step;
+  for (let y = y0; y < top + height - 1; y += step) for (let x = x0; x < left + width - 1; x += step) out.push([x, y]);
+  return out;
+}
+
+/** What lies over the write words at one look: each foreign element found on top of one, and its box then. */
+export type Cover<E> = ReadonlyMap<E, Box>;
+
+/**
+ * The parts of the screen where what lies over the write words changed between two looks (`movedOver`): where
+ * something new is on top of one, where something was and is now (it moved), where something was that is gone.
+ * `stillThere` reads an element's box now, or null when it is no longer drawn or no longer takes a press: an element
+ * still there, unmoved, only stopped covering a word because the words moved under the person's own scroll, and that
+ * changes nothing.
+ */
+export function coverChanges<E>(before: Cover<E>, now: Cover<E>, stillThere: (el: E) => Box | null): Box[] {
+  const out: Box[] = [];
+  for (const [el, box] of now) {
+    const was = before.get(el);
+    if (!was) out.push(box);
+    else if (!sameBox(was, box)) out.push(was, box);
+  }
+  for (const [el, box] of before) {
+    if (now.has(el)) continue;
+    const is = stillThere(el);
+    if (!is) out.push(box);
+    else if (!sameBox(is, box)) out.push(box, is);
+  }
+  return out;
+}
+
+// ---- Rows that were written stay where they were ----
+
+/**
+ * Whether a finished write leaves its row drawn as done. Only in the list it was written from, while that list is
+ * still the one on screen: `view` counts the times the list was drawn anew (another tab, page or width, the sheet
+ * opened or closed). A write that lands after its list is gone draws nothing anywhere.
+ */
+export function settlesHere(writtenInView: number, viewNow: number): boolean {
+  return writtenInView === viewNow;
+}
+
+/** Where a written row was: right after `after` (null: first), else at `index`. */
+export interface SettledPlace {
+  key: string;
+  after: string | null;
+  index: number;
+}
+
+/**
+ * The order the list draws: the live rows, with each written row kept where it was, even once the server
+ * no longer lists it (it is drawn as done). A row both lists hold is drawn once, as written.
+ */
+export function placeSettled(liveKeys: readonly string[], settled: readonly SettledPlace[]): string[] {
+  const done = new Set(settled.map((s) => s.key));
+  const out = liveKeys.filter((k) => !done.has(k));
+  for (const s of settled) {
+    const after = s.after === null ? -1 : out.indexOf(s.after);
+    const at = s.after === null ? 0 : after >= 0 ? after + 1 : Math.min(s.index, out.length);
+    out.splice(at, 0, s.key);
+  }
+  return out;
+}
+
+/** What was done to a written row. */
+export type Done = PickedWrite | { kind: "still_accurate" } | { kind: "published" };
+
+/** A written row's reason line: "Filed under **Meeting**", "Snoozed for **7 days**". */
+export function doneReason(d: Done): ReasonPart[] {
+  switch (d.kind) {
+    case "file":
+      return [{ text: "Filed under " }, { text: typeShown(d.type), strong: true }];
+    case "leave":
+      return [{ text: "Left without a type" }];
+    case "snooze":
+      return [{ text: "Snoozed for " }, { text: `${d.days} days`, strong: true }];
+    case "still_accurate":
+      return [{ text: "Marked " }, { text: "still accurate", strong: true }];
+    case "published":
+      return [{ text: "Approved and published", strong: true }];
+  }
+}
+
+/** The word a written row shows where its action was. */
+export function doneWord(d: Done): string {
+  return { file: "Filed", leave: "Left", snooze: "Snoozed", still_accurate: "Checked", published: "Published" }[d.kind];
+}

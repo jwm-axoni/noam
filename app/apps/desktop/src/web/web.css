@@ -19211,3 +19211,352 @@ form.web-kbhome-card.is-add {
     }
   }
 }
+
+/* ---- Serenity, 700 px and under: the phone Inbox ----
+   docs/design/serenity-refresh/ ("Phone Inbox"): board option 3 "Peek sheet" for where it opens, row actions
+   option A "opens inside the row". `.is-phone` is set by React (`Inbox.tsx usePhoneInbox`: Serenity at the app's
+   phone width), so every other theme, and Serenity wider than 700 px, draw the Inbox as before. A row is its name
+   and time, ONE reason line, then its action line: the trigger first (Change, Choose type, Snooze), then the write
+   (File it, Still accurate, Approve and publish). The trigger opens the row's choices as chips under that line; a
+   chip only selects, and its confirm appears beside the trigger. Every target is 44 px tall. */
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone {
+  --list-quiet-ink: color-mix(in srgb, var(--text-tertiary) 55%, var(--text-secondary));
+  --list-open-fill: color-mix(in srgb, var(--text-primary) 4.5%, var(--bg-surface));
+  --list-selected-fill: color-mix(in srgb, var(--text-primary) 6%, var(--bg-surface));
+  /* A chip's outline: 3:1 on the paper and on the open row's fill, light and dark. */
+  --chip-line: color-mix(in srgb, var(--text-tertiary) 85%, var(--bg-surface));
+}
+/* A tap is shown by what it changes (a chip filled, a row opened), not by the browser's flash over the button. */
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone button {
+  -webkit-tap-highlight-color: transparent;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-list-head {
+  border-bottom: 0;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-list-head .web-icon-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-list-head {
+  padding-left: 4px;
+}
+/* The tabs: words 18 px in, each a 44 px target, the chosen one ink with a 2 px underline under its words only. */
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-tabs {
+  display: flex;
+  flex: none;
+  gap: 10px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-tabs::-webkit-scrollbar {
+  display: none;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-review-chip.web-inbox-tab {
+  min-width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 13px;
+  box-shadow: none;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-review-chip.web-inbox-tab.is-active {
+  background: linear-gradient(currentColor, currentColor) no-repeat 50% 100% / calc(100% - 8px) 2px;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-tab-count {
+  margin-left: 2px;
+  color: var(--list-quiet-ink);
+  font-weight: 400;
+  opacity: 1;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+/* The rows: on the paper, hairlines between them, no edge, no cards. */
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-row {
+  gap: 0;
+  padding: 11px 18px 2px;
+  border-left: 0;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-row:not(:has(.web-inbox-hand)) {
+  padding-bottom: 11px;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-row.is-open {
+  background: var(--list-open-fill);
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-row.is-selected {
+  border-left: 0;
+  background: var(--list-selected-fill);
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-open {
+  gap: 3px;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-open:hover .web-inbox-name {
+  text-decoration: none;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-when,
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-reason s {
+  color: var(--list-quiet-ink);
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-reason {
+  display: block;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-reason strong {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+/* The action line: words, the trigger first. Each word is a 44 px target; the first word's text starts where the
+   row's text starts. */
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-acts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  margin: 0 -10px;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-act {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-act.is-main {
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: var(--verified-ink);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+/* While another row is open: grey, and a tap does nothing. */
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-act.is-muted {
+  color: var(--list-quiet-ink);
+  font-weight: 500;
+  cursor: default;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-act:disabled {
+  cursor: default;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-act:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-act .web-inbox-caret {
+  color: var(--text-secondary);
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-act[aria-expanded="true"] .web-inbox-caret {
+  transform: rotate(180deg);
+}
+/* "Publish this version?" where "Approve and publish" was, its answers at the line's end. */
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-ask {
+  padding-left: 10px;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-ask-btns {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  margin-left: auto;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 44px;
+  padding: 0 10px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-done svg {
+  width: 14px;
+  height: 14px;
+}
+/* A row whose write is out: only its words, inert until the answer lands, are drawn quiet. Its name, reason and time
+   keep their colours, since the row still opens its page (review round 3: dimming the whole row, as the desktop
+   column does, put them under 4.5:1). */
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-row.is-busy {
+  opacity: 1;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-row.is-busy .web-inbox-hand {
+  opacity: 0.5;
+}
+/* A written row keeps its place and its height; what it offered is drawn quiet. */
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-row.is-done .web-inbox-act,
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-row.is-done .web-inbox-act .web-inbox-caret {
+  color: var(--list-quiet-ink);
+  font-weight: 500;
+  cursor: default;
+}
+/* The choices: chips under the action line, each a 44 px target around a 32 px pill. */
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-choices {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  margin: 0 0 8px;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-choice {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  max-width: 100%;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-choice > span {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 13px;
+  overflow: hidden;
+  border: 1px solid var(--chip-line);
+  border-radius: 16px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-choice.is-quiet > span {
+  border-style: dashed;
+  color: var(--text-secondary);
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-choice[aria-pressed="true"] > span {
+  border-color: var(--text-primary);
+  background: var(--text-primary);
+  color: var(--bg-surface);
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-choice:focus-visible {
+  outline: none;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-choice:focus-visible > span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-choice:disabled {
+  cursor: default;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-row.is-done .web-inbox-choice:not([aria-pressed="true"]) > span {
+  color: var(--list-quiet-ink);
+}
+/* Room under the last row, so its choices can scroll clear of the window's bottom. */
+:root[data-theme-preset="serenity"] .web-inbox-col.is-phone .web-inbox-rows {
+  padding-bottom: 44px;
+}
+
+/* Over an open page the Inbox is a bottom sheet (option 3): the page stays in view above it, dimmed, and a tap
+   there, the handle or Escape puts it away. Its height is the board's: about 72% of the screen, so the page's
+   name and byline stay in view above it. Layers from the bottom: the page, the dim and the sheet (72), toasts
+   while it is open (73), Search (80). */
+:root[data-theme-preset="serenity"] .web-workspace.inbox-sheet .web-inbox-col.is-sheet {
+  display: flex;
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 72;
+  max-height: min(72vh, calc(100% - 96px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-right: 0;
+  border-radius: 16px 16px 0 0;
+  background: var(--bg-surface);
+  box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.16);
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-sheet .web-list-head {
+  display: none;
+}
+/* The board's sheet sets its tabs' words 32 px in, and its first row 5 px under them. */
+:root[data-theme-preset="serenity"] .web-inbox-col.is-sheet .web-inbox-tabs {
+  padding: 0 28px;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-sheet .web-inbox-rows {
+  padding-top: 5px;
+}
+/* The open page's row is the board's: a fill set 8 px in from either side, rounded, no hairline beside it; its
+   words stay 18 px in, like every row's. */
+:root[data-theme-preset="serenity"] .web-inbox-col.is-sheet .web-inbox-row.is-selected {
+  margin: 0 8px;
+  padding-right: 10px;
+  padding-left: 10px;
+  border-bottom-color: transparent;
+  border-radius: 10px;
+}
+:root[data-theme-preset="serenity"] .web-inbox-col.is-sheet .web-inbox-row:has(+ .web-inbox-row.is-selected) {
+  border-bottom-color: transparent;
+}
+/* The board's dim: about 10%. */
+:root[data-theme-preset="serenity"] .web-inbox-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 72;
+  background: rgba(20, 18, 24, 0.1);
+}
+:root[data-theme-preset="serenity"]:has(.web-inbox-col.is-sheet) .toast-viewport {
+  z-index: 73;
+}
+/* The handle's bar sits where the board draws it, 8 px under the sheet's top edge; its 44 px target reaches 20 px
+   above the sheet, over the dim, where a tap closes the sheet just the same. */
+:root[data-theme-preset="serenity"] .web-inbox-handle {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  align-self: center;
+  justify-content: center;
+  width: 120px;
+  height: 44px;
+  margin: -20px 0 -4px;
+  padding: 28px 0 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  cursor: pointer;
+}
+/* The handle is a control: 3:1 or more on the sheet (the board's grey is 1.2:1); its size is the board's. */
+:root[data-theme-preset="serenity"] .web-inbox-handle span {
+  width: 38px;
+  height: 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-tertiary) 80%, var(--bg-surface));
+}
+:root[data-theme-preset="serenity"] .web-inbox-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}

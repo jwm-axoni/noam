@@ -1,7 +1,7 @@
 // Browser proof for the quiet list column in the Serenity refresh (PR 3b, the
-// desktop's: option 2 "Quiet column", wider than 700 px; phones are unchanged
-// from main here, and the Inbox sheet, option 3, is the next PR. The picked
-// boards and the parity list are in docs/design/serenity-refresh/).
+// desktop's: option 2 "Quiet column", wider than 700 px; the phone Inbox, option
+// 3, is proved by web-e2e-inbox-phone-serenity.mjs. The picked boards and the
+// parity list are in docs/design/serenity-refresh/).
 //
 //   pnpm --filter desktop build:web && node scripts/web-e2e-list-serenity.mjs
 //
@@ -38,18 +38,20 @@
 //    - the chosen tab's underline paints 2 px, read off the screenshot's
 //      pixels (light and dark);
 //    - the 700 px line: 701, 1024 and 1280 draw the quiet column, 700 and
-//      699 main's (700 is the app's phone width), nothing past the right edge;
-//      resizing across it both ways with a page open, a row hovered or a
-//      row's menu open leaves no stray menu, no row showing its actions and
-//      nothing inert;
+//      699 the phone Inbox (700 is the app's phone width), nothing past the
+//      right edge; resizing across it both ways with a page open, a row
+//      hovered, a row's menu or a phone row's choices open leaves no stray
+//      menu, no row open or showing its actions and nothing inert;
 //    - Graphite and Paper & Ink: the Inbox and All notes, at 1280 and at 390,
 //      are element for element what main draws (computed styles and boxes),
 //      and the phone's sidebar Inbox still goes to the full-screen list;
-//    - Serenity at 390 with touch and at 699 with a mouse, light and dark: the
-//      Inbox on /review and the whole screen, the Inbox once a row is tapped
-//      and again from the sidebar, All notes, a type's list and the knowledge
-//      base list are element for element what main draws; Escape in a row's
-//      menu, a pick from a menu and File it send and say what main's do;
+//      Graphite at 390 (touch) and 699 (mouse) and Paper & Ink at 390: Escape
+//      in a row's menu, a pick from a menu and File it send and say what
+//      main's do;
+//    - Serenity at 390 with touch and at 699 with a mouse, light and dark: All
+//      notes, a type's list and the knowledge base list are element for
+//      element what main draws (the phone Inbox is
+//      web-e2e-inbox-phone-serenity.mjs's);
 //    - whole-screen 2x screenshots, the side by side with the picked board,
 //      and Serenity at 390 beside main's.
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
@@ -463,6 +465,29 @@ async function expand(page, name) {
 const park = (page) => page.mouse.move(page.viewportSize().width - 60, page.viewportSize().height - 40);
 /** Two animation frames: what the last input changed (a hover, a focus) is drawn. */
 const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+/**
+ * Until the page is still: fonts in, then 15 frames in a row with the same hovered elements and no transition or
+ * animation with an end running. Review round 2 found a Paper & Ink button's background once different from main's:
+ * the pointer was parked on a row's File it, and with touch the browser takes hover back to the last finger about
+ * 145 ms after a move, then hands it to whatever is under the pointer again at the next layout change (a re-read),
+ * so whether File it read as hovered depended on the run's timing (traced on both builds, every time). The
+ * comparisons park the pointer off the page (`offPage`), where no layout change can hover anything, and wait here.
+ */
+const still = (page) =>
+  page.evaluate(async () => {
+    await document.fonts.ready;
+    const hovered = () => [...document.querySelectorAll(":hover")].map((e) => `${e.tagName}.${e.className}`).join(">");
+    let last = hovered();
+    for (let calm = 0, i = 0; calm < 15 && i < 180; i++) {
+      await new Promise((r) => requestAnimationFrame(r));
+      const now = hovered();
+      const moving = document.getAnimations().some((a) => a.playState === "running" && Number.isFinite(a.effect?.getComputedTiming().endTime ?? Infinity));
+      calm = now === last && !moving ? calm + 1 : 0;
+      last = now;
+    }
+  });
+/** The pointer off the page: nothing under it to hover, whatever moves (see `still`). */
+const offPage = (page) => page.mouse.move(-5, -5);
 /** The phone's sidebar sheet, open. */
 async function openSidebar(page, tap = true) {
   const btn = page.locator(".web-topbar .web-sheet-open, .web-list-col .web-list-menu").filter({ visible: true }).first();
@@ -607,8 +632,8 @@ try {
         const capture = async (sel) => {
           const out = {};
           for (const who of ["branch", "main"]) {
-            await park(pages[who]);
-            await frames(pages[who]);
+            await offPage(pages[who]);
+            await still(pages[who]);
             out[who] = await drawn(pages[who], sel);
           }
           return out;
@@ -658,12 +683,93 @@ try {
         await ctx.main.close();
       }
     }
-    // ── Serenity at 700 px and under is what main draws (this PR is the desktop's; phones are the next) ──
-    // 390 × 844 with touch, and 699 px with a mouse (a narrow desktop window), light and dark: the Inbox on
-    // /review and the whole screen, the Inbox once a row is tapped and again from the sidebar, All notes, a
-    // type's list and the knowledge base list, element for element. Then a row menu's Escape, a menu pick
-    // and File it, each sending what main sends and saying what main says; the browser answers their writes,
-    // so the data stays as the rest of the run needs it.
+    // ── What the Inbox does at phone width, as main, where this branch draws main's Inbox ──
+    // Graphite at 390 with touch and at 699 with a mouse, Paper & Ink at 390 with touch: Escape in a row's menu gives
+    // focus back to its button, a pick from Choose type's menu and File it send what main sends and say what it
+    // says. Their writes are answered with a 200, so the server's pages stay as they are. On a clock that runs: a
+    // frozen one holds every animation still, and a dismissed toast would never leave. (Serenity at 700 px and under
+    // has no row menus: its phone Inbox opens choices in the row, and web-e2e-inbox-phone-serenity.mjs compares what
+    // those send and say with main's menus.)
+    for (const [preset, width, touch] of [
+      ["graphite", 390, true],
+      ["graphite", 699, false],
+      ["paper-ink", 390, true],
+    ]) {
+      const tag = `${preset} at ${width} (${touch ? "touch" : "mouse"})`;
+      const press = (loc) => (touch ? loc.tap() : loc.click());
+      const ctx = {};
+      const pages = {};
+      for (const [who, origin] of [["branch", ORIGIN], ["main", MAIN_ORIGIN]]) {
+        ctx[who] = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 2, colorScheme: "light", ...(touch ? { hasTouch: true, isMobile: true } : {}) });
+        await ctx[who].addInitScript((p) => localStorage.setItem("noam-theme-preset", p), preset);
+        pages[who] = await signIn(ctx[who], `${preset}-${who}-${width}-acts`, origin);
+      }
+      const sent = { branch: [], main: [] };
+      for (const who of ["branch", "main"]) {
+        const p = pages[who];
+        await p.route(/\/api\/notes\/[^/]+\/property$/, (route) =>
+          route.request().method() === "PUT" ? route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ revision: "0".repeat(64), changed: true }) }) : route.continue(),
+        );
+        p.on("request", (r) => {
+          if (r.method() !== "GET" && /\/api\/notes\//.test(r.url()) && !/\/(reads|view)$/.test(new URL(r.url()).pathname)) sent[who].push(`${r.method()} ${new URL(r.url()).pathname} ${r.postData() ?? ""}`);
+        });
+        await p.goto(`${who === "branch" ? ORIGIN : MAIN_ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
+        await inboxReady(p);
+      }
+      check(`${tag}: the theme is ${preset} and the Inbox is main's (no phone Inbox)`, (await pages.branch.evaluate(() => document.documentElement.getAttribute("data-theme-preset"))) === preset && (await pages.branch.locator(".web-inbox-col.is-phone").count()) === 0);
+      const backOn = {};
+      for (const who of ["branch", "main"]) {
+        const p = pages[who];
+        const b = inbox(p).locator(".web-inbox-row", { hasText: "Looks like" }).first().getByRole("button", { name: /^Change the type/ });
+        await b.scrollIntoViewIfNeeded();
+        await press(b);
+        const menu = p.getByRole("menu");
+        await menu.waitFor({ timeout: 5000 });
+        await menu.locator('[role^="menuitem"]').first().focus();
+        await p.keyboard.press("Escape");
+        await menu.waitFor({ state: "detached", timeout: 5000 });
+        backOn[who] = await p.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
+      }
+      check(`${tag}: Escape closes a row's menu and gives focus back to its button, as on main`, backOn.branch === backOn.main && /^Change the type/.test(backOn.branch ?? ""), `${backOn.branch} | main: ${backOn.main}`);
+      const said = { branch: [], main: [] };
+      for (const [label, act] of [
+        [
+          "a pick from Choose type's menu",
+          async (p) => {
+            const b = inbox(p).locator(".web-inbox-row", { hasText: "No type yet" }).first().getByRole("button", { name: /^Choose a type/ });
+            await b.scrollIntoViewIfNeeded();
+            await press(b);
+            await press(p.getByRole("menu").locator('[role="menuitem"]').first());
+          },
+        ],
+        [
+          "File it",
+          async (p) => {
+            const b = inbox(p).locator(".web-inbox-row", { hasText: "Looks like" }).first().getByRole("button", { name: "File it" });
+            await b.scrollIntoViewIfNeeded();
+            await press(b);
+          },
+        ],
+      ]) {
+        for (const who of ["branch", "main"]) {
+          const p = pages[who];
+          const before = sent[who].length;
+          await act(p);
+          const t = p.locator(".toast").first();
+          await t.waitFor({ timeout: 5000 });
+          said[who] = `${sent[who].slice(before).join(", ")} → "${await text(t)}"`;
+          await press(p.locator(".toast .toast-close").first());
+          await t.waitFor({ state: "detached", timeout: 5000 });
+        }
+        check(`${tag}: ${label} sends what main sends and says what it says`, said.branch === said.main && /^PUT \/api\/notes\/[^/]+\/property \{"key":"type"/.test(said.branch), `${said.branch} | main: ${said.main}`);
+      }
+      await ctx.branch.close();
+      await ctx.main.close();
+    }
+    // ── Serenity at 700 px and under: the page lists are what main draws ──
+    // 390 × 844 with touch, and 699 px with a mouse (a narrow desktop window), light and dark: All notes, a type's
+    // list and the knowledge base list, element for element. The Inbox at this width is the phone Inbox (the
+    // sheet and the rows that open in place), proved against main by web-e2e-inbox-phone-serenity.mjs.
     let comparedBelow = 0;
     for (const width of [390, 699]) {
       for (const mode of ["light", "dark"]) {
@@ -680,15 +786,13 @@ try {
           }, mode);
           pages[who] = await signIn(ctx[who], `serenity-${mode}-${who}-${width}`, origin);
         }
-        const press = (loc) => (touch ? loc.tap() : loc.click());
         const same = async (label, sel) => {
           const got = {};
           for (const who of ["branch", "main"]) {
-            // A real move onto the parking spot, so hover is worked out on the layout as it is now on both sides
-            // (after a tap, the browser updates it on a timer, and one side's capture could beat it).
-            await pages[who].mouse.move(2, 2);
-            await park(pages[who]);
-            await frames(pages[who]);
+            // Off the page, so hover is the same on both sides (after a tap, the browser updates it on a timer,
+            // and one side's capture could beat it; see `still`).
+            await offPage(pages[who]);
+            await still(pages[who]);
             got[who] = await drawn(pages[who], sel);
           }
           let diff = !got.branch && !got.main ? null : firstDiff(got.branch, got.main);
@@ -713,31 +817,6 @@ try {
         const themes = {};
         for (const who of ["branch", "main"]) themes[who] = await pages[who].evaluate(() => `${document.documentElement.getAttribute("data-theme-preset")} ${document.documentElement.getAttribute("data-theme")}`);
         check(`${tag}: the theme is Serenity ${mode} on both`, themes.branch === `serenity ${mode}` && themes.main === themes.branch, `${themes.branch} | main: ${themes.main}`);
-        await same("the Inbox on /review", ".web-inbox-col");
-        await same("the whole screen on /review (sidebar, Inbox, page column)", ".web-workspace");
-        if (touch && mode === "light") {
-          for (const who of ["branch", "main"]) await pages[who].screenshot({ path: join(SHOTS, `serenity-inbox-390-light-${who}.png`) });
-        }
-        // A row tapped opens its page, which covers the Inbox, as on main.
-        const second = await text(rows(pages.branch).nth(1).locator(".web-inbox-name"));
-        const opened = {};
-        for (const who of ["branch", "main"]) {
-          await press(row(pages[who], second).locator(".web-inbox-name"));
-          await pages[who].waitForURL(/\/n\//, { timeout: 15000 });
-          await pages[who].locator(".web-inbox-row.is-selected").waitFor({ state: "attached", timeout: 10000 }).catch(() => undefined);
-          opened[who] = `${new URL(pages[who].url()).pathname}; Inbox shown: ${await inbox(pages[who]).isVisible()}`;
-        }
-        check(`${tag}: a row tapped opens its page, as on main`, opened.branch === opened.main, `${opened.branch} | main: ${opened.main}`);
-        await same("the Inbox with that page open", ".web-inbox-col");
-        // The sidebar's Inbox over the page is the full-screen list again (no sheet in this PR).
-        for (const who of ["branch", "main"]) {
-          await openSidebar(pages[who], false);
-          await sideRow(pages[who], "Inbox").click();
-          await pages[who].waitForURL(/\/review$/, { timeout: 15000 });
-          await inboxReady(pages[who]);
-        }
-        check(`${tag}: the sidebar's Inbox over a page goes to the full-screen list, as on main`, (await pages.branch.locator(".web-inbox-col.is-sheet, .web-inbox-handle, .web-inbox-scrim").count()) === 0 && new URL(pages.branch.url()).pathname.endsWith("/review"));
-        await same("the Inbox from the sidebar after it", ".web-inbox-col");
         // The page lists, opened from the sidebar as a person opens them there.
         for (const who of ["branch", "main"]) {
           await openSidebar(pages[who], false);
@@ -754,76 +833,6 @@ try {
           await openKbList(pages[who], false);
         }
         await same("the knowledge base list", ".web-list-col:not(.web-inbox-col)");
-        // What the Inbox does, as main: Escape in a row's menu, a pick from a menu, File it. Their writes are
-        // answered here with a 200, so the server's pages stay as they are. On a clock that runs: the frozen one
-        // above holds every animation still, and a dismissed toast would never leave.
-        for (const who of ["branch", "main"]) {
-          await ctx[who].close();
-          ctx[who] = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 2, colorScheme: mode, ...(touch ? { hasTouch: true, isMobile: true } : {}) });
-          await ctx[who].addInitScript((m) => {
-            localStorage.setItem("noam-theme-preset", "serenity");
-            localStorage.setItem("cbk-theme", m);
-          }, mode);
-          pages[who] = await signIn(ctx[who], `serenity-${mode}-${who}-${width}-acts`, who === "branch" ? ORIGIN : MAIN_ORIGIN);
-        }
-        const sent = { branch: [], main: [] };
-        for (const who of ["branch", "main"]) {
-          const p = pages[who];
-          await p.route(/\/api\/notes\/[^/]+\/property$/, (route) =>
-            route.request().method() === "PUT" ? route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ revision: "0".repeat(64), changed: true }) }) : route.continue(),
-          );
-          p.on("request", (r) => {
-            if (r.method() !== "GET" && /\/api\/notes\//.test(r.url()) && !/\/(reads|view)$/.test(new URL(r.url()).pathname)) sent[who].push(`${r.method()} ${new URL(r.url()).pathname} ${r.postData() ?? ""}`);
-          });
-          await p.goto(`${who === "branch" ? ORIGIN : MAIN_ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
-          await inboxReady(p);
-        }
-        const backOn = {};
-        for (const who of ["branch", "main"]) {
-          const p = pages[who];
-          const b = inbox(p).locator(".web-inbox-row", { hasText: "Looks like" }).first().getByRole("button", { name: /^Change the type/ });
-          await b.scrollIntoViewIfNeeded();
-          await press(b);
-          const menu = p.getByRole("menu");
-          await menu.waitFor({ timeout: 5000 });
-          await menu.locator('[role^="menuitem"]').first().focus();
-          await p.keyboard.press("Escape");
-          await menu.waitFor({ state: "detached", timeout: 5000 });
-          backOn[who] = await p.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
-        }
-        check(`${tag}: Escape closes a row's menu and gives focus back to its button, as on main`, backOn.branch === backOn.main && /^Change the type/.test(backOn.branch ?? ""), `${backOn.branch} | main: ${backOn.main}`);
-        const said = { branch: [], main: [] };
-        for (const [label, act] of [
-          [
-            "a pick from Choose type's menu",
-            async (p) => {
-              const b = inbox(p).locator(".web-inbox-row", { hasText: "No type yet" }).first().getByRole("button", { name: /^Choose a type/ });
-              await b.scrollIntoViewIfNeeded();
-              await press(b);
-              await press(p.getByRole("menu").locator('[role="menuitem"]').first());
-            },
-          ],
-          [
-            "File it",
-            async (p) => {
-              const b = inbox(p).locator(".web-inbox-row", { hasText: "Looks like" }).first().getByRole("button", { name: "File it" });
-              await b.scrollIntoViewIfNeeded();
-              await press(b);
-            },
-          ],
-        ]) {
-          for (const who of ["branch", "main"]) {
-            const p = pages[who];
-            const before = sent[who].length;
-            await act(p);
-            const t = p.locator(".toast").first();
-            await t.waitFor({ timeout: 5000 });
-            said[who] = `${sent[who].slice(before).join(", ")} → "${await text(t)}"`;
-            await press(p.locator(".toast .toast-close").first());
-            await t.waitFor({ state: "detached", timeout: 5000 });
-          }
-          check(`${tag}: ${label} sends what main sends and says what it says`, said.branch === said.main && /^PUT \/api\/notes\/[^/]+\/property \{"key":"type"/.test(said.branch), `${said.branch} | main: ${said.main}`);
-        }
         await ctx.branch.close();
         await ctx.main.close();
       }
@@ -1162,6 +1171,8 @@ try {
     for (let i = 0; i < 6; i++) await page.keyboard.down("Enter");
     await page.keyboard.up("Enter");
     await page.setViewportSize(size);
+    // Back past 700 px: a press in the next 400 ms does nothing (`WebApp.tsx pageGate`), so look first.
+    await new Promise((r) => setTimeout(r, 450));
     await page.keyboard.press("Escape");
     if (await exp.locator("[data-strip='confirm']").count()) await exp.getByRole("button", { name: "Cancel" }).click();
     await exp.locator("[data-strip='waiting']").waitFor({ timeout: 5000 });
@@ -1201,15 +1212,18 @@ try {
       aloneState.busy === 0 && !aloneState.publishOff && aloneSent === 0 && (await approvals()) === approvedBefore,
       `focus on "${aloneState.focus}", ${aloneState.busy} busy rows, buttons off: ${aloneState.publishOff}, ${aloneSent} approval requests, ${approvedBefore} → ${await approvals()} approvals`,
     );
-    // Tab held down still walks on from Publish (only a held Enter is ignored there).
-    if (await aloneRow.locator("[data-strip='confirm']").count()) {
-      await aloneRow.getByRole("button", { name: "Cancel" }).focus();
-      await alone.keyboard.down("Tab");
-      for (let i = 0; i < 3; i++) await alone.keyboard.down("Tab");
-      await alone.keyboard.up("Tab");
-      const after = await alone.evaluate(() => document.activeElement?.textContent?.trim().slice(0, 40) ?? "");
-      check("…Tab held down walks on past Publish", after !== "Publish" && after !== "Cancel", `focus on "${after}"`);
-    } else check("…Tab held down walks on past Publish", false, "the question was not open to test");
+    // Tab held down still walks on from Publish (only a held Enter is ignored there). At 700 px the Inbox is the
+    // phone Inbox (its question is `.web-inbox-ask`), whose row the crossing drew anew, so the held Enter above had
+    // no button to reopen it on: the question is opened here.
+    const ask = aloneRow.locator("[data-strip='confirm'], .web-inbox-ask");
+    if (!(await ask.count())) await aloneRow.getByRole("button", { name: "Approve and publish" }).click();
+    await ask.first().waitFor({ timeout: 5000 });
+    await aloneRow.getByRole("button", { name: "Cancel" }).focus();
+    await alone.keyboard.down("Tab");
+    for (let i = 0; i < 3; i++) await alone.keyboard.down("Tab");
+    await alone.keyboard.up("Tab");
+    const after = await alone.evaluate(() => document.activeElement?.textContent?.trim().slice(0, 40) ?? "");
+    check("…Tab held down walks on past Publish", after !== "Publish" && after !== "Cancel" && (await approvals()) === approvedBefore, `focus on "${after}"`);
     await alone.close();
     await park(page);
   }
@@ -1447,16 +1461,19 @@ try {
   await page.emulateMedia({ colorScheme: "light" });
 
   // ── The 700 px line ───────────────────────────────────────────────────────
-  // The quiet column is wider than a phone only: 701 px and up. At 700 and under it is main's (the app's
-  // phone width, where main's own Inbox and lists change layout). Every width draws the right one with
-  // nothing past the right edge; resizing across the line both ways, with a page open, a row hovered or a
-  // row's menu open, leaves nothing stuck: no stray menu, no row showing actions it should not, nothing inert.
+  // The quiet column is wider than a phone only: 701 px and up. At 700 and under the Inbox is the phone Inbox
+  // (the app's phone width, where main's own Inbox and lists change layout; web-e2e-inbox-phone-serenity.mjs
+  // proves it). Every width draws the right one with nothing past the right edge; resizing across the line both
+  // ways, with a page open, a row hovered, a row's menu or a phone row's choices open, leaves nothing stuck: no
+  // stray menu, no row open or showing actions it should not, nothing inert.
   const look = () =>
     page.evaluate(() => {
       const col = document.querySelector(".web-inbox-col");
       const menus = [...document.querySelectorAll('[role="menu"]')];
       return {
-        quiet: !!col?.querySelector('[role="tablist"]') && col.querySelectorAll(".web-inbox-reason").length > 0,
+        quiet: !!col && !col.classList.contains("is-phone") && !!col.querySelector('[role="tablist"]') && col.querySelectorAll(".web-inbox-reason").length > 0,
+        phone: !!col?.classList.contains("is-phone"),
+        open: document.querySelectorAll(".web-inbox-row.is-open").length,
         mains: !!col?.querySelector(".web-inbox-chips") && !col.querySelector(".web-inbox-reason"),
         width: Math.round(col?.getBoundingClientRect().width ?? 0),
         menus: menus.length,
@@ -1475,6 +1492,9 @@ try {
     await page.setViewportSize({ width, height: 800 });
     await frames(page);
     await frames(page);
+    // Crossing 700 px swaps the phone Inbox and the quiet column under the pointer, and a press that begins in the
+    // next 400 ms does nothing (`WebApp.tsx pageGate`, review round 3 of the phone Inbox): look before pressing.
+    await new Promise((r) => setTimeout(r, 450));
   };
   /** A menu still open after a resize must be on screen and close with Escape; then none is left. */
   const settleMenu = async (where) => {
@@ -1499,20 +1519,20 @@ try {
     // (Not the whole screen's layout check here: from 900 px down, the open page's top bar runs past the right
     // edge beside the Inbox, on main as on this branch, a known gap the README lists.)
     check(
-      `at ${width} px with a page open, the Inbox is ${quiet ? "the quiet column, 380 px" : "main's"}, and it fits`,
-      (quiet ? l.quiet && l.width === 380 : l.mains) && l.fits && !l.overflow && l.inert === 0 && l.menus === 0,
+      `at ${width} px with a page open, the Inbox is ${quiet ? "the quiet column, 380 px" : "the phone Inbox"}, and it fits`,
+      (quiet ? l.quiet && l.width === 380 : l.phone) && l.fits && !l.overflow && l.inert === 0 && l.menus === 0,
       JSON.stringify(l),
     );
     if (quiet) check(`…at ${width} px only the open row shows its actions`, (await strayStrips()) === 0);
   }
-  // With no page open, the whole screen's layout check at the line (on each screenshot): 701 quiet, 700 main's.
+  // With no page open, the whole screen's layout check at the line (on each screenshot): 701 quiet, 700 the phone's.
   await page.goto(`${ORIGIN}/v/demo-vault/review`, { waitUntil: "load" });
   await inboxReady(page);
   for (const width of [701, 700]) {
     await resize(width);
     await park(page);
     const l = await look();
-    check(`at ${width} px on /review, the Inbox is ${width === 701 ? "the quiet column" : "main's"}, and it fits`, (width === 701 ? l.quiet : l.mains) && l.fits && !l.overflow, JSON.stringify(l));
+    check(`at ${width} px on /review, the Inbox is ${width === 701 ? "the quiet column" : "the phone Inbox"}, and it fits`, (width === 701 ? l.quiet : l.phone) && l.fits && !l.overflow, JSON.stringify(l));
     await page.screenshot({ path: join(SHOTS, `list-inbox-${width}-light.png`) });
   }
   // A hovered row, across the line and back.
@@ -1523,7 +1543,7 @@ try {
   check("at 1280 a hovered row draws its actions over its line", (await crossing.locator(".web-inbox-strip").evaluate((el) => getComputedStyle(el).position)) === "absolute");
   await resize(699);
   let l = await look();
-  check("hovered, then 699 px: main's Inbox, nothing past the right edge", l.mains && !l.overflow && l.inert === 0, JSON.stringify(l));
+  check("hovered, then 699 px: the phone Inbox, nothing past the right edge", l.phone && !l.overflow && l.inert === 0, JSON.stringify(l));
   await resize(1280);
   await park(page);
   await frames(page);
@@ -1535,11 +1555,13 @@ try {
   await page.getByRole("menu").waitFor({ timeout: 5000 });
   await resize(699);
   await settleMenu("a menu opened at 1280, then 699 px");
-  await page.locator(".web-inbox-row", { hasText: "Looks like" }).first().getByRole("button", { name: /^Change the type/ }).click();
-  await page.getByRole("menu").waitFor({ timeout: 5000 });
+  // At 699 a row's choices open in the row (the phone Inbox has no row menus); widened, the quiet column has none open.
+  await page.locator(".web-inbox-row", { hasText: "Looks like" }).first().getByRole("button", { name: "Change", exact: true }).click();
+  await page.locator(".web-inbox-row.is-open .web-inbox-choices").waitFor({ timeout: 5000 });
   await resize(1280);
   await park(page);
-  await settleMenu("a menu opened at 699 px, then 1280");
+  l = await look();
+  check("a phone row's choices opened at 699 px, then 1280: the quiet column, no row open, no menu, nothing inert", l.quiet && l.open === 0 && l.menus === 0 && l.inert === 0, JSON.stringify(l));
   check("…and no row is left showing its actions", (await strayStrips()) === 0);
   await resize(1280);
 
