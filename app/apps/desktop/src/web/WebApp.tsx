@@ -1238,6 +1238,9 @@ function WebWorkspace({
   const railPhone = useRailPhone();
   // The Inbox sheet exists only while its column is a sheet: widening the window or another theme puts it back.
   const inboxSheetOn = showInbox && inboxSheet && phoneInboxOn;
+  // On a phone the list column is on the screen only while it is in front (`list-up`) or the Inbox is its sheet;
+  // anything opened covers it (`display: none`).
+  const listInFront = (showList && listUp) || showReview;
   inboxSheetOnRef.current = inboxSheetOn;
   useEffect(() => {
     if (!phoneInboxOn) setInboxSheet(false);
@@ -1971,7 +1974,7 @@ function WebWorkspace({
   return (
     <div className="app-shell web-shell">
       <div
-        className={`app web-workspace${showList || showInbox ? " has-list" : ""}${showInbox ? " has-inbox" : ""}${inboxSheetOn ? " inbox-sheet" : ""}${(showList && listUp) || showReview ? " list-up" : ""}${rail ? " is-rail" : ""}${listHidden ? " list-hidden" : ""}`}
+        className={`app web-workspace${showList || showInbox ? " has-list" : ""}${showInbox ? " has-inbox" : ""}${inboxSheetOn ? " inbox-sheet" : ""}${listInFront ? " list-up" : ""}${rail ? " is-rail" : ""}${listHidden ? " list-hidden" : ""}`}
       >
         <aside
           className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}${rail ? " is-rail" : ""}${sidebarIcons ? ` ${sidebarIcons}` : ""}`}
@@ -2287,6 +2290,7 @@ function WebWorkspace({
             onClose={showReview ? null : () => setInboxKept(false)}
             sheet={inboxSheetOn ? { onClose: closeInboxSheet } : null}
             resetKey={location.pathname}
+            shown={listInFront || inboxSheetOn}
             covered={searchOpen}
             // A filed page shows under its type: the sidebar's Types and every list are read again.
             // (A moment later, once the server has indexed the new type, like a seeded page.)

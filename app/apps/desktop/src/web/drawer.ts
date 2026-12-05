@@ -75,9 +75,29 @@ export function nextRovingIndex(current: number, count: number, key: string): nu
 const FOCUSABLE =
   'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
-/** The elements Tab stops at inside `root`, in order: focusable, not taken out of the order, drawn. */
+/**
+ * The elements Tab stops at inside `root`, in order: focusable, not taken out of the order (`tabindex="-1"`, inside an
+ * `inert`, `hidden` or `aria-hidden` subtree), and drawn (not `display: none` or `visibility: hidden`, not of no size).
+ * An inert button the browser will not focus must not count: a written Inbox row keeps its words, inert, and counting
+ * them made a trap take its last stop for a later one, so Tab left the sheet (review round 4 of the phone Inbox).
+ */
 export function tabStops(root: HTMLElement): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0);
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => {
+    if (el.tabIndex < 0 || el.closest('[inert], [hidden], [aria-hidden="true"]')) return false;
+    const box = el.getBoundingClientRect();
+    return el.getClientRects().length > 0 && (box.width > 0 || box.height > 0) && getComputedStyle(el).visibility !== "hidden";
+  });
+}
+
+/**
+ * Where Tab goes inside a trap that moves focus itself on every Tab, not only at its ends: the next stop, or the
+ * previous with Shift, round from the last to the first. `focused` -1 (focus outside): the first, or the last with
+ * Shift. `null` with no stop at all.
+ */
+export function cycleTabTarget(focused: number, count: number, shift: boolean): number | null {
+  if (count === 0) return null;
+  if (focused < 0) return shift ? count - 1 : 0;
+  return (focused + (shift ? count - 1 : 1)) % count;
 }
 
 /**

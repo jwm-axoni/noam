@@ -35,7 +35,7 @@ import { inboxRenamed } from "./renameReviewModel";
 import { useQuietList } from "./NoteListColumn";
 import { useMascotTheme } from "./HelperPrefs";
 import { useRailPhone } from "./sidebarRail";
-import { tabStops, trapTabTarget } from "./drawer";
+import { cycleTabTarget, tabStops } from "./drawer";
 import {
   confirmLabel,
   doneReason,
@@ -189,6 +189,7 @@ export function InboxColumn({
   onApproved,
   sheet = null,
   resetKey = "",
+  shown = true,
   covered = false,
 }: {
   api: ApiClient;
@@ -211,6 +212,11 @@ export function InboxColumn({
   onApproved: (docId: string) => void;
   /** On a phone in Serenity over an open page: drawn as a bottom sheet; `onClose` puts it away. */
   sheet?: { onClose: () => void } | null;
+  /**
+   * Whether the Inbox is on the screen: false on a phone while an opened page covers it (`WebApp.tsx`, the same
+   * condition as the `list-up` class). What is under the finger is watched only while it is (review round 4).
+   */
+  shown?: boolean;
   /** Changes when the list is drawn anew around it (another page): an open row closes, written rows go. */
   resetKey?: string;
   /** Something modal is over it (Search): an open row closes in place, written rows stay. */
@@ -275,16 +281,19 @@ export function InboxColumn({
   // the rows, the Inbox's place on the screen, or what lies over its write words (`inboxUnderFinger.ts`).
   const [listEl, setListEl] = useState<HTMLUListElement | null>(null);
   const underFinger = useRef<UnderFinger | null>(null);
+  // Only while the phone Inbox is on the screen: hidden behind an opened page, closed, unmounted or at 701 px and up,
+  // no frame callback or observer is left; shown again, it starts over, and starting counts as a move.
+  const watching = phone && shown;
   useEffect(() => {
     const root = rootRef.current;
-    if (!phone || !listEl || !root) return;
+    if (!watching || !listEl || !root) return;
     const watch = watchUnderFinger(root, listEl, gate);
     underFinger.current = watch;
     return () => {
       watch.stop();
       underFinger.current = null;
     };
-  }, [phone, listEl, gate]);
+  }, [watching, listEl, gate]);
   // Search over the list: an open row closes in place, as Escape closes it, and the written rows stay, so the list is
   // where it was when Search goes.
   useLayoutEffect(() => {
@@ -871,8 +880,11 @@ export function InboxColumn({
         return;
       }
       if (e.key !== "Tab") return;
-      const items = tabStops(root);
-      const target = trapTabTarget(items.indexOf(document.activeElement as HTMLElement), items.length, e.shiftKey);
+      // Tab goes round the sheet and, while a toast shows over it, that toast's Dismiss after the sheet's last stop:
+      // the one thing outside the sheet a keyboard may need while it is open (review round 4).
+      const toasts = document.querySelector<HTMLElement>(".toast-viewport");
+      const items = [...tabStops(root), ...(toasts ? tabStops(toasts) : [])];
+      const target = cycleTabTarget(items.indexOf(document.activeElement as HTMLElement), items.length, e.shiftKey);
       if (target === null) return;
       e.preventDefault();
       items[target].focus();
