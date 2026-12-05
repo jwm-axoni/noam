@@ -167,12 +167,12 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
     const gate = pressGate(() => t);
     gate.moved();
     t = 350;
-    gate.pressed();
+    gate.pressed(t);
     t = 500;
     expect(gate.acts()).toBe(false);
     gate.ended();
     t = 450;
-    gate.pressed();
+    gate.pressed(t);
     expect(gate.acts()).toBe(true);
   });
 
@@ -182,7 +182,7 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
       const gate = pressGate(() => t);
       gate.moved();
       t += after;
-      gate.pressed();
+      gate.pressed(t);
       expect(gate.acts()).toBe(true);
     }
   });
@@ -190,10 +190,41 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
   it("a key press is never held, however soon after the move", () => {
     let t = 0;
     const gate = pressGate(() => t);
-    gate.pressed();
+    gate.pressed(t);
     gate.moved();
     t = 10;
     gate.ended();
+    expect(gate.acts()).toBe(true);
+  });
+
+  it("judges a press by when it BEGAN, not when its handler ran (review round 5): began at 384, handled at 402", () => {
+    let t = 0;
+    const gate = pressGate(() => t);
+    gate.moved(0);
+    t = 402;
+    gate.pressed(384);
+    expect(gate.acts()).toBe(false);
+    // Began at 450 and handled at 480 (a busy page): it acts.
+    t = 480;
+    gate.pressed(450);
+    expect(gate.acts()).toBe(true);
+  });
+
+  it("a move is stamped when it happened: a resize at 100 seen by the frame at 116 holds a press begun at 505, not 510", () => {
+    let t = 116;
+    const gate = pressGate(() => t);
+    gate.moved(100);
+    t = 520;
+    gate.pressed(499);
+    expect(gate.acts()).toBe(false);
+    gate.pressed(500);
+    expect(gate.acts()).toBe(true);
+    // A later move than the one stamped wins; an earlier one reported late does not move the clock back.
+    gate.moved(300);
+    gate.moved(200);
+    gate.pressed(650);
+    expect(gate.acts()).toBe(false);
+    gate.pressed(700);
     expect(gate.acts()).toBe(true);
   });
 
@@ -204,10 +235,10 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
     t = 600;
     gate.moved();
     t = 900;
-    gate.pressed();
+    gate.pressed(t);
     expect(gate.acts()).toBe(false);
     t = 1000;
-    gate.pressed();
+    gate.pressed(t);
     expect(gate.acts()).toBe(true);
   });
 });
@@ -262,18 +293,18 @@ describe("what is under the finger", () => {
     const gate = pressGate(() => t);
     gate.movedOver(box(16, 780));
     t = 50;
-    gate.pressed([60, 800]);
+    gate.pressed(t, [60, 800]);
     expect(gate.acts()).toBe(false);
-    gate.pressed([60, 300]);
+    gate.pressed(t, [60, 300]);
     expect(gate.acts()).toBe(true);
     // A key, or a press whose point is unknown (the page under the sheet), is judged by whole moves only.
-    gate.pressed();
+    gate.pressed(t);
     expect(gate.acts()).toBe(true);
     t = 399;
-    gate.pressed([60, 800]);
+    gate.pressed(t, [60, 800]);
     expect(gate.acts()).toBe(false);
     t = 400;
-    gate.pressed([60, 800]);
+    gate.pressed(t, [60, 800]);
     expect(gate.acts()).toBe(true);
   });
 });

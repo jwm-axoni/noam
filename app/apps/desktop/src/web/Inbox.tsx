@@ -910,7 +910,8 @@ export function InboxColumn({
         phone
           ? (e) => {
               underFinger.current?.flush();
-              gate.pressed([e.clientX, e.clientY]);
+              // When the press began, by its own event time: a busy page runs this handler late (review round 5).
+              gate.pressed(e.nativeEvent.timeStamp, [e.clientX, e.clientY]);
             }
           : undefined
       }

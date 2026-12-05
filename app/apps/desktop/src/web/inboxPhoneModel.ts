@@ -148,8 +148,9 @@ export function rowWrites(state: RowsInHand, key: string): boolean {
 export const LAYOUT_SETTLE_MS = 400;
 
 /**
- * Whether the pointer press under way may act. Measured when the press BEGINS (pointerdown), never at its
- * release: a press that began 350 ms after the move and released at 500 was still aimed at what was there before.
+ * Whether the pointer press under way may act. Measured when the press BEGINS (its pointerdown's own time), never at
+ * its release and never when a handler got to it: a press that began 350 ms after the move and released at 500, or
+ * that began at 384 and reached its handler at 402 (a busy page), was still aimed at what was there before.
  * `pressAt` null: no pointer press is under way (a key, or a click with no press, such as assistive technology),
  * which is never held. `movedAt` null: nothing moved yet.
  */
@@ -158,19 +159,28 @@ export function pressActs(movedAt: number | null, pressAt: number | null): boole
 }
 
 export interface PressGate {
-  /** Everything under the pointer changed: the rows moved, or the Inbox moved or resized on the screen. */
-  moved(): void;
+  /**
+   * Everything under the pointer changed: the rows moved, or the Inbox moved or resized on the screen. `at`: when it
+   * did, as early as is known and never earlier than it happened (a later move than the last one stamped counts).
+   */
+  moved(at?: number): void;
   /** What is drawn over this part of the screen changed (something came, moved or went): a press inside it waits. */
-  movedOver(box: Box): void;
-  /** A pointer press began (pointerdown), at this point of the screen when it is known. */
-  pressed(at?: readonly [number, number]): void;
+  movedOver(box: Box, at?: number): void;
+  /**
+   * A pointer press began at `began` (its pointerdown event's own `timeStamp`, on the clock `now` reads), at this
+   * point of the screen when it is known. Not when a handler got to it: a busy page delivers a press late.
+   */
+  pressed(began: number, at?: readonly [number, number]): void;
   /** No pointer press is under way any more: it ended in an activation or was cancelled, or a key was pressed. */
   ended(): void;
   /** Whether the activation being handled may act (`pressActs`). */
   acts(): boolean;
 }
 
-/** The 400 ms rule over one clock (`now`, injected: `performance.now` in the app, a counter in the tests). */
+/**
+ * The 400 ms rule over one clock (`now`, injected: `performance.now` in the app, a counter in the tests). Times given
+ * to it (a press's start, a move's) are on that clock.
+ */
 export function pressGate(now: () => number): PressGate {
   let movedAt: number | null = null;
   let pressAt: number | null = null;
@@ -179,15 +189,15 @@ export function pressGate(now: () => number): PressGate {
   let over: Array<{ box: Box; at: number }> = [];
   const inside = ([x, y]: readonly [number, number], [left, top, width, height]: Box) => x >= left && x <= left + width && y >= top && y <= top + height;
   return {
-    moved: () => {
-      movedAt = now();
+    moved: (at = now()) => {
+      movedAt = movedAt === null ? at : Math.max(movedAt, at);
     },
-    movedOver: (box) => {
+    movedOver: (box, at = now()) => {
       const t = now();
-      over = [...over.filter((o) => t - o.at < LAYOUT_SETTLE_MS), { box, at: t }];
+      over = [...over.filter((o) => t - o.at < LAYOUT_SETTLE_MS), { box, at }];
     },
-    pressed: (at) => {
-      pressAt = now();
+    pressed: (began, at) => {
+      pressAt = began;
       pressPoint = at ?? null;
     },
     ended: () => {

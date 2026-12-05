@@ -105,8 +105,13 @@ export function watchUnderFinger(root: HTMLElement, list: HTMLElement, gate: Pre
     return top && (top === el || el.contains(top)) ? box : null;
   };
   let outsideChanged = false;
+  // When the newest change outside the Inbox was made (this callback runs right after it): a layer that came or went
+  // with it is stamped then, not at the frame that looked (review round 5: stamp a move at its earliest honest time).
+  let outsideAt = 0;
   const outside = new MutationObserver((records) => {
-    if (records.some((r) => !root.contains(r.target))) outsideChanged = true;
+    if (!records.some((r) => !root.contains(r.target))) return;
+    outsideChanged = true;
+    outsideAt = performance.now();
   });
   outside.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
   let scrolledAt = 0;
@@ -114,21 +119,36 @@ export function watchUnderFinger(root: HTMLElement, list: HTMLElement, gate: Pre
     scrolledAt ||= performance.now();
   };
   list.addEventListener("scroll", onScroll, { passive: true });
+  // The newest resize of the window or the visual viewport, by its event's own time: the Inbox's place changed then.
+  let resizedAt = 0;
+  const onResize = (e: Event) => {
+    resizedAt = e.timeStamp;
+  };
+  window.addEventListener("resize", onResize);
+  window.visualViewport?.addEventListener("resize", onResize);
+  let lookedAt = performance.now();
 
   let place = placeNow();
   let cover = coverNow();
   const look = (always: boolean) => {
+    // Each change is stamped when it is known to have happened, never earlier: a resize at its event, a layer at the
+    // outside change it came with, anything else when this look sees it (an animation's step, a change found at a press).
+    const now = performance.now();
+    const since = lookedAt;
+    lookedAt = now;
     const p = placeNow();
     const shifted = placeMoved(place, p);
     place = p;
-    if (shifted) moved();
+    if (shifted) gate.moved(resizedAt > since ? resizedAt : now);
     const scrolled = scrolledAt > 0;
-    const due = scrolled && performance.now() - scrolledAt >= 100;
-    if (!always && !shifted && !outsideChanged && !due && !animatingOutside(root)) return;
+    const due = scrolled && now - scrolledAt >= 100;
+    const animating = animatingOutside(root);
+    if (!always && !shifted && !outsideChanged && !due && !animating) return;
+    const coverAt = outsideChanged && outsideAt > since && !animating ? outsideAt : now;
     outsideChanged = false;
     const c = coverNow();
     // A look after the person's own scroll only replaces the last one: the words moved, not what lies over them.
-    if (!scrolled || shifted) for (const box of coverChanges(cover, c, stillThere)) gate.movedOver(box);
+    if (!scrolled || shifted) for (const box of coverChanges(cover, c, stillThere)) gate.movedOver(box, coverAt);
     scrolledAt = 0;
     cover = c;
   };
@@ -143,6 +163,8 @@ export function watchUnderFinger(root: HTMLElement, list: HTMLElement, gate: Pre
     stop: () => {
       cancelAnimationFrame(frame);
       list.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onResize);
+      window.visualViewport?.removeEventListener("resize", onResize);
       sizes.disconnect();
       rows.disconnect();
       outside.disconnect();

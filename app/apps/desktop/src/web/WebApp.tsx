@@ -88,7 +88,7 @@ import { defaultBrowserHost, useWebHost, WebHostContext, type ShellLocation, typ
 import { INBOX_ICON, useNeedsReview } from "./ReviewPage";
 import { InboxColumn, usePhoneInbox, useToSort } from "./Inbox";
 import { inboxBadge } from "./inboxModel";
-import { inboxOpensAsSheet, pressGate } from "./inboxPhoneModel";
+import { inboxOpensAsSheet, pressGate, type PressGate } from "./inboxPhoneModel";
 import { HomePage } from "./HomePage";
 import { homeTrailSub } from "./homeModel";
 import { HomeSubPageView, homeSubPageLabel } from "./HomeSections";
@@ -189,6 +189,15 @@ import {
 } from "./KnowledgeBase";
 import { actionsFor, kbCrumbs, inKnowledgeBasePath, kbForSpace, linkableNotes, publishTargets, sideFor, type KbSide } from "./kbModel";
 import { Avatar } from "../components/Avatar";
+
+/**
+ * Stamps the page gate once React has put the change just asked for into the page (its sheet closed, a page opened):
+ * a move is stamped when it happened, never before (review round 5). Called from a click or key handler, after the
+ * state change: React commits that update in a microtask it queued first.
+ */
+function stampAfterCommit(gate: PressGate) {
+  queueMicrotask(() => gate.moved());
+}
 
 /** The open page as the row menu's windows take it (Rename, Move to…, Delete in the ⋯ menu). */
 function pageTarget(n: { docId: string; path: string; label: string }): RowTarget {
@@ -1266,7 +1275,8 @@ function WebWorkspace({
       e.stopPropagation();
     };
     const down = (e: PointerEvent) => {
-      pageGate.pressed();
+      // When the press began (its own event time), not when this listener ran (review round 5).
+      pageGate.pressed(e.timeStamp);
       held = !pageGate.acts();
       hold(e);
     };
@@ -1295,9 +1305,9 @@ function WebWorkspace({
     };
   }, [pageGate]);
   const closeInboxSheet = useCallback(() => {
-    pageGate.moved();
     setInboxSheet(false);
     setInboxKept(false);
+    stampAfterCommit(pageGate);
   }, [pageGate]);
   // Opening the sheet reads both of its lists again, as opening the Inbox's own page does.
   const reloadReviewFeed = review.reload;
@@ -2156,13 +2166,14 @@ function WebWorkspace({
               onInbox={() => {
                 setSheetOpen(false);
                 setListUp(false);
-                if (phoneInboxOn) pageGate.moved();
                 if (inboxOpensAsSheet({ phoneInbox: phoneInboxOn, onNote: !isPage && !!wantedDocId })) {
                   setInboxKept(true);
                   setInboxSheet(true);
+                  if (phoneInboxOn) stampAfterCommit(pageGate);
                   return;
                 }
                 navigate(reviewHref(vaultKey(vault)));
+                if (phoneInboxOn) stampAfterCommit(pageGate);
               }}
               // A list's row is the open one only while that list is on screen (never beside the Inbox or the knowledge base front page).
               list={showList ? list : null}
@@ -2282,9 +2293,9 @@ function WebWorkspace({
               setInboxKept(true);
               // Picking a row closes the phone's sheet, even when it is the page already open; the page comes
               // up under the finger (`pageGate`).
-              if (phoneInboxOn) pageGate.moved();
               setInboxSheet(false);
               navigate(noteHref(vaultKey(v), item.docId));
+              if (phoneInboxOn) stampAfterCommit(pageGate);
             }}
             onOpenSidebar={() => setSheetOpen(true)}
             onClose={showReview ? null : () => setInboxKept(false)}
