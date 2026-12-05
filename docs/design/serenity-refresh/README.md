@@ -765,7 +765,12 @@ finger aimed at something else. Here that is taken away by structure, plus one r
    aimed at one of them lands on the open row's chips or on a grey button (`aria-disabled`, the quiet grey).
 3. **A press that begins under 400 ms after what is under the finger changed writes nothing.** A write word that
    ends up under a point where, less than 400 ms earlier, something else was, does not take the press: a pointer press
-   that BEGINS there (its `pointerdown`, not its release) less than 400 ms after the change writes nothing, and once
+   that BEGINS there less than 400 ms after the change writes nothing. When it began is its `pointerdown`'s own
+   `timeStamp` (on the same clock), never its release and never when a handler got to it: a busy page that runs the
+   handler at 423 ms still judges a press begun at 384 (review round 5). A change is stamped when it happened, never
+   earlier (a resize at its event's time, a layer at the change outside the Inbox that brought it, the sheet closing or
+   a page opening right after React has put it in the page, anything else when an observer sees it, a frame later at
+   most). Once
    the sheet or the list went, a press does nothing at all on the page that came up under it. It was aimed at what was
    there before: nobody reads a new screen and aims again in under 400 ms. From 400 ms on a press acts on its first
    activation; a key is never held; the person's own scrolling changes nothing. One clock, `performance.now`, injected
@@ -864,6 +869,12 @@ finger aimed at something else. Here that is taken away by structure, plus one r
   anything invisible or of no size, which counted made the trap take its last stop for a later one (round 4 found
   Tab leaving the sheet from a written last row, and Shift+Tab from Close Inbox staying put). Properties, Comments
   and the sidebar sheet, whose drawers share the helper, Tab exactly as on `main` (below).
+- **When a change "happened"** (review round 5). A change is stamped when a press would first land on what came: a
+  layer that went, when the page outside the Inbox changed (its `MutationObserver`, a microtask after the change);
+  the sheet closing or a page opening, once React has put it in the page; a resize, at its event. The screen shows it
+  at the next frame, up to about 16 ms later, so a press begun 400 ms after the stamp can be as little as about 384 ms
+  after the person could see it. Stamping at the frame instead would hold presses up to a frame longer; the line is
+  where a press starts landing on the new thing, which is also where the script measures it from.
 
 ### Parity: option 3, the sheet
 
@@ -944,7 +955,7 @@ single File it or Still accurate): a gesture passes only when this branch sends 
 meant and, where `main` ran it, no more than `main` sent; a gesture `main` cannot run (it has no sheet) may write only
 where the script names that write (Helpful pressed 450 ms or more after the sheet went).
 
-One run's totals (all five runs of review round 4 gave the same counts; every gesture, cell by cell, is in
+One run's totals (all five runs of review rounds 4 and 5 gave the same counts; every gesture, cell by cell, is in
 [proof/phone-inbox-write-counts.md](./proof/phone-inbox-write-counts.md)):
 
 | Gesture | `main`: replays, writes (most in one) | This branch: replays (list + sheet), writes (most in one) |
@@ -1106,8 +1117,8 @@ The timing reruns. A timed replay is run again (twice at most) for one reason on
 other side of 400 ms than asked. Before an attempt can be put aside it must have written nothing wrong for the times the
 page saw (no write where none may be, none to a row other than the one aimed at, never more than one); one that did fails
 its case at once. Round 4 found the old helper putting aside a write to the wrong row (asked 450, seen 510) because its
-count was right, then accepting a clean attempt at 455. The run feeds the helper that case first: it keeps the wrong
-attempt and the case fails. Every write the probe, the slow-write, re-read and under-the-finger cases, the idle minute
+count was right, then accepting a clean attempt at 455. Round 5 replaced the fixture that fed the helper that case:
+both its times sat above 400 ms, so a helper blind to which row was written passed it too (see below). Every write the probe, the slow-write, re-read and under-the-finger cases, the idle minute
 and the press after a scroll accept is also checked by the row it went to, not only by count. In the five runs, 0 timed replays were run again, each for a press seen on the other side of 400 ms.
 
 | Build | Cases that fail |
@@ -1115,6 +1126,48 @@ and the press after a scroll accept is also checked by the row it went to, not o
 | The watcher run whenever the phone Inbox is mounted (round 3) | 1: hidden behind a page it opened, it still runs a frame loop (61 a second) and all three observers. Closing the sheet, Home and 1280 px end it by unmounting it or by width. |
 | `tabStops` as in round 3 (inert words counted) | 8: every round with a written or busy row, and round 4's own steps. |
 | The sheet's trap without the toasts | 4: every round with a toast showing, and round 4's own steps. |
+
+### When a press began, and every write told by its page (review round 5)
+
+Round 5 found a tap that began 384 ms after the Search window closed reaching its handler at 402 ms and filing the
+page: the gate took the handler's time. It now takes the `pointerdown` event's own `timeStamp`, and a change is
+stamped when it happened (see rule 3). To prove it the run makes the page busy for 30 ms as the press begins (a window
+listener that runs first and spins), so the Inbox's handler runs past 400 ms (run 5; all five runs alike):
+
+| Change | Where | Press began | Its handler ran | Writes |
+|---|---|---|---|---|
+| An overlay over a File it taken away | list | 384 ms | 429 ms | none |
+| An overlay over a File it taken away | list | 451 ms | 487 ms | one, to the page pressed |
+| An overlay over a File it taken away | sheet | 384 ms | 421 ms | none |
+| An overlay over a File it taken away | sheet | 455 ms | 499 ms | one, to the page pressed |
+| The Search window closed (Escape) | list | 383 ms | 424 ms | none |
+| The Search window closed (Escape) | list | 453 ms | 484 ms | one, to the page pressed |
+
+The reviewer's own steps, the Search window closed with Escape and then a tap on the File it it uncovered, timed at
+380, 385 and 390 ms and replayed 60 times with touch (20 each): the page saw the presses 383 to 398 ms after the window
+closed, and none of the 60 wrote; none was run again.
+
+With round 4's handler time put back (both gates), every busy-page press at 380 ms wrote (3 of 3, begun 383 to 386 ms),
+and the Search-close tap wrote from 36 of the 49 presses seen under 400 ms in 60 replays at 380, 390 and 395 ms (8 of
+20 at 380, 19 of 20 at 390): closing the Search window alone keeps the page busy enough to carry a press past the line.
+The branch, on the same 60, wrote from none of its 55 presses seen under 400 ms. Asked at 395 the page saw 400 ms five
+times, too close to tell apart from the line, so the replays above are asked at 380 to 390.
+
+Every write the run causes is checked by the page it went to, setup presses included: the write held while its row is
+tried, the Still accurate that sets off a re-read, the File it that raises a toast, the held File it of the busy row and
+focus rounds, the written rows of the focus rounds, the tab switch's held write, and the sheet's real writes (one each,
+to the row it was made on). The retry helper puts no attempt aside whose setup press wrote anything but its own page.
+Its fixtures each isolate one rule; the first two were run against a validator blind to that rule, and each such
+validator fails its own fixture only:
+
+| Fixture (asked 350, the page saw 405, so a rerun is due) | The real validator | Blind to the page written | Blind to how many writes |
+|---|---|---|---|
+| One write, to another page, where one write to the aimed page is allowed | keeps it: the case fails | puts it aside and keeps a clean second attempt: the case passes | keeps it: the case fails |
+| Two writes, both to the aimed page, where one is allowed | keeps it: the case fails | keeps it: the case fails | puts it aside and keeps a clean second attempt: the case passes |
+| The replay wrote nothing, but its setup press wrote another page | keeps it | keeps it | keeps it |
+
+Round 4's fixture (asked 450, seen 510, the wrong page) passed the page-blind validator, because a write at 510 ms was
+allowed by count and both attempts sat on the same side of 400 ms, so nothing was put aside.
 
 ### Contrast
 
@@ -1161,16 +1214,19 @@ passes 3:1 and is left as it is. The handle measures the same from the tokens (3
 - Cost: while the phone Inbox is on screen, every frame reads two boxes and the viewport; the write words are
   hit-tested (about 3 µs a point, under a millisecond a look) only when something outside the Inbox changed or is
   animating, and at each press.
-- The rule reads the browser's `performance.now` at the move (the observers' callbacks, a frame at most after the rows
-  moved) and at the press's `pointerdown`; a press on a device that delivers `pointerdown` late (a busy main thread) is
-  judged by when it was delivered.
+- A press is judged by its `pointerdown`'s own `timeStamp`, so a busy main thread that delivers it late changes nothing
+  (review round 5). A browser that stamped the event when it delivered it, not when the finger came down, would be
+  judged by that. Chromium uses the time the system gave the input; WebKit was not checked. A row's height change is stamped when the
+  `ResizeObserver` reports it, in the frame that lays it out: the frame's own time stamp can come before the change
+  that caused it, so it is not used. That stamp is up to a frame late, which only holds a press longer.
 - Only Chromium's touch emulation was driven: not Safari or WebKit, a real phone, VoiceOver or TalkBack, or a long press.
 
 ### Proof (built, demo workspace, headless Chromium at 2x)
 
-`app/apps/desktop/scripts/web-e2e-inbox-phone-serenity.mjs` (2,633 checks, run five times back to back: every count
-the same each time and no timed press run again for the run's own lag; four runs passed every check, and run 3 failed
-only its last, a page error from `LiveNote.tsx`'s comment placement, which this PR does not touch: see Known gaps). Against a build of `main`: Serenity at 701 and
+`app/apps/desktop/scripts/web-e2e-inbox-phone-serenity.mjs` (2,849 checks, run five times back to back in review round 5:
+every run passed every check, every count was the same each time and no timed press was run again for the run's own
+lag. In review round 4 run 3 failed only its last check, a page error from `LiveNote.tsx`'s comment placement, which
+this PR does not touch: see Known gaps). Against a build of `main`: Serenity at 701 and
 1280 px, light and dark, and Graphite and Paper & Ink at 390 and 1280, the Inbox on `/review`, beside a page and the
 whole screen, element for element. Before each read both sides park the pointer off the page and wait until hover and
 transitions are still (`still`): review round 2's one failed run read a Paper & Ink File it as hovered on one side

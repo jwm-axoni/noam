@@ -401,10 +401,10 @@ their colours, review round 3) and cannot be opened; a written
 row stays where it was, done and inert, at the height it had when the write landed (`min-height`) and with the choices
 it had open, but only in the list it was written from while that list is on screen (`settlesHere`; a write that lands
 after a tab switch draws nothing); and the one rule of time, the owner's call in review round 1 of PR #272: a pointer
-press that BEGINS (pointerdown) under 400 ms (`LAYOUT_SETTLE_MS`) after what is drawn under it changed writes nothing
-in the Inbox (`Inbox.tsx gate`): a write word that ends up under a point where, less than 400 ms earlier, something
-else was, does not act. What changed is OBSERVED, never listed by cause (`inboxUnderFinger.ts watchUnderFinger`, the
-comparisons pure in `inboxPhoneModel.ts`, review rounds 2 and 3): (a) the rows, a `ResizeObserver` on every row's and on
+press that BEGINS (its pointerdown's own `timeStamp`, never when a handler got to it: review round 5) under 400 ms
+(`LAYOUT_SETTLE_MS`) after what is drawn under it changed writes nothing in the Inbox (`Inbox.tsx gate`): a write word
+that ends up under a point where, less than 400 ms earlier, something else was, does not act. What changed is
+OBSERVED, never listed by cause (`inboxUnderFinger.ts watchUnderFinger`, the comparisons pure in `inboxPhoneModel.ts`, review rounds 2 and 3): (a) the rows, a `ResizeObserver` on every row's and on
 what sits above the list's whole box and a `MutationObserver` on the list's rows; (b) the Inbox's place on the screen, read every
 frame (`placeMoved`: its box, its list's box, the window and the visual viewport at its scale, so a resize, rotation,
 on-screen keyboard, zoom or a bar above the list); (c) what lies over its write words (`coverChanges`: each word's
@@ -421,7 +421,9 @@ invisible or of no size (a written row's inert words made Tab leave the sheet).
 Once the sheet or the list went, and when the phone Inbox comes or goes with the Inbox on screen (a rotation past
 700 px), a press does nothing on the page beneath (`WebApp.tsx pageGate`, window capture listeners, on at every width);
 from 400 ms a press acts on its first activation, and a key is never held. One clock, `performance.now`, injected into
-`pressGate`. Browser proof:
+`pressGate`, which takes "press began at" and "moved at" as numbers; a move is stamped when it happened, never earlier
+(a resize at its event's time, a layer at the outside change that brought it, the sheet closing or a page opening
+right after React commits it, else when an observer sees it). Browser proof:
 `scripts/web-e2e-inbox-phone-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it proves Serenity at 701 and 1280 and
 Graphite and Paper & Ink at 390 and 1280 match `main` element for element, replays every stray-tap gesture on `main`'s
 build counting writes as they are sent (never more than `main`, never one from a single stray tap), times presses
@@ -433,7 +435,9 @@ Dismiss or under a second one) with presses timed from the change, plus an idle 
 and checks that Serenity's phone rows send and say what `main`'s row menus do; contrast read off the screenshot's
 pixels, a busy row's included; the watcher's frame callbacks and observers counted in seven states against fresh
 pages; Tab and Shift+Tab round the sheet with written, busy rows and toasts, and the other drawers' Tab against `main`;
-a timed replay is rerun only for a press seen on the other side of 400 ms, never past a write to the wrong row;
+a timed replay is rerun only for a press seen on the other side of 400 ms, never past a write to the wrong row or a
+setup press that wrote another page; every write, setup presses included, is checked by its page; a press begun at
+about 380 ms on a page kept busy 30 ms, so its handler runs past 400, writes nothing;
 `WEB_E2E_ONLY=class,reread,slow,under,busy,life,focus,drawers` runs those cases alone).
 **Home** (`/v/:vault`; its look is the Serenity refresh's PR 2: option A "Morning Briefing" on the desktop,
 option B "Reading Room" below 700 px, mockups + parity list in `docs/design/serenity-refresh/README.md`; the
