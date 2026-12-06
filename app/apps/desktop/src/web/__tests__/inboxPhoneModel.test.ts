@@ -336,6 +336,29 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
     expect(gate.acts({ detail: 1, pointerId: 3, target: A })).toBe(true);
   });
 
+  it("a press that began on nothing that could write never writes; many later moves forget nothing (review round 11)", () => {
+    let t = 0;
+    const gate = pressGate(() => t);
+    const A = { button: "a" };
+    gate.moved(0);
+    // Began on a muted word (target null), 450 ms after the move; the muting row goes during the hold.
+    gate.pressed(450, FINGER, [10, 10], null);
+    gate.moved(1000);
+    expect(gate.acts({ detail: 1, pointerId: 3, target: A })).toBe(false);
+    // …and with no later move at all.
+    gate.pressed(1500, FINGER, [10, 10], null);
+    expect(gate.acts({ detail: 1, pointerId: 3, target: A })).toBe(false);
+    // Began 300 ms after a move, then 40 more moves during a long hold: still held on release, same button or not.
+    gate.moved(2000);
+    gate.pressed(2300, FINGER, [10, 10], A);
+    for (let i = 0; i < 40; i++) gate.moved(2400 + i * 50);
+    expect(gate.acts({ detail: 1, pointerId: 3, target: A })).toBe(false);
+    // Began 450 ms after the last of them, then 40 more during the hold: acts on the same button.
+    gate.pressed(4800, FINGER, [10, 10], A);
+    for (let i = 0; i < 40; i++) gate.moved(4900 + i * 50);
+    expect(gate.acts({ detail: 1, pointerId: 3, target: A })).toBe(true);
+  });
+
   it("another pointer's click is judged by no press", () => {
     let t = 0;
     const gate = pressGate(() => t);

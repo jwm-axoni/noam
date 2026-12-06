@@ -1240,6 +1240,12 @@ stamp). A move stamped later, while it is held, does not cancel it when its clic
 on (compared by identity); on any other button it is held, and a press that began under 400 ms after a move stays
 held whatever comes later. The page gate gives no targets and keeps the old reading. Unit-tested in the model.
 
+Review round 11 found two edges of that. A press that began on a word muted by another row's open choices wrote when
+that row was removed during the hold: a press now records what it began on only if that row's words could write
+then, and one that began on nothing writable never writes. And 33 scripted resizes during one hold pushed the press's
+own move out of the 32 remembered: each press now keeps the newest move of its own time, and whether a later one came,
+on itself, so nothing stamped during a hold is forgotten.
+
 ### Contrast
 
 Read off the screenshot's pixels (2x): for each text run its own glyphs' box, the box's commonest pixel as the

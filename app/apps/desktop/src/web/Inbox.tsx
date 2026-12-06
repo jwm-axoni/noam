@@ -915,7 +915,11 @@ export function InboxColumn({
           ? (e) => {
               underFinger.current?.flush();
               // When the press began, by its own event time: a busy page runs this handler late (review round 5).
-              gate.pressed(e.nativeEvent.timeStamp, { id: e.pointerId, button: e.button }, [e.clientX, e.clientY], buttonOf(e.target));
+              // What it began on counts only if that row's words could write then: a word muted by another row's
+              // open choices stays unable to write for this press, whatever happens while it is held (review round 11).
+              const on = buttonOf(e.target);
+              const row = on?.closest<HTMLElement>(".web-inbox-row")?.dataset.key;
+              gate.pressed(e.nativeEvent.timeStamp, { id: e.pointerId, button: e.button }, [e.clientX, e.clientY], row !== undefined && rowWrites(handRef.current, row) ? on : null);
             }
           : undefined
       }

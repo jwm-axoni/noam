@@ -420,7 +420,7 @@ last one; the shared `drawer.ts tabStops` skips anything in an `inert`, `hidden`
 invisible or of no size (a written row's inert words made Tab leave the sheet).
 Once the sheet or the list went, and when the phone Inbox comes or goes with the Inbox on screen (a rotation past
 700 px), a press does nothing on the page beneath (`WebApp.tsx pageGate`, window capture listeners, on at every width);
-from 400 ms a press acts on its first activation, and a key is never held. One clock, `performance.now`, injected into
+from 400 ms a press acts on its first activation, and a key is never held. A press is judged by the moves of its own time (stamped up to 50 ms after it began); one stamped later, while it is held, does not cancel it when its click lands on the very button it began on, and a press that began on a word that could not write then (muted or busy) never writes. Presses are kept one to a pointer. One clock, `performance.now`, injected into
 `pressGate`, which takes "press began at" and "moved at" as numbers; a press lasts only from its primary-button
 pointerdown to its own click (`clickOfPress`: a click with `detail` 0, or another pointer's, is judged by no press and
 acts; review round 6); a move is stamped when it happened, never earlier
