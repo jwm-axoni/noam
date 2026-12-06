@@ -767,7 +767,10 @@ finger aimed at something else. Here that is taken away by structure, plus one r
    ends up under a point where, less than 400 ms earlier, something else was, does not take the press: a pointer press
    that BEGINS there less than 400 ms after the change writes nothing. When it began is its `pointerdown`'s own
    `timeStamp` (on the same clock), never its release and never when a handler got to it: a busy page that runs the
-   handler at 423 ms still judges a press begun at 384 (review round 5). A change is stamped when it happened, never
+   handler at 423 ms still judges a press begun at 384 (review round 5). A press is under way only from its
+   primary-button `pointerdown` until its own click, or the next `pointerdown`, key or cancel when no click comes: a
+   click no press made (`detail` 0: a key, `.click()`, assistive technology) or another pointer's is judged by no
+   press and acts, and a right-click begins none (review round 6, `clickOfPress`). A change is stamped when it happened, never
    earlier (a resize at its event's time, a layer at the change outside the Inbox that brought it, the sheet closing or
    a page opening right after React has put it in the page, anything else when an observer sees it, a frame later at
    most). Once
@@ -1169,6 +1172,40 @@ validator fails its own fixture only:
 Round 4's fixture (asked 450, seen 510, the wrong page) passed the page-blind validator, because a write at 510 ms was
 allowed by count and both attempts sat on the same side of 400 ms, so nothing was put aside.
 
+### A press lasts until its own click (review round 6)
+
+Round 6 found a press that ended with no click staying "under way" and swallowing a later one: a held tap on the
+page after `/review` crossed from 701 to 390 px, then `.click()` on Open sidebar 550 ms later (the page gate kept the
+old press and ate the click; `main` delivers it); and a right-click on the File it the Search window uncovered, then
+`.click()` on it (no write; Space wrote one). Both gates now take one rule from the model (rule 3): only a
+primary-button `pointerdown` begins a press, and a click is the press's own only when its `detail` is above 0 and the
+pointer it names, if any, is the press's. The page gate holds only the held press's own events. No timer: a press
+whose click never comes ends at the next `pointerdown`, key or cancel, and judges nothing meanwhile, since any other
+click is judged by no press.
+
+| Case (row gate: Search closed in the list, an overlay taken away in the sheet) | List | Sheet |
+|---|---|---|
+| Right-click at 100 ms, then `.click()` at 150 (the review's steps) | one write, to that page | one write, to that page |
+| A held tap at 100 ms, then `.click()`, Enter or Space at 150 | one write each | one write each |
+| A held tap at 100 ms, then a second tap at 450 / at 250 | one write / none | one write / none |
+| Right-click at 100 ms, then a tap at 450 / at 250 | one write / none | one write / none |
+| A touch cancelled at 100 ms, then a tap at 450 / at 250 | one write / none | one write / none |
+
+| Case (page gate: `/review` from 701 to 390 px; the sheet closed over a page) | List | Sheet |
+|---|---|---|
+| A held tap at 100 ms, then `.click()` on Open sidebar at 550 (the review's steps) | opens | opens |
+| A held tap at 100 ms, then `.click()` or Enter on Open sidebar at 150 | opens | opens |
+| A held tap at 100 ms, then a tap on Open sidebar at 450 / at 250 | opens / stays shut | opens / stays shut |
+
+Every first tap was held (its `pointerdown` came back `defaultPrevented` from the page gate, or wrote nothing in the
+row's). With the rule turned off (any click judged by the press under way, any button beginning one), 6 cases fail:
+both reproductions in the list and the sheet, and the page gate's `.click()` right after a held tap. The others pass
+either way: a key ends the press itself, and a second tap, a tap after a right-click or after a cancel is judged by its
+own `pointerdown`. The resize source is now timed from the resize event's own `timeStamp`, the time the app stamps
+(the review measured a write 392.1 ms after the script's listener and 401.9 ms after the app's stamp); the other timed
+sources already read the same moment as the app (an observer of the same change) or an earlier one (a change the
+script makes itself, which the app sees at the next frame: it can only hold longer).
+
 ### Contrast
 
 Read off the screenshot's pixels (2x): for each text run its own glyphs' box, the box's commonest pixel as the
@@ -1214,6 +1251,9 @@ passes 3:1 and is left as it is. The handle measures the same from the tokens (3
 - Cost: while the phone Inbox is on screen, every frame reads two boxes and the viewport; the write words are
   hit-tested (about 3 µs a point, under a millisecond a look) only when something outside the Inbox changed or is
   animating, and at each press.
+- A click with `detail` above 0 that names no pointer and has no `pointerdown` of its own (a script's synthetic
+  `MouseEvent`; assistive technology that reports one, which was not checked) is judged by the last press when that
+  press's own click never came, until the next `pointerdown`, key or cancel ends it.
 - A press is judged by its `pointerdown`'s own `timeStamp`, so a busy main thread that delivers it late changes nothing
   (review round 5). A browser that stamped the event when it delivered it, not when the finger came down, would be
   judged by that. Chromium uses the time the system gave the input; WebKit was not checked. A row's height change is stamped when the
@@ -1223,9 +1263,9 @@ passes 3:1 and is left as it is. The handle measures the same from the tokens (3
 
 ### Proof (built, demo workspace, headless Chromium at 2x)
 
-`app/apps/desktop/scripts/web-e2e-inbox-phone-serenity.mjs` (2,849 checks, run five times back to back in review round 5:
-every run passed every check, every count was the same each time and no timed press was run again for the run's own
-lag. In review round 4 run 3 failed only its last check, a page error from `LiveNote.tsx`'s comment placement, which
+`app/apps/desktop/scripts/web-e2e-inbox-phone-serenity.mjs` (2,899 checks, run three times back to back in review round 6,
+and its 2,849 of round 5 five times: every run passed every check, every count was the same each time and no timed
+press was run again for the run's own lag. In review round 4 run 3 failed only its last check, a page error from `LiveNote.tsx`'s comment placement, which
 this PR does not touch: see Known gaps). Against a build of `main`: Serenity at 701 and
 1280 px, light and dark, and Graphite and Paper & Ink at 390 and 1280, the Inbox on `/review`, beside a page and the
 whole screen, element for element. Before each read both sides park the pointer off the page and wait until hover and

@@ -421,7 +421,9 @@ invisible or of no size (a written row's inert words made Tab leave the sheet).
 Once the sheet or the list went, and when the phone Inbox comes or goes with the Inbox on screen (a rotation past
 700 px), a press does nothing on the page beneath (`WebApp.tsx pageGate`, window capture listeners, on at every width);
 from 400 ms a press acts on its first activation, and a key is never held. One clock, `performance.now`, injected into
-`pressGate`, which takes "press began at" and "moved at" as numbers; a move is stamped when it happened, never earlier
+`pressGate`, which takes "press began at" and "moved at" as numbers; a press lasts only from its primary-button
+pointerdown to its own click (`clickOfPress`: a click with `detail` 0, or another pointer's, is judged by no press and
+acts; review round 6); a move is stamped when it happened, never earlier
 (a resize at its event's time, a layer at the outside change that brought it, the sheet closing or a page opening
 right after React commits it, else when an observer sees it). Browser proof:
 `scripts/web-e2e-inbox-phone-serenity.mjs` (demo seed; with `WEB_E2E_MAIN_WEB` it proves Serenity at 701 and 1280 and
@@ -438,7 +440,7 @@ pages; Tab and Shift+Tab round the sheet with written, busy rows and toasts, and
 a timed replay is rerun only for a press seen on the other side of 400 ms, never past a write to the wrong row or a
 setup press that wrote another page; every write, setup presses included, is checked by its page; a press begun at
 about 380 ms on a page kept busy 30 ms, so its handler runs past 400, writes nothing;
-`WEB_E2E_ONLY=class,reread,slow,under,busy,life,focus,drawers` runs those cases alone).
+`WEB_E2E_ONLY=class,reread,slow,under,busy,life,focus,drawers,clicks` runs those cases alone).
 **Home** (`/v/:vault`; its look is the Serenity refresh's PR 2: option A "Morning Briefing" on the desktop,
 option B "Reading Room" below 700 px, mockups + parity list in `docs/design/serenity-refresh/README.md`; the
 content model came from option B "Portal" and homepage option A "Featured + News", `docs/design/home-featured/`;
