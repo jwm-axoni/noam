@@ -1202,9 +1202,20 @@ row's). With the rule turned off (any click judged by the press under way, any b
 both reproductions in the list and the sheet, and the page gate's `.click()` right after a held tap. The others pass
 either way: a key ends the press itself, and a second tap, a tap after a right-click or after a cancel is judged by its
 own `pointerdown`. The resize source is now timed from the resize event's own `timeStamp`, the time the app stamps
-(the review measured a write 392.1 ms after the script's listener and 401.9 ms after the app's stamp); the other timed
-sources already read the same moment as the app (an observer of the same change) or an earlier one (a change the
-script makes itself, which the app sees at the next frame: it can only hold longer).
+(the review measured a write 392.1 ms after the script's listener and 401.9 ms after the app's stamp). The other timed
+sources do not share a stamp with the app: the script marks the change with its own observer or as it makes it, and
+the app with its own hit test, so the two can differ by up to a frame. Their presses are therefore asked well away
+from the line (380 to 390 ms, and 450 ms), and a gap is floored, never rounded, before it is put on a side of it
+(review round 7: 399.75 ms had read as 400).
+
+### One press to a pointer (review round 7)
+
+With the mouse held on File it inside the 400 ms, a finger touching the same button and then cancelled let the
+mouse's click through: the gates kept one press, so the finger's replaced the mouse's and its cancel cleared it.
+Both gates now keep a press for each pointer (`pressGate`: `pressed`, `ended(pointer)`, `holds(pointer)`, and `acts`
+judging a click by the press of the pointer it names). A pointer's cancel or click ends only its own press; a key
+no longer ends any (its click has `detail` 0 and is judged by none). In the page gate a held press whose click never
+came is dropped at the next pointerdown once its pointer is up. Unit-tested in the model in both orders.
 
 ### Contrast
 

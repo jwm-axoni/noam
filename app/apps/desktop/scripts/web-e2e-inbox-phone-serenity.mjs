@@ -1080,7 +1080,8 @@ try {
       const from = Date.now();
       await sleep(Math.max(0, s.after - (Date.now() - from)));
       await tap(fileIt.x, fileIt.y, s.hold);
-      gaps = [Math.round(await p.evaluate(() => window.__pressAt - window.__closedAt))];
+      // Gaps are floored, never rounded: 399.75 ms is under the 400 ms line, as the app reads it (review round 7).
+      gaps = [Math.floor(await p.evaluate(() => window.__pressAt - window.__closedAt))];
     } else if (s.run === "spot") {
       if (s.spot === "chip-gap" || s.spot === "under-chips") {
         await tap(words[0].x, words[0].y);
@@ -1171,7 +1172,7 @@ try {
     await sleep(Math.max(0, s.after - (Date.now() - from)));
     await press(p, tb.x + tb.width / 2, tb.y + tb.height / 2, s.hold, touch);
     await settle(p, t);
-    const gap = Math.round(await p.evaluate(() => window.__pressAt - window.__closedAt));
+    const gap = Math.floor(await p.evaluate(() => window.__pressAt - window.__closedAt));
     return { writes: t.writes, docs: t.docs, gaps: [gap], left: await leftOver(p) };
   }
   const sheetCloses = [[60, 0], [150, 0], [250, 0], [350, 0], [350, 150], [450, 0], [1500, 0], [5000, 0]].map(([after, hold]) => ({
@@ -1410,7 +1411,7 @@ try {
       waited = await p.evaluate(() => performance.now() - window.__doneAt);
     }
     await settle(p, t);
-    const gaps = (await p.evaluate(() => window.__downs.map((d) => d - window.__doneAt))).map(Math.round);
+    const gaps = (await p.evaluate(() => window.__downs.map((d) => d - window.__doneAt))).map(Math.floor);
     const after = await rowsNow(p);
     // Every row's box, before the answer and once it landed (and the presses were made): none moved.
     const moved = before.filter((r) => {
@@ -1579,7 +1580,7 @@ try {
     const there = await under(p, aim);
     await press(p, aim.x, aim.y, 0, true);
     await settle(p, t);
-    const gap = Math.round(await p.evaluate(() => window.__downs[0] - window.__movedAt));
+    const gap = Math.floor(await p.evaluate(() => window.__downs[0] - window.__movedAt));
     await p.unroute(re, handler);
     return { aimRow, there, gap, writes: t.writes.slice(setup.length), docs: t.docs.slice(setup.length), setup, triggerDoc: trigger.doc, setupOk: JSON.stringify(setup) === JSON.stringify([trigger.doc]) };
   }
@@ -2039,7 +2040,7 @@ try {
     const there = await under(p, spot);
     await press(p, spot.x, spot.y, 0, touch);
     await settle(p, t);
-    const gap = Math.round(await p.evaluate(() => window.__downs.at(-1) - window.__changedAt));
+    const gap = Math.floor(await p.evaluate(() => window.__downs.at(-1) - window.__changedAt));
     const handled = src.block ? Math.round(await p.evaluate(() => window.__handledAt - window.__changedAt)) : null;
     return { writes: t.writes.slice(before), docs: t.docs.slice(before), gap, handled, there, spot, setupWrong, setupOk: !setupWrong, setupDocs: t.docs.slice(0, before) };
   }
@@ -2098,7 +2099,7 @@ try {
         },
         { css, gone },
       );
-    const downsOf = async () => (await p.evaluate(() => window.__downs.map((d) => d - window.__changedAt))).map(Math.round);
+    const downsOf = async () => (await p.evaluate(() => window.__downs.map((d) => d - window.__changedAt))).map(Math.floor);
 
     // The row's gate: Search closed over the list (the review's own steps), an overlay taken away in the sheet; the
     // steps aim at the File it the change uncovered.
@@ -2336,7 +2337,7 @@ try {
         const aimed = s ? (await under(p, s)).key?.slice(2) : null;
         if (s) await press(p, s.x, s.y, 0, touch);
         await settle(p, t);
-        const gap = Math.round(await p.evaluate(() => window.__downs.at(-1) - window.__scrolledAt));
+        const gap = Math.floor(await p.evaluate(() => window.__downs.at(-1) - window.__scrolledAt));
         check(`${m}, ${surface}: the person scrolls the list, then a press ${gap} ms after the scroll acts on its first activation, on the row pressed`, !!s && t.writes.length - n === 1 && t.docs[n] === aimed && gap < 400, `${t.writes.slice(n).join(", ") || "no writes"}; ${gap} ms`);
         underTable.push({ mode: m, surface, id: "the person's own scroll, then a press", gap, writes: t.writes.length - n });
       }

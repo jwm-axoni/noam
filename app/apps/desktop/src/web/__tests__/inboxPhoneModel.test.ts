@@ -233,19 +233,45 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
     expect(gate.acts()).toBe(true);
   });
 
-  it("a click no press made acts, and ends the press under way (review round 6: a key, `.click()`, assistive technology)", () => {
+  it("a click no press made acts (review round 6: a key, `.click()`, assistive technology)", () => {
     let t = 0;
     const gate = pressGate(() => t);
     gate.moved(0);
     t = 100;
     gate.pressed(100, FINGER);
-    // The press's own click is judged by it, whether or not the click names its pointer.
+    // The press's own click is judged by it, whether or not the click names its pointer, and ends it.
     expect(gate.acts({ detail: 1, pointerId: 3 })).toBe(false);
+    gate.pressed(100, FINGER);
     expect(gate.acts({ detail: 1 })).toBe(false);
-    // A held tap whose click never came, then `.click()` (detail 0): it acts, and the old press is gone.
+    // A held tap whose click never came, then `.click()` (detail 0): it acts.
+    gate.pressed(100, FINGER);
     expect(gate.acts({ detail: 0, pointerId: -1 })).toBe(true);
-    expect(gate.acts({ detail: 1, pointerId: 3 })).toBe(true);
-    expect(gate.acts()).toBe(true);
+  });
+
+  it("presses are kept one to a pointer: a second pointer neither stands in for the first nor ends it (review round 7)", () => {
+    let t = 0;
+    const gate = pressGate(() => t);
+    const MOUSE = { id: 1, button: 0 };
+    gate.moved(0);
+    t = 100;
+    // The mouse goes down and is held; a finger touches the same button and is cancelled; the mouse is released.
+    gate.pressed(100, MOUSE);
+    gate.pressed(120, FINGER);
+    expect(gate.holds(MOUSE.id)).toBe(true);
+    expect(gate.holds(FINGER.id)).toBe(true);
+    gate.ended(FINGER.id);
+    expect(gate.holds(MOUSE.id)).toBe(true);
+    expect(gate.acts({ detail: 1, pointerId: MOUSE.id })).toBe(false);
+    // The other order: the finger's click comes first and is held too, then the mouse's.
+    gate.pressed(100, MOUSE);
+    gate.pressed(120, FINGER);
+    expect(gate.acts({ detail: 1, pointerId: FINGER.id })).toBe(false);
+    expect(gate.acts({ detail: 1, pointerId: MOUSE.id })).toBe(false);
+    // Each later press is judged by its own start.
+    gate.pressed(450, MOUSE);
+    gate.pressed(100, FINGER);
+    expect(gate.acts({ detail: 1, pointerId: MOUSE.id })).toBe(true);
+    expect(gate.acts({ detail: 1, pointerId: FINGER.id })).toBe(false);
   });
 
   it("another pointer's click is judged by no press", () => {

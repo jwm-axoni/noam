@@ -916,9 +916,16 @@ export function InboxColumn({
             }
           : undefined
       }
-      onPointerCancelCapture={phone ? () => gate.ended() : undefined}
-      onKeyDownCapture={phone ? () => gate.ended() : undefined}
-      onClick={phone ? () => gate.ended() : undefined}
+      // Each press ends alone (review round 7): a second pointer's cancel or click must not end the first's.
+      onPointerCancelCapture={phone ? (e) => gate.ended(e.pointerId) : undefined}
+      onClick={
+        phone
+          ? (e) => {
+              const click = activationOf(e.nativeEvent);
+              if (click.detail > 0) gate.ended(click.pointerId);
+            }
+          : undefined
+      }
       onKeyDown={phone ? onPhoneKey : undefined}
       onFocusCapture={
         phone

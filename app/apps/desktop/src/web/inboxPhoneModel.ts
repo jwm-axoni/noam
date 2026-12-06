@@ -195,14 +195,23 @@ export interface PressGate {
    * button (`button` 0; touch and pen report 0) begins a press; any other ends the one under way and begins none.
    */
   pressed(began: number, pointer: { id: number; button: number }, at?: readonly [number, number]): void;
-  /** No pointer press is under way any more: it ended in an activation or was cancelled, or a key was pressed. */
-  ended(): void;
   /**
-   * Whether the press under way may act (`pressActs`), or with `click`, whether that click may: a click that is not the
-   * press's own (`clickOfPress`) ends the press and acts.
+   * That pointer's press is over (its click was handled, or it was cancelled). With no pointer: every press is.
+   * Presses are kept one to a pointer (review round 7): a second pointer going down while the first is still held
+   * must not stand in for the first, nor its end clear it.
+   */
+  ended(pointer?: number): void;
+  /** Whether the press that pointer began is one the rule holds (it began under 400 ms after a move). */
+  holds(pointer: number): boolean;
+  /**
+   * Whether the press under way may act (`pressActs`), or with `click`, whether that click may: it is judged by the
+   * press of the pointer it names, a click no press made (`clickOfPress`) acts, and either way that press is over.
    */
   acts(click?: Activation): boolean;
 }
+
+/** Presses kept at once: more than any hand has pointers; older ones whose click never came fall off. */
+const PRESSES_KEPT = 8;
 
 /**
  * The 400 ms rule over one clock (`now`, injected: `performance.now` in the app, a counter in the tests). Times given
@@ -210,17 +219,22 @@ export interface PressGate {
  */
 export function pressGate(now: () => number): PressGate {
   let movedAt: number | null = null;
-  let pressAt: number | null = null;
-  let pressPoint: readonly [number, number] | null = null;
-  let pressPointer: number | null = null;
-  const clear = () => {
-    pressAt = null;
-    pressPoint = null;
-    pressPointer = null;
-  };
+  interface Press {
+    at: number;
+    point: readonly [number, number] | null;
+  }
+  /** The presses under way, by pointer, oldest first. */
+  const presses = new Map<number, Press>();
   /** The parts of the screen something was drawn over, came to or left, and when: kept for 400 ms. */
   let over: Array<{ box: Box; at: number }> = [];
   const inside = ([x, y]: readonly [number, number], [left, top, width, height]: Box) => x >= left && x <= left + width && y >= top && y <= top + height;
+  const judge = (press: Press | undefined): boolean => {
+    if (!press) return true;
+    if (!pressActs(movedAt, press.at)) return false;
+    const { point, at } = press;
+    return point === null || !over.some((o) => !pressActs(o.at, at) && inside(point, o.box));
+  };
+  const latest = (): [number, Press] | undefined => [...presses].pop();
   return {
     moved: (at = now()) => {
       movedAt = movedAt === null ? at : Math.max(movedAt, at);
@@ -230,18 +244,23 @@ export function pressGate(now: () => number): PressGate {
       over = [...over.filter((o) => t - o.at < LAYOUT_SETTLE_MS), { box, at }];
     },
     pressed: (began, pointer, at) => {
-      const primary = pointer.button === 0;
-      pressAt = primary ? began : null;
-      pressPoint = primary ? (at ?? null) : null;
-      pressPointer = primary ? pointer.id : null;
+      presses.delete(pointer.id);
+      if (pointer.button !== 0) return;
+      presses.set(pointer.id, { at: began, point: at ?? null });
+      while (presses.size > PRESSES_KEPT) presses.delete(presses.keys().next().value as number);
     },
-    ended: clear,
+    ended: (pointer) => {
+      if (pointer === undefined) presses.clear();
+      else presses.delete(pointer);
+    },
+    holds: (pointer) => !judge(presses.get(pointer)),
     acts: (click) => {
-      if (click && !clickOfPress(click, pressPointer)) clear();
-      if (!pressActs(movedAt, pressAt)) return false;
-      const point = pressPoint;
-      const began = pressAt;
-      return point === null || began === null || !over.some((o) => !pressActs(o.at, began) && inside(point, o.box));
+      if (!click) return judge(latest()?.[1]);
+      if (click.detail === 0) return true;
+      const own = click.pointerId === undefined ? latest() : presses.has(click.pointerId) ? ([click.pointerId, presses.get(click.pointerId)!] as [number, Press]) : undefined;
+      if (!own) return true;
+      presses.delete(own[0]);
+      return judge(own[1]);
     },
   };
 }

@@ -88,7 +88,7 @@ import { defaultBrowserHost, useWebHost, WebHostContext, type ShellLocation, typ
 import { INBOX_ICON, useNeedsReview } from "./ReviewPage";
 import { InboxColumn, usePhoneInbox, useToSort } from "./Inbox";
 import { inboxBadge } from "./inboxModel";
-import { activationOf, clickOfPress, inboxOpensAsSheet, pressGate, type PressGate } from "./inboxPhoneModel";
+import { activationOf, inboxOpensAsSheet, pressGate, type PressGate } from "./inboxPhoneModel";
 import { HomePage } from "./HomePage";
 import { homeTrailSub } from "./homeModel";
 import { HomeSubPageView, homeSubPageLabel } from "./HomeSections";
@@ -1268,46 +1268,59 @@ function WebWorkspace({
     wasPhoneInbox.current = phoneInboxOn;
   }, [phoneInboxOn, showInbox, pageGate]);
   useEffect(() => {
-    // The pointer whose press is held: only that press's own events are held, up to its click or, when the hold kept
-    // its click from coming, the next pointerdown, key or cancel (review round 6). A click it did not make (a key's,
-    // `.click()`'s, another pointer's) is never held.
-    let held: number | null = null;
+    // The pointers whose presses are held: only a held press's own events are held, up to its click. One to a pointer
+    // (review round 7): a second pointer going down while the first is held must not free the first's click. A held
+    // press whose click never came is dropped at the next pointerdown, once its pointer is up. A click no press made
+    // (a key's, `.click()`'s) is never held.
+    const held = new Set<number>();
+    const down_ = new Set<number>();
     const hold = (e: Event) => {
-      if (held === null || ("pointerId" in e && (e as PointerEvent).pointerId !== held)) return;
+      if (held.size === 0 || ("pointerId" in e && !held.has((e as PointerEvent).pointerId))) return;
       e.preventDefault();
       e.stopPropagation();
     };
     const down = (e: PointerEvent) => {
+      for (const id of held) if (!down_.has(id)) held.delete(id);
+      down_.add(e.pointerId);
       // When the press began (its own event time), not when this listener ran (review round 5).
       pageGate.pressed(e.timeStamp, { id: e.pointerId, button: e.button });
-      held = pageGate.acts() ? null : e.pointerId;
+      if (pageGate.holds(e.pointerId)) held.add(e.pointerId);
+      else held.delete(e.pointerId);
       hold(e);
     };
+    const up = (e: PointerEvent) => {
+      hold(e);
+      down_.delete(e.pointerId);
+    };
     const click = (e: MouseEvent) => {
-      if (clickOfPress(activationOf(e), held)) {
+      const made = activationOf(e);
+      if (made.detail === 0) return;
+      if (made.pointerId === undefined ? held.size > 0 : held.has(made.pointerId)) {
         e.preventDefault();
         e.stopPropagation();
       }
-      held = null;
-      pageGate.ended();
+      if (made.pointerId === undefined) held.clear();
+      else held.delete(made.pointerId);
+      pageGate.ended(made.pointerId);
     };
-    const cancel = () => {
-      held = null;
-      pageGate.ended();
+    const cancel = (e: PointerEvent) => {
+      held.delete(e.pointerId);
+      down_.delete(e.pointerId);
+      pageGate.ended(e.pointerId);
     };
-    const passOn = ["pointerup", "mousedown", "mouseup", "touchstart", "touchend", "contextmenu"] as const;
+    const passOn = ["mousedown", "mouseup", "touchstart", "touchend", "contextmenu"] as const;
     const opts = { capture: true, passive: false } as const;
     window.addEventListener("pointerdown", down, opts);
+    window.addEventListener("pointerup", up, opts);
     for (const t of passOn) window.addEventListener(t, hold, opts);
     window.addEventListener("click", click, opts);
     window.addEventListener("pointercancel", cancel, true);
-    window.addEventListener("keydown", cancel, true);
     return () => {
       window.removeEventListener("pointerdown", down, opts);
+      window.removeEventListener("pointerup", up, opts);
       for (const t of passOn) window.removeEventListener(t, hold, opts);
       window.removeEventListener("click", click, opts);
       window.removeEventListener("pointercancel", cancel, true);
-      window.removeEventListener("keydown", cancel, true);
     };
   }, [pageGate]);
   const closeInboxSheet = useCallback(() => {
