@@ -226,17 +226,22 @@ export function pressGate(now: () => number): PressGate {
   interface Press {
     at: number;
     point: readonly [number, number] | null;
+    /**
+     * Held by what was drawn over its point when it began, settled then (review round 9): however many changes are
+     * recorded while it stays down (one toast is some hundred boxes), it is still judged by the one it began under.
+     */
+    covered: boolean;
   }
   /** The presses under way, by pointer, oldest first. */
   const presses = new Map<number, Press>();
   /** The parts of the screen something was drawn over, came to or left, and when. */
   let over: Array<{ box: Box; at: number }> = [];
   const inside = ([x, y]: readonly [number, number], [left, top, width, height]: Box) => x >= left && x <= left + width && y >= top && y <= top + height;
+  const coveredAt = (point: readonly [number, number] | null, at: number) => point !== null && over.some((o) => !pressActs(o.at, at) && inside(point, o.box));
   const judge = (press: Press | undefined): boolean => {
     if (!press) return true;
-    if (!pressActs(movedAt, press.at)) return false;
-    const { point, at } = press;
-    return point === null || !over.some((o) => !pressActs(o.at, at) && inside(point, o.box));
+    if (press.covered || !pressActs(movedAt, press.at)) return false;
+    return !coveredAt(press.point, press.at);
   };
   const latest = (): [number, Press] | undefined => [...presses].pop();
   return {
@@ -252,7 +257,7 @@ export function pressGate(now: () => number): PressGate {
     pressed: (began, pointer, at) => {
       presses.delete(pointer.id);
       if (pointer.button !== 0) return;
-      presses.set(pointer.id, { at: began, point: at ?? null });
+      presses.set(pointer.id, { at: began, point: at ?? null, covered: coveredAt(at ?? null, began) });
       while (presses.size > PRESSES_KEPT) presses.delete(presses.keys().next().value as number);
     },
     ended: (pointer) => {

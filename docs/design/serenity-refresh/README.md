@@ -1226,6 +1226,11 @@ once a toast was recorded 550 ms later, because recording it dropped every chang
 is drawn over the Inbox are now kept for 30 s (64 at most), and a press is still judged by when it began. Unit-tested
 in the model; `main` sends both writes in the second case.
 
+Review round 9 reached the same end with one mouse: a slow File it answered while a second press was held, and its
+toast was recorded as 97 boxes, which pushed the Search change out of the 64 kept. Whether a press is held by what was
+drawn over its point is now settled when the press begins and kept on the press, so nothing recorded while it stays
+down can change it. Unit-tested with 200 boxes recorded during the hold.
+
 ### Contrast
 
 Read off the screenshot's pixels (2x): for each text run its own glyphs' box, the box's commonest pixel as the

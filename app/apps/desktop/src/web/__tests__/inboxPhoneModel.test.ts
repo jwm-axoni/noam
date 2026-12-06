@@ -288,10 +288,20 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
     gate.movedOver(TOAST, 650);
     t = 900;
     expect(gate.acts({ detail: 1, pointerId: 3 })).toBe(false);
+    // One toast is some hundred boxes (review round 9): however many are recorded while the press stays down, it is
+    // still held by the change it began under.
+    gate.movedOver(SEARCH, 1000);
+    t = 1100;
+    gate.pressed(1100, FINGER, [100, 200]);
+    t = 1650;
+    for (let i = 0; i < 200; i++) gate.movedOver([0, 600 + (i % 60), 390, 1], 1650);
+    t = 1900;
+    expect(gate.acts({ detail: 1, pointerId: 3 })).toBe(false);
+    t = 2000;
     // A press that begins 400 ms after the toast, under it, acts.
-    gate.pressed(1050, FINGER, [100, 620]);
+    gate.pressed(2050, FINGER, [100, 620]);
     expect(gate.acts({ detail: 1, pointerId: 3 })).toBe(true);
-    gate.pressed(900, FINGER, [100, 620]);
+    gate.pressed(1900, FINGER, [100, 620]);
     expect(gate.acts({ detail: 1, pointerId: 3 })).toBe(false);
   });
 
