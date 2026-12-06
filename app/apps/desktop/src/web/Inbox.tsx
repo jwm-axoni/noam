@@ -175,6 +175,12 @@ type RowMenuProps = { label: string; className: string; wrapClassName?: string; 
 
 /** The button a press began on or a click landed on, for the 400 ms rule's "same thing" (identity); null off any. */
 const buttonOf = (target: EventTarget | null): Element | null => (target instanceof Element ? target.closest("button") : null);
+/**
+ * Whether that button could act when the press began: not disabled (another write of the same kind in flight), not
+ * marked so for assistive technology, and not inside an inert part (a busy or written row's words). Review round 12.
+ */
+const canAct = (button: Element | null): boolean =>
+  !!button && !(button as HTMLButtonElement).disabled && button.getAttribute("aria-disabled") !== "true" && !button.closest("[inert]");
 
 export function InboxColumn({
   api,
@@ -919,7 +925,7 @@ export function InboxColumn({
               // open choices stays unable to write for this press, whatever happens while it is held (review round 11).
               const on = buttonOf(e.target);
               const row = on?.closest<HTMLElement>(".web-inbox-row")?.dataset.key;
-              gate.pressed(e.nativeEvent.timeStamp, { id: e.pointerId, button: e.button }, [e.clientX, e.clientY], row !== undefined && rowWrites(handRef.current, row) ? on : null);
+              gate.pressed(e.nativeEvent.timeStamp, { id: e.pointerId, button: e.button }, [e.clientX, e.clientY], row !== undefined && rowWrites(handRef.current, row) && canAct(on) ? on : null);
             }
           : undefined
       }

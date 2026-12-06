@@ -1246,6 +1246,10 @@ then, and one that began on nothing writable never writes. And 33 scripted resiz
 own move out of the 32 remembered: each press now keeps the newest move of its own time, and whether a later one came,
 on itself, so nothing stamped during a hold is forgotten.
 
+Review round 12: the same with a button that was disabled when the press began (another Still accurate was in flight)
+and enabled by the release. "Could write then" now also means the button itself was not disabled, not marked
+`aria-disabled`, and not inside an inert part.
+
 ### Contrast
 
 Read off the screenshot's pixels (2x): for each text run its own glyphs' box, the box's commonest pixel as the
