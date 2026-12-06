@@ -278,6 +278,27 @@ export function InboxColumn({
   const shownKeys = useMemo(() => (phone ? placeSettled([...liveByKey.keys()], settled) : []), [phone, liveByKey, settled]);
   const shownRef = useRef(shownKeys);
   shownRef.current = shownKeys;
+  // A row whose action words change where it stands (a re-read adds a suggestion: "Choose type" becomes "Change ·
+  // File it" at the same height) puts a write word where its trigger was, and no row moved: that restarts the 400 ms
+  // too. Not the row in hand, whose words change by the person's own taps.
+  const wordsRef = useRef(new Map<string, string>());
+  useLayoutEffect(() => {
+    if (!phone) return void wordsRef.current.clear();
+    const words = new Map<string, string>();
+    for (const [key, row] of liveByKey) {
+      const acts = phoneActions(row, types, Date.now());
+      words.set(key, `${acts.trigger ?? ""}|${acts.main?.does ?? ""}`);
+    }
+    const inHand = handRef.current.open?.key;
+    for (const [key, w] of words) {
+      const was = wordsRef.current.get(key);
+      if (was !== undefined && was !== w && key !== inHand) {
+        gate.moved();
+        break;
+      }
+    }
+    wordsRef.current = words;
+  }, [phone, liveByKey, types, gate]);
   /** The row focus was last in, so a row that leaves the list with focus in it hands focus on. */
   const focusedRow = useRef<string | null>(null);
   // Another tab, page or width, or the sheet opening or closing, draws the list anew under the finger: nothing stays

@@ -359,6 +359,17 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
     expect(gate.acts({ detail: 1, pointerId: 3, target: A })).toBe(true);
   });
 
+  it("a change drawn over a point is not pushed out by a burst of others before the press begins", () => {
+    let t = 0;
+    const gate = pressGate(() => t);
+    gate.movedOver([0, 0, 390, 400], 0);
+    t = 200;
+    for (let i = 0; i < 500; i++) gate.movedOver([0, 600 + (i % 60), 390, 1], 200);
+    t = 300;
+    gate.pressed(300, FINGER, [100, 200]);
+    expect(gate.acts({ detail: 1, pointerId: 3 })).toBe(false);
+  });
+
   it("another pointer's click is judged by no press", () => {
     let t = 0;
     const gate = pressGate(() => t);
@@ -500,6 +511,21 @@ describe("written rows stay where they were", () => {
 
   it("keeps the first row first", () => {
     expect(placeSettled(["b", "c"], [{ key: "a", after: null, index: 0 }])).toEqual(["a", "b", "c"]);
+    // Written bottom to top (b, then a above it): b's neighbour is placed after it in the list of writes.
+    expect(
+      placeSettled(["c"], [
+        { key: "b", after: "a", index: 1 },
+        { key: "a", after: null, index: 0 },
+      ]),
+    ).toEqual(["a", "b", "c"]);
+    expect(
+      placeSettled(["a", "d"], [
+        { key: "c", after: "b", index: 2 },
+        { key: "b", after: "a", index: 1 },
+      ]),
+    ).toEqual(["a", "b", "c", "d"]);
+    // A neighbour that is gone for good: by its old index.
+    expect(placeSettled(["a", "c"], [{ key: "b", after: "x", index: 1 }])).toEqual(["a", "b", "c"]);
   });
 
   it("falls back to where it was when the row it followed is gone too", () => {

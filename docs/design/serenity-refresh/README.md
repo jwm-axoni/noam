@@ -1250,6 +1250,18 @@ Review round 12: the same with a button that was disabled when the press began (
 and enabled by the release. "Could write then" now also means the button itself was not disabled, not marked
 `aria-disabled`, and not inside an inert part.
 
+### Three more from the bot review of that commit
+
+- Written rows went back in the order they were written, so filing B and then A above it drew A, C, B and moved the
+  still-live C up. `placeSettled` now places each written row after the row it followed, whichever was written first.
+- A re-read that gives an existing row a suggestion turns "Choose type" into "Change · File it" at the same height: a
+  write word where the trigger's end was, and no row moved. A row's action words changing (any row but the one in hand)
+  now restarts the 400 ms.
+- The changes drawn over the Inbox were capped at 64, and one animated toast is more: a change under 400 ms old could
+  fall off before a press began. The cap is now 4096.
+
+The bot's fourth point, a layer that leaves during the person's own scroll, is the known gap listed below.
+
 ### Contrast
 
 Read off the screenshot's pixels (2x): for each text run its own glyphs' box, the box's commonest pixel as the

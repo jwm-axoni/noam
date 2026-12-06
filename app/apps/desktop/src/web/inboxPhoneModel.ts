@@ -214,7 +214,8 @@ export interface PressGate {
 
 /** How long, and how many, changes of what is drawn over the Inbox are remembered: longer than a press is held. */
 const OVER_KEPT_MS = 30_000;
-const OVER_KEPT = 64;
+/** Many: one animated toast is a hundred boxes, and none under 400 ms old may fall off (a press not yet begun needs it). */
+const OVER_KEPT = 4096;
 
 /**
  * How much later than a press began a move may be stamped and still count as having come before it: a move is
@@ -422,11 +423,24 @@ export interface SettledPlace {
 export function placeSettled(liveKeys: readonly string[], settled: readonly SettledPlace[]): string[] {
   const done = new Set(settled.map((s) => s.key));
   const out = liveKeys.filter((k) => !done.has(k));
-  for (const s of settled) {
-    const after = s.after === null ? -1 : out.indexOf(s.after);
-    const at = s.after === null ? 0 : after >= 0 ? after + 1 : Math.min(s.index, out.length);
-    out.splice(at, 0, s.key);
+  // A written row goes back right after the row it followed, which may itself be a written row placed later in the
+  // list of writes (B was written, then A above it): place those whose neighbour is there, again and again, and only
+  // what is left by its old index.
+  let waiting = [...settled];
+  for (let placed = true; placed && waiting.length; ) {
+    placed = false;
+    const still: SettledPlace[] = [];
+    for (const s of waiting) {
+      const after = s.after === null ? -1 : out.indexOf(s.after);
+      if (s.after !== null && after < 0) still.push(s);
+      else {
+        out.splice(after + 1, 0, s.key);
+        placed = true;
+      }
+    }
+    waiting = still;
   }
+  for (const s of [...waiting].sort((a, b) => a.index - b.index)) out.splice(Math.min(s.index, out.length), 0, s.key);
   return out;
 }
 
