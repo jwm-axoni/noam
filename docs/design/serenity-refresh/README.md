@@ -1217,6 +1217,15 @@ judging a click by the press of the pointer it names). A pointer's cancel or cli
 no longer ends any (its click has `detail` 0 and is judged by none). In the page gate a held press whose click never
 came is dropped at the next pointerdown once its pointer is up. Unit-tested in the model in both orders.
 
+### A held press keeps the change it began under (review round 8)
+
+Two more cases with a press held down. A mouse held inside the 400 ms made the page gate cancel a later finger's
+`touchstart` and `touchend`, so that tap never became a click: the touch and mouse events that name no pointer are now
+held only for a held press of their own kind. And a press held on a button Search had just uncovered was let through
+once a toast was recorded 550 ms later, because recording it dropped every change older than 400 ms: changes of what
+is drawn over the Inbox are now kept for 30 s (64 at most), and a press is still judged by when it began. Unit-tested
+in the model; `main` sends both writes in the second case.
+
 ### Contrast
 
 Read off the screenshot's pixels (2x): for each text run its own glyphs' box, the box's commonest pixel as the

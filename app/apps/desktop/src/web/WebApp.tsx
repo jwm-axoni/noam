@@ -1272,19 +1272,23 @@ function WebWorkspace({
     // (review round 7): a second pointer going down while the first is held must not free the first's click. A held
     // press whose click never came is dropped at the next pointerdown, once its pointer is up. A click no press made
     // (a key's, `.click()`'s) is never held.
-    const held = new Set<number>();
+    // Each with its kind (review round 8): the touch and mouse events that name no pointer are held only for a held
+    // press of their own kind, so a mouse held down never swallows a later finger's tap, nor the reverse.
+    const held = new Map<number, string>();
     const down_ = new Set<number>();
+    const heldKind = (touch: boolean) => [...held.values()].some((kind) => (kind === "mouse") !== touch);
     const hold = (e: Event) => {
-      if (held.size === 0 || ("pointerId" in e && !held.has((e as PointerEvent).pointerId))) return;
+      if (held.size === 0) return;
+      if ("pointerId" in e ? !held.has((e as PointerEvent).pointerId) : !heldKind(e.type.startsWith("touch"))) return;
       e.preventDefault();
       e.stopPropagation();
     };
     const down = (e: PointerEvent) => {
-      for (const id of held) if (!down_.has(id)) held.delete(id);
+      for (const id of [...held.keys()]) if (!down_.has(id)) held.delete(id);
       down_.add(e.pointerId);
       // When the press began (its own event time), not when this listener ran (review round 5).
       pageGate.pressed(e.timeStamp, { id: e.pointerId, button: e.button });
-      if (pageGate.holds(e.pointerId)) held.add(e.pointerId);
+      if (pageGate.holds(e.pointerId)) held.set(e.pointerId, e.pointerType);
       else held.delete(e.pointerId);
       hold(e);
     };

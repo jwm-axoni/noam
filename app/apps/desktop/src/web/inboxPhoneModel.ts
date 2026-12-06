@@ -210,6 +210,10 @@ export interface PressGate {
   acts(click?: Activation): boolean;
 }
 
+/** How long, and how many, changes of what is drawn over the Inbox are remembered: longer than a press is held. */
+const OVER_KEPT_MS = 30_000;
+const OVER_KEPT = 64;
+
 /** Presses kept at once: more than any hand has pointers; older ones whose click never came fall off. */
 const PRESSES_KEPT = 8;
 
@@ -225,7 +229,7 @@ export function pressGate(now: () => number): PressGate {
   }
   /** The presses under way, by pointer, oldest first. */
   const presses = new Map<number, Press>();
-  /** The parts of the screen something was drawn over, came to or left, and when: kept for 400 ms. */
+  /** The parts of the screen something was drawn over, came to or left, and when. */
   let over: Array<{ box: Box; at: number }> = [];
   const inside = ([x, y]: readonly [number, number], [left, top, width, height]: Box) => x >= left && x <= left + width && y >= top && y <= top + height;
   const judge = (press: Press | undefined): boolean => {
@@ -240,8 +244,10 @@ export function pressGate(now: () => number): PressGate {
       movedAt = movedAt === null ? at : Math.max(movedAt, at);
     },
     movedOver: (box, at = now()) => {
+      // Kept well past 400 ms (review round 8): a press is judged by when it BEGAN, so one still held when a later
+      // layer is recorded must still find the change it began under.
       const t = now();
-      over = [...over.filter((o) => t - o.at < LAYOUT_SETTLE_MS), { box, at }];
+      over = [...over.filter((o) => t - o.at < OVER_KEPT_MS), { box, at }].slice(-OVER_KEPT);
     },
     pressed: (began, pointer, at) => {
       presses.delete(pointer.id);

@@ -274,6 +274,27 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
     expect(gate.acts({ detail: 1, pointerId: FINGER.id })).toBe(false);
   });
 
+  it("a press still held when a later layer is recorded is judged by the change it began under (review round 8)", () => {
+    let t = 0;
+    const gate = pressGate(() => t);
+    const SEARCH: [number, number, number, number] = [0, 0, 390, 400];
+    const TOAST: [number, number, number, number] = [0, 600, 390, 60];
+    // Search leaves at 0; a press begins at 100 on a button it had covered, and is held.
+    gate.movedOver(SEARCH, 0);
+    t = 100;
+    gate.pressed(100, FINGER, [100, 200]);
+    // A toast arrives elsewhere at 650, while the press is still down.
+    t = 650;
+    gate.movedOver(TOAST, 650);
+    t = 900;
+    expect(gate.acts({ detail: 1, pointerId: 3 })).toBe(false);
+    // A press that begins 400 ms after the toast, under it, acts.
+    gate.pressed(1050, FINGER, [100, 620]);
+    expect(gate.acts({ detail: 1, pointerId: 3 })).toBe(true);
+    gate.pressed(900, FINGER, [100, 620]);
+    expect(gate.acts({ detail: 1, pointerId: 3 })).toBe(false);
+  });
+
   it("another pointer's click is judged by no press", () => {
     let t = 0;
     const gate = pressGate(() => t);
