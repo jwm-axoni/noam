@@ -37,6 +37,7 @@ import { useMascotTheme } from "./HelperPrefs";
 import { useRailPhone } from "./sidebarRail";
 import { cycleTabTarget, tabStops } from "./drawer";
 import {
+  activationOf,
   confirmLabel,
   doneReason,
   doneWord,
@@ -258,8 +259,8 @@ export function InboxColumn({
    */
   const gate = useMemo(() => pressGate(() => performance.now()), []);
   const go = (ev: InHandEvent) => setHand((h) => inHand(h, ev));
-  /** Whether a row's write button acts on the activation being handled. */
-  const writes = (key: string) => rowWrites(handRef.current, key) && gate.acts();
+  /** Whether a row's write button acts on this click (a key's, `.click()`'s, or a press's own; `clickOfPress`). */
+  const writes = (key: string, click: MouseEvent) => rowWrites(handRef.current, key) && gate.acts(activationOf(click));
   const [settled, setSettled] = useState<Settled[]>([]);
   /** Counts the times the list was drawn anew, so a write that finishes later knows its list is gone. */
   const view = useRef(0);
@@ -639,8 +640,8 @@ export function InboxColumn({
         disabled={off}
         aria-disabled={muted || undefined}
         {...extra}
-        onClick={() => {
-          if (writes(key)) onWrite();
+        onClick={(e) => {
+          if (writes(key, e.nativeEvent)) onWrite();
         }}
       >
         {label}
@@ -911,7 +912,7 @@ export function InboxColumn({
           ? (e) => {
               underFinger.current?.flush();
               // When the press began, by its own event time: a busy page runs this handler late (review round 5).
-              gate.pressed(e.nativeEvent.timeStamp, [e.clientX, e.clientY]);
+              gate.pressed(e.nativeEvent.timeStamp, { id: e.pointerId, button: e.button }, [e.clientX, e.clientY]);
             }
           : undefined
       }

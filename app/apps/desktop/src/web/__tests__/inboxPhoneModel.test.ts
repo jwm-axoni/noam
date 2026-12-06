@@ -17,6 +17,8 @@ import {
   pickedWrite,
   placeMoved,
   placeSettled,
+  activationOf,
+  clickOfPress,
   pressActs,
   pressGate,
   rowWrites,
@@ -150,6 +152,9 @@ describe("the row in hand", () => {
   });
 });
 
+/** A finger's press: touch pointer 3, the primary button. */
+const FINGER = { id: 3, button: 0 };
+
 describe("a press that began on a layout that has since moved (400 ms)", () => {
   it("is held when it begins under 400 ms after the move, and acts from 400 ms on", () => {
     expect(LAYOUT_SETTLE_MS).toBe(400);
@@ -167,12 +172,12 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
     const gate = pressGate(() => t);
     gate.moved();
     t = 350;
-    gate.pressed(t);
+    gate.pressed(t, FINGER);
     t = 500;
     expect(gate.acts()).toBe(false);
     gate.ended();
     t = 450;
-    gate.pressed(t);
+    gate.pressed(t, FINGER);
     expect(gate.acts()).toBe(true);
   });
 
@@ -182,7 +187,7 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
       const gate = pressGate(() => t);
       gate.moved();
       t += after;
-      gate.pressed(t);
+      gate.pressed(t, FINGER);
       expect(gate.acts()).toBe(true);
     }
   });
@@ -190,7 +195,7 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
   it("a key press is never held, however soon after the move", () => {
     let t = 0;
     const gate = pressGate(() => t);
-    gate.pressed(t);
+    gate.pressed(t, FINGER);
     gate.moved();
     t = 10;
     gate.ended();
@@ -202,11 +207,11 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
     const gate = pressGate(() => t);
     gate.moved(0);
     t = 402;
-    gate.pressed(384);
+    gate.pressed(384, FINGER);
     expect(gate.acts()).toBe(false);
     // Began at 450 and handled at 480 (a busy page): it acts.
     t = 480;
-    gate.pressed(450);
+    gate.pressed(450, FINGER);
     expect(gate.acts()).toBe(true);
   });
 
@@ -215,17 +220,78 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
     const gate = pressGate(() => t);
     gate.moved(100);
     t = 520;
-    gate.pressed(499);
+    gate.pressed(499, FINGER);
     expect(gate.acts()).toBe(false);
-    gate.pressed(500);
+    gate.pressed(500, FINGER);
     expect(gate.acts()).toBe(true);
     // A later move than the one stamped wins; an earlier one reported late does not move the clock back.
     gate.moved(300);
     gate.moved(200);
-    gate.pressed(650);
+    gate.pressed(650, FINGER);
     expect(gate.acts()).toBe(false);
-    gate.pressed(700);
+    gate.pressed(700, FINGER);
     expect(gate.acts()).toBe(true);
+  });
+
+  it("a click no press made acts, and ends the press under way (review round 6: a key, `.click()`, assistive technology)", () => {
+    let t = 0;
+    const gate = pressGate(() => t);
+    gate.moved(0);
+    t = 100;
+    gate.pressed(100, FINGER);
+    // The press's own click is judged by it, whether or not the click names its pointer.
+    expect(gate.acts({ detail: 1, pointerId: 3 })).toBe(false);
+    expect(gate.acts({ detail: 1 })).toBe(false);
+    // A held tap whose click never came, then `.click()` (detail 0): it acts, and the old press is gone.
+    expect(gate.acts({ detail: 0, pointerId: -1 })).toBe(true);
+    expect(gate.acts({ detail: 1, pointerId: 3 })).toBe(true);
+    expect(gate.acts()).toBe(true);
+  });
+
+  it("another pointer's click is judged by no press", () => {
+    let t = 0;
+    const gate = pressGate(() => t);
+    gate.moved(0);
+    t = 100;
+    gate.pressed(100, FINGER);
+    expect(gate.acts({ detail: 1, pointerId: 7 })).toBe(true);
+    expect(clickOfPress({ detail: 1, pointerId: 7 }, 3)).toBe(false);
+    expect(clickOfPress({ detail: 1, pointerId: 3 }, null)).toBe(false);
+  });
+
+  it("only the primary button begins a press: a right-click begins none and ends the one under way", () => {
+    let t = 0;
+    const gate = pressGate(() => t);
+    gate.moved(0);
+    t = 100;
+    gate.pressed(100, { id: 1, button: 2 });
+    expect(gate.acts()).toBe(true);
+    gate.pressed(120, FINGER);
+    expect(gate.acts()).toBe(false);
+    gate.pressed(150, { id: 1, button: 2 });
+    expect(gate.acts({ detail: 0 })).toBe(true);
+  });
+
+  it("a second press is judged by its own pointerdown, not by a held one before it", () => {
+    let t = 0;
+    const gate = pressGate(() => t);
+    gate.moved(0);
+    t = 60;
+    gate.pressed(50, FINGER);
+    expect(gate.acts()).toBe(false);
+    // Its click never came (the tap was held); the next finger is pointer 4.
+    t = 460;
+    gate.pressed(450, { id: 4, button: 0 });
+    expect(gate.acts({ detail: 1, pointerId: 4 })).toBe(true);
+    t = 600;
+    gate.moved(560);
+    gate.pressed(600, { id: 5, button: 0 });
+    expect(gate.acts({ detail: 1, pointerId: 5 })).toBe(false);
+  });
+
+  it("reads a click off its event: a PointerEvent's pointer, and none on a plain MouseEvent", () => {
+    expect(activationOf({ detail: 1, pointerId: 9 } as unknown as MouseEvent)).toEqual({ detail: 1, pointerId: 9 });
+    expect(activationOf({ detail: 0 } as MouseEvent)).toEqual({ detail: 0, pointerId: undefined });
   });
 
   it("each move starts the 400 ms again", () => {
@@ -235,10 +301,10 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
     t = 600;
     gate.moved();
     t = 900;
-    gate.pressed(t);
+    gate.pressed(t, FINGER);
     expect(gate.acts()).toBe(false);
     t = 1000;
-    gate.pressed(t);
+    gate.pressed(t, FINGER);
     expect(gate.acts()).toBe(true);
   });
 });
@@ -293,18 +359,18 @@ describe("what is under the finger", () => {
     const gate = pressGate(() => t);
     gate.movedOver(box(16, 780));
     t = 50;
-    gate.pressed(t, [60, 800]);
+    gate.pressed(t, FINGER, [60, 800]);
     expect(gate.acts()).toBe(false);
-    gate.pressed(t, [60, 300]);
+    gate.pressed(t, FINGER, [60, 300]);
     expect(gate.acts()).toBe(true);
     // A key, or a press whose point is unknown (the page under the sheet), is judged by whole moves only.
-    gate.pressed(t);
+    gate.pressed(t, FINGER);
     expect(gate.acts()).toBe(true);
     t = 399;
-    gate.pressed(t, [60, 800]);
+    gate.pressed(t, FINGER, [60, 800]);
     expect(gate.acts()).toBe(false);
     t = 400;
-    gate.pressed(t, [60, 800]);
+    gate.pressed(t, FINGER, [60, 800]);
     expect(gate.acts()).toBe(true);
   });
 });

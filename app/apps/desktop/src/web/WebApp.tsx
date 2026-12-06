@@ -88,7 +88,7 @@ import { defaultBrowserHost, useWebHost, WebHostContext, type ShellLocation, typ
 import { INBOX_ICON, useNeedsReview } from "./ReviewPage";
 import { InboxColumn, usePhoneInbox, useToSort } from "./Inbox";
 import { inboxBadge } from "./inboxModel";
-import { inboxOpensAsSheet, pressGate, type PressGate } from "./inboxPhoneModel";
+import { activationOf, clickOfPress, inboxOpensAsSheet, pressGate, type PressGate } from "./inboxPhoneModel";
 import { HomePage } from "./HomePage";
 import { homeTrailSub } from "./homeModel";
 import { HomeSubPageView, homeSubPageLabel } from "./HomeSections";
@@ -1268,25 +1268,31 @@ function WebWorkspace({
     wasPhoneInbox.current = phoneInboxOn;
   }, [phoneInboxOn, showInbox, pageGate]);
   useEffect(() => {
-    let held = false;
+    // The pointer whose press is held: only that press's own events are held, up to its click or, when the hold kept
+    // its click from coming, the next pointerdown, key or cancel (review round 6). A click it did not make (a key's,
+    // `.click()`'s, another pointer's) is never held.
+    let held: number | null = null;
     const hold = (e: Event) => {
-      if (!held) return;
+      if (held === null || ("pointerId" in e && (e as PointerEvent).pointerId !== held)) return;
       e.preventDefault();
       e.stopPropagation();
     };
     const down = (e: PointerEvent) => {
       // When the press began (its own event time), not when this listener ran (review round 5).
-      pageGate.pressed(e.timeStamp);
-      held = !pageGate.acts();
+      pageGate.pressed(e.timeStamp, { id: e.pointerId, button: e.button });
+      held = pageGate.acts() ? null : e.pointerId;
       hold(e);
     };
     const click = (e: MouseEvent) => {
-      hold(e);
-      held = false;
+      if (clickOfPress(activationOf(e), held)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      held = null;
       pageGate.ended();
     };
     const cancel = () => {
-      held = false;
+      held = null;
       pageGate.ended();
     };
     const passOn = ["pointerup", "mousedown", "mouseup", "touchstart", "touchend", "contextmenu"] as const;

@@ -158,6 +158,29 @@ export function pressActs(movedAt: number | null, pressAt: number | null): boole
   return pressAt === null || movedAt === null || pressAt - movedAt >= LAYOUT_SETTLE_MS;
 }
 
+/**
+ * The click being handled, as the 400 ms rule reads it: `detail` is 0 when no pointer press made it (a key, `.click()`,
+ * assistive technology), and `pointerId` names the pointer that made it when the click is a PointerEvent.
+ */
+export interface Activation {
+  detail: number;
+  pointerId?: number;
+}
+
+/** The click being handled, read off its DOM event. */
+export function activationOf(e: { detail: number }): Activation {
+  return { detail: e.detail, pointerId: "pointerId" in e ? (e as { pointerId: number }).pointerId : undefined };
+}
+
+/**
+ * Whether `click` is the click of the press pointer `pointer` began (review round 6). A press is under way only from its
+ * pointerdown until that press's click or its end, so a click no press made (`detail` 0) or another pointer's click
+ * is judged by no press at all: a press whose click never came (a held tap, a press dragged off) cannot swallow it.
+ */
+export function clickOfPress(click: Activation, pointer: number | null): boolean {
+  return pointer !== null && click.detail > 0 && (click.pointerId === undefined || click.pointerId === pointer);
+}
+
 export interface PressGate {
   /**
    * Everything under the pointer changed: the rows moved, or the Inbox moved or resized on the screen. `at`: when it
@@ -167,14 +190,18 @@ export interface PressGate {
   /** What is drawn over this part of the screen changed (something came, moved or went): a press inside it waits. */
   movedOver(box: Box, at?: number): void;
   /**
-   * A pointer press began at `began` (its pointerdown event's own `timeStamp`, on the clock `now` reads), at this
-   * point of the screen when it is known. Not when a handler got to it: a busy page delivers a press late.
+   * A pointer went down at `began` (its pointerdown event's own `timeStamp`, on the clock `now` reads), at this point of
+   * the screen when it is known. Not when a handler got to it: a busy page delivers a press late. Only the primary
+   * button (`button` 0; touch and pen report 0) begins a press; any other ends the one under way and begins none.
    */
-  pressed(began: number, at?: readonly [number, number]): void;
+  pressed(began: number, pointer: { id: number; button: number }, at?: readonly [number, number]): void;
   /** No pointer press is under way any more: it ended in an activation or was cancelled, or a key was pressed. */
   ended(): void;
-  /** Whether the activation being handled may act (`pressActs`). */
-  acts(): boolean;
+  /**
+   * Whether the press under way may act (`pressActs`), or with `click`, whether that click may: a click that is not the
+   * press's own (`clickOfPress`) ends the press and acts.
+   */
+  acts(click?: Activation): boolean;
 }
 
 /**
@@ -185,6 +212,12 @@ export function pressGate(now: () => number): PressGate {
   let movedAt: number | null = null;
   let pressAt: number | null = null;
   let pressPoint: readonly [number, number] | null = null;
+  let pressPointer: number | null = null;
+  const clear = () => {
+    pressAt = null;
+    pressPoint = null;
+    pressPointer = null;
+  };
   /** The parts of the screen something was drawn over, came to or left, and when: kept for 400 ms. */
   let over: Array<{ box: Box; at: number }> = [];
   const inside = ([x, y]: readonly [number, number], [left, top, width, height]: Box) => x >= left && x <= left + width && y >= top && y <= top + height;
@@ -196,15 +229,15 @@ export function pressGate(now: () => number): PressGate {
       const t = now();
       over = [...over.filter((o) => t - o.at < LAYOUT_SETTLE_MS), { box, at }];
     },
-    pressed: (began, at) => {
-      pressAt = began;
-      pressPoint = at ?? null;
+    pressed: (began, pointer, at) => {
+      const primary = pointer.button === 0;
+      pressAt = primary ? began : null;
+      pressPoint = primary ? (at ?? null) : null;
+      pressPointer = primary ? pointer.id : null;
     },
-    ended: () => {
-      pressAt = null;
-      pressPoint = null;
-    },
-    acts: () => {
+    ended: clear,
+    acts: (click) => {
+      if (click && !clickOfPress(click, pressPointer)) clear();
       if (!pressActs(movedAt, pressAt)) return false;
       const point = pressPoint;
       const began = pressAt;
