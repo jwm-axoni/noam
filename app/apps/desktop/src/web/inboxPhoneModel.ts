@@ -165,6 +165,8 @@ export function pressActs(movedAt: number | null, pressAt: number | null): boole
 export interface Activation {
   detail: number;
   pointerId?: number;
+  /** What the click landed on (the write button), compared by identity with what its press began on. */
+  target?: unknown;
 }
 
 /** The click being handled, read off its DOM event. */
@@ -194,7 +196,7 @@ export interface PressGate {
    * the screen when it is known. Not when a handler got to it: a busy page delivers a press late. Only the primary
    * button (`button` 0; touch and pen report 0) begins a press; any other ends the one under way and begins none.
    */
-  pressed(began: number, pointer: { id: number; button: number }, at?: readonly [number, number]): void;
+  pressed(began: number, pointer: { id: number; button: number }, at?: readonly [number, number], target?: unknown): void;
   /**
    * That pointer's press is over (its click was handled, or it was cancelled). With no pointer: every press is.
    * Presses are kept one to a pointer (review round 7): a second pointer going down while the first is still held
@@ -214,6 +216,14 @@ export interface PressGate {
 const OVER_KEPT_MS = 30_000;
 const OVER_KEPT = 64;
 
+/**
+ * How much later than a press began a move may be stamped and still count as having come before it: a move is
+ * stamped when an observer or a frame reports it, up to a few frames after it happened.
+ */
+const MOVE_STAMP_SLACK_MS = 50;
+/** Moves remembered, so a press is judged by those of its own time. */
+const MOVES_KEPT = 32;
+
 /** Presses kept at once: more than any hand has pointers; older ones whose click never came fall off. */
 const PRESSES_KEPT = 8;
 
@@ -222,7 +232,8 @@ const PRESSES_KEPT = 8;
  * to it (a press's start, a move's) are on that clock.
  */
 export function pressGate(now: () => number): PressGate {
-  let movedAt: number | null = null;
+  /** When the layout moved, oldest first. */
+  let moves: number[] = [];
   interface Press {
     at: number;
     point: readonly [number, number] | null;
@@ -231,6 +242,8 @@ export function pressGate(now: () => number): PressGate {
      * recorded while it stays down (one toast is some hundred boxes), it is still judged by the one it began under.
      */
     covered: boolean;
+    /** What it began on, when the caller says (the write button). */
+    target: unknown;
   }
   /** The presses under way, by pointer, oldest first. */
   const presses = new Map<number, Press>();
@@ -238,15 +251,27 @@ export function pressGate(now: () => number): PressGate {
   let over: Array<{ box: Box; at: number }> = [];
   const inside = ([x, y]: readonly [number, number], [left, top, width, height]: Box) => x >= left && x <= left + width && y >= top && y <= top + height;
   const coveredAt = (point: readonly [number, number] | null, at: number) => point !== null && over.some((o) => !pressActs(o.at, at) && inside(point, o.box));
-  const judge = (press: Press | undefined): boolean => {
+  /**
+   * A press is judged by the moves of its own time: those stamped up to when it began (and a little after, for a
+   * late stamp). A move stamped later, while it is held, does not cancel it (review round 10: a re-read landing
+   * 550 ms into a hold left the same button under the pointer, and the press was dropped) so long as its click lands
+   * on the very thing it began on; if the caller cannot say that (no targets given), any later move holds it, as
+   * before. A button that moved from under a held pointer gets no click from the browser, and another row's button
+   * that moved under it is another target.
+   */
+  const judge = (press: Press | undefined, click?: Activation): boolean => {
     if (!press) return true;
-    if (press.covered || !pressActs(movedAt, press.at)) return false;
+    if (press.covered) return false;
+    const own = moves.filter((m) => m <= press.at + MOVE_STAMP_SLACK_MS);
+    const later = moves.length > own.length;
+    if (!pressActs(own.length ? Math.max(...own) : null, press.at)) return false;
+    if (later && !(click && click.target !== undefined && press.target !== undefined && click.target === press.target)) return false;
     return !coveredAt(press.point, press.at);
   };
   const latest = (): [number, Press] | undefined => [...presses].pop();
   return {
     moved: (at = now()) => {
-      movedAt = movedAt === null ? at : Math.max(movedAt, at);
+      moves = [...moves, at].sort((a, b) => a - b).slice(-MOVES_KEPT);
     },
     movedOver: (box, at = now()) => {
       // Kept well past 400 ms (review round 8): a press is judged by when it BEGAN, so one still held when a later
@@ -254,10 +279,10 @@ export function pressGate(now: () => number): PressGate {
       const t = now();
       over = [...over.filter((o) => t - o.at < OVER_KEPT_MS), { box, at }].slice(-OVER_KEPT);
     },
-    pressed: (began, pointer, at) => {
+    pressed: (began, pointer, at, target) => {
       presses.delete(pointer.id);
       if (pointer.button !== 0) return;
-      presses.set(pointer.id, { at: began, point: at ?? null, covered: coveredAt(at ?? null, began) });
+      presses.set(pointer.id, { at: began, point: at ?? null, covered: coveredAt(at ?? null, began), target });
       while (presses.size > PRESSES_KEPT) presses.delete(presses.keys().next().value as number);
     },
     ended: (pointer) => {
@@ -271,7 +296,7 @@ export function pressGate(now: () => number): PressGate {
       const own = click.pointerId === undefined ? latest() : presses.has(click.pointerId) ? ([click.pointerId, presses.get(click.pointerId)!] as [number, Press]) : undefined;
       if (!own) return true;
       presses.delete(own[0]);
-      return judge(own[1]);
+      return judge(own[1], click);
     },
   };
 }

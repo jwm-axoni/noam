@@ -173,6 +173,9 @@ const EMPTY_REVIEW: NeedsReviewItem[] = [];
 
 type RowMenuProps = { label: string; className: string; wrapClassName?: string; content: ReactNode; items: readonly MenuEntry[] };
 
+/** The button a press began on or a click landed on, for the 400 ms rule's "same thing" (identity); null off any. */
+const buttonOf = (target: EventTarget | null): Element | null => (target instanceof Element ? target.closest("button") : null);
+
 export function InboxColumn({
   api,
   sort,
@@ -260,7 +263,7 @@ export function InboxColumn({
   const gate = useMemo(() => pressGate(() => performance.now()), []);
   const go = (ev: InHandEvent) => setHand((h) => inHand(h, ev));
   /** Whether a row's write button acts on this click (a key's, `.click()`'s, or a press's own; `clickOfPress`). */
-  const writes = (key: string, click: MouseEvent) => rowWrites(handRef.current, key) && gate.acts(activationOf(click));
+  const writes = (key: string, click: MouseEvent) => rowWrites(handRef.current, key) && gate.acts({ ...activationOf(click), target: buttonOf(click.target) });
   const [settled, setSettled] = useState<Settled[]>([]);
   /** Counts the times the list was drawn anew, so a write that finishes later knows its list is gone. */
   const view = useRef(0);
@@ -912,7 +915,7 @@ export function InboxColumn({
           ? (e) => {
               underFinger.current?.flush();
               // When the press began, by its own event time: a busy page runs this handler late (review round 5).
-              gate.pressed(e.nativeEvent.timeStamp, { id: e.pointerId, button: e.button }, [e.clientX, e.clientY]);
+              gate.pressed(e.nativeEvent.timeStamp, { id: e.pointerId, button: e.button }, [e.clientX, e.clientY], buttonOf(e.target));
             }
           : undefined
       }

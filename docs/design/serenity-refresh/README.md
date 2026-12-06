@@ -1231,6 +1231,15 @@ toast was recorded as 97 boxes, which pushed the Search change out of the 64 kep
 drawn over its point is now settled when the press begins and kept on the press, so nothing recorded while it stays
 down can change it. Unit-tested with 200 boxes recorded during the hold.
 
+### A held press and a later move (review round 10)
+
+The other direction: a press that began 450 ms after the last move, held while a list re-read landed 550 ms later,
+was dropped although the same button was still under the pointer, because the rule compared the press with the
+newest move. A press is now judged by the moves of its own time (those stamped up to 50 ms after it began, for a late
+stamp). A move stamped later, while it is held, does not cancel it when its click lands on the very button it began
+on (compared by identity); on any other button it is held, and a press that began under 400 ms after a move stays
+held whatever comes later. The page gate gives no targets and keeps the old reading. Unit-tested in the model.
+
 ### Contrast
 
 Read off the screenshot's pixels (2x): for each text run its own glyphs' box, the box's commonest pixel as the

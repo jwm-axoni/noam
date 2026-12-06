@@ -305,6 +305,37 @@ describe("a press that began on a layout that has since moved (400 ms)", () => {
     expect(gate.acts({ detail: 1, pointerId: 3 })).toBe(false);
   });
 
+  it("a move stamped while a press is held does not cancel it when its click lands on what it began on (review round 10)", () => {
+    let t = 0;
+    const gate = pressGate(() => t);
+    const A = { button: "a" };
+    const B = { button: "b" };
+    gate.moved(0);
+    // A press that began 450 ms after the move, held while a re-read is stamped at 1000, released on the same button.
+    gate.pressed(450, FINGER, [10, 10], A);
+    gate.moved(1000);
+    expect(gate.acts({ detail: 1, pointerId: 3, target: A })).toBe(true);
+    // The same, but another row's button is under the pointer at the release: held.
+    gate.pressed(1500, FINGER, [10, 10], A);
+    gate.moved(2000);
+    expect(gate.acts({ detail: 1, pointerId: 3, target: B })).toBe(false);
+    // With no targets given (the page gate), any later move holds it, as before.
+    gate.pressed(2500, FINGER);
+    gate.moved(3000);
+    expect(gate.acts({ detail: 1, pointerId: 3 })).toBe(false);
+    // A press that began under 400 ms after a move stays held whatever is stamped later, same button or not.
+    gate.pressed(3100, FINGER, [10, 10], A);
+    gate.moved(3700);
+    expect(gate.acts({ detail: 1, pointerId: 3, target: A })).toBe(false);
+    // A move stamped a moment after the press began (a late stamp) counts as its own: held.
+    gate.pressed(4200, FINGER, [10, 10], A);
+    gate.moved(4230);
+    expect(gate.acts({ detail: 1, pointerId: 3, target: A })).toBe(false);
+    // And a fresh press 400 ms after the last move acts.
+    gate.pressed(4700, FINGER, [10, 10], A);
+    expect(gate.acts({ detail: 1, pointerId: 3, target: A })).toBe(true);
+  });
+
   it("another pointer's click is judged by no press", () => {
     let t = 0;
     const gate = pressGate(() => t);
