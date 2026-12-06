@@ -98,7 +98,8 @@ function check(name, ok, detail = "") {
  * WEB_E2E_ONLY (while iterating, and for the mutation runs): the rows are read, then only these, comma separated:
  * `class` (slow writes), `reread`, `slow` (another tab), `under` (what is under the finger), `busy` (a busy row's
  * contrast), `life` (the watcher only while the Inbox is on the screen), `focus` (Tab round the sheet), `drawers` (the
- * other drawers' Tab, against main); `1` runs the first three. Inside `under`: WEB_E2E_UNDER names the sources to run
+ * other drawers' Tab, against main), `clicks` (a press lasts until its own click: review round 6); `1` runs the first
+ * three. Inside `under`: WEB_E2E_UNDER names the sources to run
  * (`search,toast,…`), WEB_E2E_UNDER_AT the press times in ms for all of them (`380,395`) and WEB_E2E_UNDER_REPEAT how
  * many times each time is replayed (round 5's 60 Search-close replays).
  */
@@ -332,11 +333,15 @@ async function hit(loc) {
   await press(page, b.x + b.width / 2, b.y + b.height / 2, 0, true);
 }
 const cdpOf = new WeakMap();
+/** The page's one CDP session for touches. */
+async function fingerOf(page) {
+  if (!cdpOf.has(page)) cdpOf.set(page, await page.context().newCDPSession(page));
+  return cdpOf.get(page);
+}
 /** A finger (or the mouse) put down at x, y and lifted `hold` ms later. */
 async function press(page, x, y, hold, touch) {
   if (touch) {
-    if (!cdpOf.has(page)) cdpOf.set(page, await page.context().newCDPSession(page));
-    const cdp = cdpOf.get(page);
+    const cdp = await fingerOf(page);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     if (hold) await sleep(hold);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
@@ -781,6 +786,8 @@ try {
   const classTable = [];
   /** The round 3 cases' results, for the README's table. */
   const underTable = [];
+  /** Review round 6's click cases: each one's presses (ms after the change) and what it did. */
+  const clickTable = [];
   /** Every timed replay run again, and why (`timed`). */
   const reruns = [];
   /** Round 4: what the watcher left live in each state, and the sheet's Tab rounds. */
@@ -845,6 +852,7 @@ try {
     if (ONLY.has("reread")) await rereadCases();
     if (ONLY.has("slow")) await slowTabs();
     if (ONLY.has("under")) await underCases();
+    if (ONLY.has("clicks")) await clickRule();
     if (ONLY.has("busy")) await busyContrast();
     if (ONLY.has("life")) await watcherLife();
     if (ONLY.has("focus")) await sheetFocus();
@@ -1677,6 +1685,8 @@ try {
   if (!ONLY) {
     await underCases();
     writeFileSync(join(SHOTS, "under-cases.json"), JSON.stringify(underTable, null, 1));
+    await clickRule();
+    writeFileSync(join(SHOTS, "click-cases.json"), JSON.stringify(clickTable, null, 1));
   }
 
   /**
@@ -1712,7 +1722,8 @@ try {
         window.__changedAt = null;
         window.__downs = [];
         addEventListener("pointerdown", (e) => window.__downs.push(e.timeStamp), { capture: true });
-        if (how === "resize") addEventListener("resize", () => (window.__changedAt ??= performance.now()), { once: true });
+        // The resize event's own time, which is what the app stamps (review round 6: the listener ran up to 10 ms later).
+        if (how === "resize") addEventListener("resize", (e) => (window.__changedAt ??= e.timeStamp), { once: true });
         if (how !== "exposed") return;
         const isWord = () => !!document.elementFromPoint(spot.x, spot.y)?.closest(".web-inbox-col .web-inbox-act.is-main");
         let covered = !isWord();
@@ -2036,6 +2047,162 @@ try {
   /** The page a replay's press aimed at: the row under the finger (a desktop row by its name). */
   function aimedOf(r) {
     return (r.there?.desktop ? docByName.get(r.there.name) : r.there?.key?.slice(2)) ?? null;
+  }
+
+  /**
+   * Review round 6: a press is under way only from its pointerdown until that press's own click or its end. A click
+   * no press made (`detail` 0: a key, `.click()`) or another pointer's is judged by no press, and only the primary
+   * button begins one. Two gates: the row's write words, and the page's (the page under the sheet once it goes, and
+   * the page when the phone Inbox comes). Each case: the change, then steps timed from it on the page's own clock.
+   */
+  async function clickRule() {
+    const c = await newContext({ mode: "light", touch: true });
+    const p = await signIn(c, "clicks");
+    const tap = (s) => press(p, s.x, s.y, 0, true);
+    const rightClick = (s) => p.mouse.click(s.x, s.y, { button: "right" });
+    const jsClick = (s) => p.evaluate(({ x, y }) => document.elementFromPoint(x, y).closest("button").click(), s);
+    const key = (k) => async (s) => {
+      await p.evaluate(({ x, y }) => document.elementFromPoint(x, y).closest("button").focus(), s);
+      await p.keyboard.press(k);
+    };
+    const cancelled = async (s) => {
+      const cdp = await fingerOf(p);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: s.x, y: s.y }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    };
+    const runSteps = async (steps, spot) => {
+      for (const [at, step] of steps) {
+        const lag = await p.evaluate(() => performance.now() - window.__changedAt);
+        if (at > lag) await sleep(at - lag);
+        await step(spot);
+      }
+    };
+    const centre = async (loc) => {
+      const b = await loc.boundingBox();
+      return b && { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    };
+    /** The change is the first moment `css` is in the page (or, `gone`, out of it): when the page gate stamps it. */
+    const armWhen = (css, gone) =>
+      p.evaluate(
+        ({ css, gone }) => {
+          window.__changedAt = null;
+          window.__downs = [];
+          addEventListener("pointerdown", (e) => window.__downs.push(e.timeStamp), { capture: true });
+          const done = () => !!document.querySelector(css) !== gone;
+          const mo = new MutationObserver(() => {
+            if (window.__changedAt !== null || !done()) return;
+            window.__changedAt = performance.now();
+            mo.disconnect();
+          });
+          mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true });
+        },
+        { css, gone },
+      );
+    const downsOf = async () => (await p.evaluate(() => window.__downs.map((d) => d - window.__changedAt))).map(Math.round);
+
+    // The row's gate: Search closed over the list (the review's own steps), an overlay taken away in the sheet; the
+    // steps aim at the File it the change uncovered.
+    const rowCases = [
+      { id: "right-click at 100 ms, then .click() at 150 (the review's steps)", steps: [[100, rightClick], [150, jsClick]], writes: 1 },
+      { id: "a tap at 100 ms (held), then .click() at 150", steps: [[100, tap], [150, jsClick]], writes: 1 },
+      { id: "a tap at 100 ms (held), then Enter at 150", steps: [[100, tap], [150, key("Enter")]], writes: 1 },
+      { id: "a tap at 100 ms (held), then Space at 150", steps: [[100, tap], [150, key("Space")]], writes: 1 },
+      { id: "a tap at 100 ms (held), then a second tap at 450", steps: [[100, tap], [450, tap]], writes: 1, last: ">=" },
+      { id: "a tap at 100 ms (held), then a second tap at 250", steps: [[100, tap], [250, tap]], writes: 0, last: "<" },
+      { id: "right-click at 100 ms, then a tap at 450", steps: [[100, rightClick], [450, tap]], writes: 1, last: ">=" },
+      { id: "right-click at 100 ms, then a tap at 250", steps: [[100, rightClick], [250, tap]], writes: 0, last: "<" },
+      { id: "a touch cancelled at 100 ms, then a tap at 450", steps: [[100, cancelled], [450, tap]], writes: 1, last: ">=" },
+      { id: "a touch cancelled at 100 ms, then a tap at 250", steps: [[100, cancelled], [250, tap]], writes: 0, last: "<" },
+    ];
+    for (const surface of ["list", "sheet"]) {
+      for (const cs of rowCases) {
+        const id = `${surface}: ${surface === "list" ? "the Search window closed" : "an overlay taken away"}, ${cs.id}`;
+        await freshInbox(p, ORIGIN, surface);
+        const t = await recorder(p);
+        const s = surface === "list" ? await searchSetup(p) : await overlaySetup(p);
+        check(`${id}: the gesture found its target`, !s.missing, s.missing ?? "");
+        if (s.missing) continue;
+        const spot = s.spots[0];
+        await armChange(p, s.how, spot);
+        await s.change();
+        await p.waitForFunction(() => window.__changedAt !== null, null, { polling: "raf", timeout: 15000 });
+        const there = await under(p, spot);
+        await runSteps(cs.steps, spot);
+        await settle(p, t);
+        const downs = await downsOf();
+        const aimed = there.key?.slice(2) ?? null;
+        const timing = cs.last === ">=" ? downs.at(-1) >= 400 : cs.last === "<" ? downs.at(-1) < 400 : downs[0] < 400;
+        check(
+          `${id}: ${cs.writes ? "one write, to the page under it" : "nothing written"} (presses began ${downs.join("/")} ms after the change)`,
+          there.writes && timing && t.writes.length === cs.writes && t.docs.every((d) => d === aimed),
+          `${t.writes.join(", ") || "no writes"}; under ${there.word ?? "-"}`,
+        );
+        clickTable.push({ gate: "row", surface, id: cs.id, downs, writes: t.writes.length });
+      }
+    }
+
+    // The page's gate. List: /review crosses from 701 to 390 px (the phone Inbox comes). Sheet: the sheet over a page
+    // closes. A held tap holds only its own events: a later .click() or key on Open sidebar opens it the first time,
+    // and a second tap is judged by its own pointerdown.
+    const opensSidebar = async () => {
+      const open = await p.locator(".web-sidebar.is-sheet-open").waitFor({ timeout: 1500 }).then(() => true, () => false);
+      if (open) {
+        await p.keyboard.press("Escape");
+        await p.locator(".web-sidebar.is-sheet-open").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+      }
+      return open;
+    };
+    const pageCases = [
+      { id: "a held tap at 100 ms, then .click() on Open sidebar at 550 (the review's steps)", steps: (h, o) => [[100, () => tap(h)], [550, () => jsClick(o)]], opens: true },
+      { id: "a held tap at 100 ms, then .click() on Open sidebar at 150", steps: (h, o) => [[100, () => tap(h)], [150, () => jsClick(o)]], opens: true },
+      { id: "a held tap at 100 ms, then Enter on Open sidebar at 150", steps: (h, o) => [[100, () => tap(h)], [150, () => key("Enter")(o)]], opens: true },
+      { id: "a held tap at 100 ms, then a tap on Open sidebar at 450", steps: (h, o) => [[100, () => tap(h)], [450, () => tap(o)]], opens: true, last: ">=" },
+      { id: "a held tap at 100 ms, then a tap on Open sidebar at 250", steps: (h, o) => [[100, () => tap(h)], [250, () => tap(o)]], opens: false, last: "<" },
+    ];
+    for (const surface of ["list", "sheet"]) {
+      for (const cs of pageCases) {
+        const id = `page, ${surface}: ${surface === "list" ? "/review from 701 to 390 px" : "the sheet closed"}, ${cs.id}`;
+        let opener;
+        let harmless;
+        if (surface === "list") {
+          await p.setViewportSize({ width: 701, height: 844 });
+          await freshInbox(p, ORIGIN, "list");
+          await armWhen(".web-inbox-col.is-phone", false);
+          await p.setViewportSize({ width: 390, height: 844 });
+          await p.locator(".web-inbox-col.is-phone").waitFor({ timeout: 5000 });
+          opener = await centre(p.locator(".web-list-col .web-list-menu").first());
+          harmless = await centre(p.locator(".web-inbox-col .web-list-head h2").first());
+        } else {
+          await p.setViewportSize({ width: 390, height: 844 });
+          await freshInbox(p, ORIGIN, "sheet");
+          const close = await centre(p.locator(".web-inbox-handle").first());
+          await armWhen(".web-inbox-col.is-sheet", true);
+          await tap(close);
+          await p.locator(".web-inbox-col.is-sheet").waitFor({ state: "detached", timeout: 5000 });
+          opener = await centre(p.locator(".web-topbar .web-sheet-open").first());
+          harmless = await centre(p.locator(".cm-content").first());
+        }
+        await p.waitForFunction(() => window.__changedAt !== null, null, { polling: "raf", timeout: 15000 });
+        await p.evaluate(() => {
+          window.__heldDowns = [];
+          addEventListener("pointerdown", (e) => window.__heldDowns.push(e.defaultPrevented), { capture: true });
+        });
+        await runSteps(cs.steps(harmless, opener), null);
+        const opened = await opensSidebar();
+        // The presses after the change (the sheet's own Close tap began just before it).
+        const downs = (await downsOf()).filter((d) => d >= 0);
+        const held = await p.evaluate(() => window.__heldDowns);
+        const timing = cs.last === ">=" ? downs.at(-1) >= 400 : cs.last === "<" ? downs.at(-1) < 400 : true;
+        check(
+          `${id}: ${cs.opens ? "the sidebar opens" : "the sidebar stays shut"} (the first tap held: ${held[0]}; presses began ${downs.join("/")} ms after the change)`,
+          held[0] === true && downs[0] < 400 && timing && opened === cs.opens,
+          JSON.stringify({ opened, held, downs }),
+        );
+        clickTable.push({ gate: "page", surface, id: cs.id, downs, opened });
+      }
+    }
+    await p.setViewportSize({ width: 390, height: 844 });
+    await c.close();
   }
 
   async function underCases() {
