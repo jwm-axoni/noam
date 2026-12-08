@@ -58,3 +58,36 @@ If a task is run through the factory coordinator (the project file is `.factory/
 - changing scope from what was asked.
 
 **Keep the machine light.** Run at most two writers at once, since each worktree carries its own install. Run the tests a change touches, and the full suite only when asked. Leave worktree cleanup to the owner.
+
+<!-- factory-init: review-budget -->
+## Factory review protocol
+
+Run `factory review` (`python3 factory/core/cli.py review` in the skills checkout).
+Use one PR or work order per budget; carry its identity across worktrees.
+The defaults are two fix rounds and max(1.5× first diff, first +100) added lines.
+A recorded override adds one fix round at most. After that, stop and ask the owner.
+Only a P0 or a P1 on a changed line is fix work. Review must cover the exact head.
+Use an independent reviewer and report blockers; do not bypass the gate.
+Merge only with `factory merge` (`python3 factory/core/cli.py merge` in the skills checkout):
+it refuses a PR without `factory/reviewed` on its exact head.
+
+## Factory build protocol
+
+Before the first edit, name the owning module, an example in this repo to follow,
+what must not change, and the cheapest check that proves the change.
+A bug starts with a repro. A small fix needs no plan beyond that one line.
+
+## Factory test protocol
+
+Extend or replace an existing test before you add one. A new test says what would
+slip through without it. A bug's test fails on the old behavior and passes after the fix.
+No test per review finding, no test count to hit and no coverage target.
+
+## Factory verify protocol
+
+While you edit, run the checks that cover what you changed, not the whole suite.
+A UI change needs evidence from the real app. Shared UI also gets a phone-width check,
+and a bug that shows on one device is checked on that device.
+Widen the checks for auth, migrations, shared infrastructure, or when the impact is unclear.
+A run stops only what it started: a service that was already up stays up.
+<!-- /factory-init: review-budget -->
