@@ -83,4 +83,13 @@ test("installs silently when the hooks path is already the one it manages", () =
   assert.equal(reinstalled.status, 0, reinstalled.stderr || reinstalled.stdout);
   assert.equal(reinstalled.stderr, "");
   assert.equal(git(fixture.root, ["config", "--local", "--get", "core.hooksPath"]), managed);
+
+  // The factory review hooks own the path once they chain these guards, and `prepare` keeps them.
+  const factoryHooks = mkdtempSync(join(tmpdir(), "noam-factory-hooks-"));
+  writeFileSync(join(factoryHooks, "settings.json"), JSON.stringify({ previous: managed }));
+  git(fixture.root, ["config", "--local", "core.hooksPath", factoryHooks]);
+  const chained = run(fixture.root, process.execPath, [join(fixture.root, "scripts", "install-git-guards.mjs")]);
+  assert.equal(chained.status, 0, chained.stderr || chained.stdout);
+  assert.equal(chained.stderr, "");
+  assert.equal(git(fixture.root, ["config", "--local", "--get", "core.hooksPath"]), factoryHooks);
 });

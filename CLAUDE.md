@@ -3063,3 +3063,36 @@ Phases 0–3 are complete and wired end-to-end: local Obsidian-lite → local CR
 (multi-device) → team collaboration (orgs, folder ACL, presence, attachments) — plus MCP, locks, join
 codes, semantic search, and a graph view. Deferred to Phase 4: structural WYSIWYG CRDT, richer vector
 search, AI-as-CRDT-peer, at-rest encryption, OAuth, and an iOS app.
+
+<!-- factory-init: review-budget -->
+## Factory review protocol
+
+Run `factory review` (`python3 factory/core/cli.py review` in the skills checkout).
+Use one PR or work order per budget; carry its identity across worktrees.
+The defaults are two fix rounds and max(1.5× first diff, first +100) added lines.
+A recorded override adds one fix round at most. After that, stop and ask the owner.
+Only a P0 or a P1 on a changed line is fix work. Review must cover the exact head.
+Use an independent reviewer and report blockers; do not bypass the gate.
+Merge only with `factory merge` (`python3 factory/core/cli.py merge` in the skills checkout):
+it refuses a PR without `factory/reviewed` on its exact head.
+
+## Factory build protocol
+
+Before the first edit, name the owning module, an example in this repo to follow,
+what must not change, and the cheapest check that proves the change.
+A bug starts with a repro. A small fix needs no plan beyond that one line.
+
+## Factory test protocol
+
+Extend or replace an existing test before you add one. A new test says what would
+slip through without it. A bug's test fails on the old behavior and passes after the fix.
+No test per review finding, no test count to hit and no coverage target.
+
+## Factory verify protocol
+
+While you edit, run the checks that cover what you changed, not the whole suite.
+A UI change needs evidence from the real app. Shared UI also gets a phone-width check,
+and a bug that shows on one device is checked on that device.
+Widen the checks for auth, migrations, shared infrastructure, or when the impact is unclear.
+A run stops only what it started: a service that was already up stays up.
+<!-- /factory-init: review-budget -->

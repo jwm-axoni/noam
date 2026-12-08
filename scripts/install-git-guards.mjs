@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,6 +18,14 @@ function git(args) {
     process.exit(result.status ?? 1);
   }
   return result.stdout.trim();
+}
+
+function chainsGuards(path) {
+  try {
+    return JSON.parse(readFileSync(resolve(path, "settings.json"), "utf8")).previous === hooksDirectory;
+  } catch {
+    return false;
+  }
 }
 
 function configuredHooksPath() {
@@ -40,6 +48,11 @@ for (const hook of readdirSync(resolve(root, ".githooks"))) {
 // would silently disable a contributor's existing hook manager. A path this installer does not own
 // is reported and left alone; replacing it has to be asked for explicitly.
 const existingHooksPath = configuredHooksPath();
+// The factory review hooks (scripts/factory-review.py) own core.hooksPath and call these guards first.
+if (existingHooksPath && chainsGuards(resolve(root, existingHooksPath))) {
+  console.log(`Git guards refreshed; the factory review hooks run them (${hooksDirectory}).`);
+  process.exit(0);
+}
 if (existingHooksPath && resolve(root, existingHooksPath) !== hooksDirectory && !process.env.NOAM_GUARD_REPLACE_HOOKS_PATH) {
   console.error([
     `Git guards were not activated: core.hooksPath already points at ${existingHooksPath}.`,
