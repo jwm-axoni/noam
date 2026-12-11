@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { ApiClient, type CommentAnchor, type SessionInfo } from "../lib/api";
 import "../App.css";
 import "../components/file-tree.css";
@@ -86,8 +86,9 @@ import type { MacFoldersHost } from "./macFolders";
 import { childPath } from "./macFoldersModel";
 import { defaultBrowserHost, useWebHost, WebHostContext, type ShellLocation, type WebHost } from "./host";
 import { INBOX_ICON, useNeedsReview } from "./ReviewPage";
-import { InboxColumn, useToSort } from "./Inbox";
+import { InboxColumn, usePhoneInbox, useToSort } from "./Inbox";
 import { inboxBadge } from "./inboxModel";
+import { activationOf, inboxOpensAsSheet, pressGate, type PressGate } from "./inboxPhoneModel";
 import { HomePage } from "./HomePage";
 import { homeTrailSub } from "./homeModel";
 import { HomeSubPageView, homeSubPageLabel } from "./HomeSections";
@@ -188,6 +189,15 @@ import {
 } from "./KnowledgeBase";
 import { actionsFor, kbCrumbs, inKnowledgeBasePath, kbForSpace, linkableNotes, publishTargets, sideFor, type KbSide } from "./kbModel";
 import { Avatar } from "../components/Avatar";
+
+/**
+ * Stamps the page gate once React has put the change just asked for into the page (its sheet closed, a page opened):
+ * a move is stamped when it happened, never before (review round 5). Called from a click or key handler, after the
+ * state change: React commits that update in a microtask it queued first.
+ */
+function stampAfterCommit(gate: PressGate) {
+  queueMicrotask(() => gate.moved());
+}
 
 /** The open page as the row menu's windows take it (Rename, Move to…, Delete in the ⋯ menu). */
 function pageTarget(n: { docId: string; path: string; label: string }): RowTarget {
@@ -616,6 +626,11 @@ function WebWorkspace({
     if (isPage && !showReview) setInboxKept(false);
   }, [isPage, showReview]);
   const showInbox = showReview || (inboxKept && !isPage);
+  // The phone Inbox (Serenity, 700 px and under; picked option 3 "Peek sheet"): the Inbox opened over a
+  // page is a bottom sheet; picking a row, the handle, Escape or a tap on the page behind closes it.
+  const phoneInboxOn = usePhoneInbox();
+  const [inboxSheet, setInboxSheet] = useState(false);
+  useEffect(() => setInboxSheet(false), [location.pathname]);
   // Settings have their own list; everywhere else the column sits beside the page.
   // The knowledge base front page is a full page too: its list opens with the first page picked from it.
   const showList = rawList !== null && !showSettings && !showInbox && !showKb && !showFactory && !showSpaceSettings;
@@ -1205,13 +1220,21 @@ function WebWorkspace({
   const [searchOpen, setSearchOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [propsMode, setPropsMode] = useState<PropertiesMode>(() => readPropertiesMode());
+  /** Whether the Inbox's sheet is open now (set where that is worked out, below). */
+  const inboxSheetOnRef = useRef(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The editor binds Mod-k to "insert link" and marks the key handled; opensSearch skips a
       // handled press, so the URL typed next lands in the link, not in the search box.
       if (!opensSearch(e)) return;
       e.preventDefault();
+      // Search opens over the page, so the phone's sheets give way first: the sidebar's, and the
+      // Inbox's while it is open (Serenity), whose Tab trap would otherwise pull focus back out of Search.
       setSheetOpen(false);
+      if (inboxSheetOnRef.current) {
+        setInboxSheet(false);
+        setInboxKept(false);
+      }
       setSearchOpen(true);
     };
     document.addEventListener("keydown", onKey);
@@ -1222,6 +1245,100 @@ function WebWorkspace({
   // on an Automation's review page (its sidebar is that Automation's requests).
   const railCollapsed = useSidebarRail();
   const railPhone = useRailPhone();
+  // The Inbox sheet exists only while its column is a sheet: widening the window or another theme puts it back.
+  const inboxSheetOn = showInbox && inboxSheet && phoneInboxOn;
+  // On a phone the list column is on the screen only while it is in front (`list-up`) or the Inbox is its sheet;
+  // anything opened covers it (`display: none`).
+  const listInFront = (showList && listUp) || showReview;
+  inboxSheetOnRef.current = inboxSheetOn;
+  useEffect(() => {
+    if (!phoneInboxOn) setInboxSheet(false);
+  }, [phoneInboxOn]);
+  // On a phone the Inbox comes and goes under the finger that tapped: the sheet opens (the sidebar's Inbox) or closes
+  // (the dim, its handle, Escape, a row picked), or a row picked opens its page over the full-screen list. A pointer
+  // press that BEGINS under 400 ms after that does nothing at all: it was aimed at what was there before
+  // (`inboxPhoneModel.ts pressGate`). From 400 ms on, a press acts on its first activation; a key is never held.
+  const pageGate = useMemo(() => pressGate(() => performance.now()), []);
+  // The phone Inbox coming or going while the Inbox is on screen (a rotation past 700 px, the window widened, another
+  // theme) draws another Inbox under the finger, so the gate holds then too. Its listeners therefore stay on at every
+  // width: with nothing stamped they let every press through.
+  const wasPhoneInbox = useRef(phoneInboxOn);
+  useLayoutEffect(() => {
+    if (wasPhoneInbox.current !== phoneInboxOn && showInbox) pageGate.moved();
+    wasPhoneInbox.current = phoneInboxOn;
+  }, [phoneInboxOn, showInbox, pageGate]);
+  useEffect(() => {
+    // The pointers whose presses are held: only a held press's own events are held, up to its click. One to a pointer
+    // (review round 7): a second pointer going down while the first is held must not free the first's click. A held
+    // press whose click never came is dropped at the next pointerdown, once its pointer is up. A click no press made
+    // (a key's, `.click()`'s) is never held.
+    // Each with its kind (review round 8): the touch and mouse events that name no pointer are held only for a held
+    // press of their own kind, so a mouse held down never swallows a later finger's tap, nor the reverse.
+    const held = new Map<number, string>();
+    const down_ = new Set<number>();
+    const heldKind = (touch: boolean) => [...held.values()].some((kind) => (kind === "mouse") !== touch);
+    const hold = (e: Event) => {
+      if (held.size === 0) return;
+      if ("pointerId" in e ? !held.has((e as PointerEvent).pointerId) : !heldKind(e.type.startsWith("touch"))) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const down = (e: PointerEvent) => {
+      for (const id of [...held.keys()]) if (!down_.has(id)) held.delete(id);
+      down_.add(e.pointerId);
+      // When the press began (its own event time), not when this listener ran (review round 5).
+      pageGate.pressed(e.timeStamp, { id: e.pointerId, button: e.button });
+      if (pageGate.holds(e.pointerId)) held.set(e.pointerId, e.pointerType);
+      else held.delete(e.pointerId);
+      hold(e);
+    };
+    const up = (e: PointerEvent) => {
+      hold(e);
+      down_.delete(e.pointerId);
+    };
+    const click = (e: MouseEvent) => {
+      const made = activationOf(e);
+      if (made.detail === 0) return;
+      if (made.pointerId === undefined ? held.size > 0 : held.has(made.pointerId)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      if (made.pointerId === undefined) held.clear();
+      else held.delete(made.pointerId);
+      pageGate.ended(made.pointerId);
+    };
+    const cancel = (e: PointerEvent) => {
+      held.delete(e.pointerId);
+      down_.delete(e.pointerId);
+      pageGate.ended(e.pointerId);
+    };
+    const passOn = ["mousedown", "mouseup", "touchstart", "touchend", "contextmenu"] as const;
+    const opts = { capture: true, passive: false } as const;
+    window.addEventListener("pointerdown", down, opts);
+    window.addEventListener("pointerup", up, opts);
+    for (const t of passOn) window.addEventListener(t, hold, opts);
+    window.addEventListener("click", click, opts);
+    window.addEventListener("pointercancel", cancel, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, opts);
+      window.removeEventListener("pointerup", up, opts);
+      for (const t of passOn) window.removeEventListener(t, hold, opts);
+      window.removeEventListener("click", click, opts);
+      window.removeEventListener("pointercancel", cancel, true);
+    };
+  }, [pageGate]);
+  const closeInboxSheet = useCallback(() => {
+    setInboxSheet(false);
+    setInboxKept(false);
+    stampAfterCommit(pageGate);
+  }, [pageGate]);
+  // Opening the sheet reads both of its lists again, as opening the Inbox's own page does.
+  const reloadReviewFeed = review.reload;
+  useEffect(() => {
+    if (!inboxSheetOn) return;
+    reloadReviewFeed();
+    reloadToSort();
+  }, [inboxSheetOn, reloadReviewFeed, reloadToSort]);
   const rail = railApplies({ collapsed: railCollapsed, phone: railPhone, factory: showFactory });
   const railTips = useRailTips(rail);
   // The Collapse and Expand buttons replace each other: focus follows to the one that is left.
@@ -1890,7 +2007,7 @@ function WebWorkspace({
   return (
     <div className="app-shell web-shell">
       <div
-        className={`app web-workspace${showList || showInbox ? " has-list" : ""}${showInbox ? " has-inbox" : ""}${(showList && listUp) || showReview ? " list-up" : ""}${rail ? " is-rail" : ""}${listHidden ? " list-hidden" : ""}`}
+        className={`app web-workspace${showList || showInbox ? " has-list" : ""}${showInbox ? " has-inbox" : ""}${inboxSheetOn ? " inbox-sheet" : ""}${listInFront ? " list-up" : ""}${rail ? " is-rail" : ""}${listHidden ? " list-hidden" : ""}`}
       >
         <aside
           className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}${rail ? " is-rail" : ""}${sidebarIcons ? ` ${sidebarIcons}` : ""}`}
@@ -2072,7 +2189,14 @@ function WebWorkspace({
               onInbox={() => {
                 setSheetOpen(false);
                 setListUp(false);
+                if (inboxOpensAsSheet({ phoneInbox: phoneInboxOn, onNote: !isPage && !!wantedDocId })) {
+                  setInboxKept(true);
+                  setInboxSheet(true);
+                  if (phoneInboxOn) stampAfterCommit(pageGate);
+                  return;
+                }
                 navigate(reviewHref(vaultKey(vault)));
+                if (phoneInboxOn) stampAfterCommit(pageGate);
               }}
               // A list's row is the open one only while that list is on screen (never beside the Inbox or the knowledge base front page).
               list={showList ? list : null}
@@ -2167,6 +2291,13 @@ function WebWorkspace({
           {foldTips.tip}
         </aside>
         {sheetOpen && <div className="web-sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden="true" />}
+        {inboxSheetOn && (
+          <div
+            className="web-inbox-scrim"
+            onClick={closeInboxSheet}
+            aria-hidden="true"
+          />
+        )}
         {showInbox && (
           <InboxColumn
             api={api}
@@ -2183,10 +2314,18 @@ function WebWorkspace({
               const v = (vaults ?? []).find((x) => x.id === item.vaultId) ?? vault;
               setSheetOpen(false);
               setInboxKept(true);
+              // Picking a row closes the phone's sheet, even when it is the page already open; the page comes
+              // up under the finger (`pageGate`).
+              setInboxSheet(false);
               navigate(noteHref(vaultKey(v), item.docId));
+              if (phoneInboxOn) stampAfterCommit(pageGate);
             }}
             onOpenSidebar={() => setSheetOpen(true)}
             onClose={showReview ? null : () => setInboxKept(false)}
+            sheet={inboxSheetOn ? { onClose: closeInboxSheet } : null}
+            resetKey={location.pathname}
+            shown={listInFront || inboxSheetOn}
+            covered={searchOpen}
             // A filed page shows under its type: the sidebar's Types and every list are read again.
             // (A moment later, once the server has indexed the new type, like a seeded page.)
             onFiled={() => window.setTimeout(() => setSeedTick((n) => n + 1), 3500)}
@@ -2266,7 +2405,11 @@ function WebWorkspace({
             newPageBusy={creating}
           />
         )}
-        <main className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${isPage ? " is-page" : ""}${showPageAsk ? " has-page-ask" : ""}`}>
+        <main
+          className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${isPage ? " is-page" : ""}${showPageAsk ? " has-page-ask" : ""}`}
+          // The page under the Inbox sheet is out of reach (keyboard and screen readers) until it closes.
+          inert={inboxSheetOn || undefined}
+        >
           <NoteTopBar
             note={!isPage && topNote ? { path: topNote.path, label: topNote.label } : null}
             crumbs={!isPage && topNote && kbRow ? kbCrumbs(kbRow.path, topNote.path) : null}

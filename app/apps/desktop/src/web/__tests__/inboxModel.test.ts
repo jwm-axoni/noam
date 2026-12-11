@@ -199,6 +199,14 @@ describe("the quiet column (Serenity)", () => {
     expect(line(reviewRow(sent))).toBe("**Priya Nair** sent this for approval");
     expect(line(reviewRow({ ...sent, request: { by: "Priya Nair", at: ago(5), message: " New limits " } }))).toBe("**Priya Nair** sent this for approval: “New limits”");
     expect(line(reviewRow({ ...sent, canApprove: false }))).toBe("**In review** · Priya Nair sent this for approval");
+    // The phone Inbox leaves what they said out, as its board draws the row.
+    const saying = { ...sent, request: { by: "Priya Nair", at: ago(5), message: "New limits" } };
+    const phoneLine = (item: NeedsReviewItem) =>
+      quietReason(reviewRow(item), NOW, { said: false })
+        .map((p) => (p.strong ? `**${p.text}**` : p.text))
+        .join("");
+    expect(phoneLine(saying)).toBe("**Priya Nair** sent this for approval");
+    expect(phoneLine({ ...saying, canApprove: false })).toBe("**In review** · Priya Nair sent this for approval");
     const renamed = reviewItem("a", "in_review", { request: { by: "Mark Kim", at: ago(5), message: "x", renamedFrom: "HR/Your first week.md" } });
     expect(line(reviewRow(renamed))).toBe("**Mark Kim** renamed it from ~~Your first week~~");
   });

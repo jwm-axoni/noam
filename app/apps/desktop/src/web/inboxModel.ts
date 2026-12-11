@@ -228,8 +228,9 @@ function sortBy(item: ToSortItem): string {
  * ~~Old name~~", "**Overdue** · last checked 200 days ago" (a page never checked
  * says its first reason instead). What they said when
  * they sent it follows the sentence; the column cuts the line with an ellipsis.
+ * `said: false` (the phone Inbox, as its board draws it) leaves what they said out.
  */
-export function quietReason(row: InboxRow, now: number): ReasonPart[] {
+export function quietReason(row: InboxRow, now: number, opts: { said?: boolean } = {}): ReasonPart[] {
   if (row.kind === "sort") {
     const words = suggestionWords(row.item.suggestion);
     const by = { text: ` · ${sortBy(row.item)}` };
@@ -240,7 +241,7 @@ export function quietReason(row: InboxRow, now: number): ReasonPart[] {
     const renamed = inboxRenamed(item);
     if (renamed) return [{ text: renamed.who, strong: true }, { text: " renamed it from " }, { text: renamed.from, struck: true }];
     const who = item.request?.by?.trim() || "Someone";
-    const said = item.request?.message?.trim();
+    const said = opts.said === false ? null : item.request?.message?.trim();
     const sent = `sent this for approval${said ? `: “${said}”` : ""}`;
     return reviewStrip(item, now).kind === "waiting"
       ? [{ text: who, strong: true }, { text: ` ${sent}` }]

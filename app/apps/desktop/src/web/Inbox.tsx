@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { ApiClient } from "../lib/api";
 import type { NeedsReviewItem, ToSortItem, ToSortList } from "../lib/reviewTypes";
 import { toast } from "../lib/toast";
@@ -33,11 +33,45 @@ import {
 import { reviewErrorText, SNOOZE_DAYS } from "./reviewModel";
 import { inboxRenamed } from "./renameReviewModel";
 import { useQuietList } from "./NoteListColumn";
+import { useMascotTheme } from "./HelperPrefs";
+import { useRailPhone } from "./sidebarRail";
+import { cycleTabTarget, tabStops } from "./drawer";
+import {
+  activationOf,
+  confirmLabel,
+  doneReason,
+  doneWord,
+  inHand,
+  NOTHING_IN_HAND,
+  phoneActions,
+  phoneInbox,
+  pickedWrite,
+  placeSettled,
+  pressGate,
+  rowWrites,
+  settlesHere,
+  type Done,
+  type InHandEvent,
+  type RowsInHand,
+  type SettledPlace,
+} from "./inboxPhoneModel";
+import { watchUnderFinger, type UnderFinger } from "./inboxUnderFinger";
 
 // The Inbox (picked option A): one list in the middle column with three chips.
 // "To sort" is this person's new pages with no type, each with a suggested
 // type and one click to file it. "To approve" is what waits on their approval
 // or their check. The page itself opens beside the list.
+
+/** Whether the phone Inbox is drawn (Serenity, 700 px and under), kept current as the theme or the width changes. */
+export function usePhoneInbox(): boolean {
+  return phoneInbox(useMascotTheme().preset, useRailPhone());
+}
+
+/**
+ * A row that was written, kept where it was and drawn as done (`inboxPhoneModel.ts placeSettled`): `open`, its choices
+ * were open then (drawn as they were); `height`, what it measured then, kept until the list is drawn anew.
+ */
+type Settled = SettledPlace & { row: InboxRow; done: Done; open: boolean; pick: string | null; height: number };
 
 /** Publish takes the focus when its question opens, so an Enter still held from opening it must not confirm it. */
 function ignoreHeldEnter(e: KeyboardEvent) {
@@ -139,6 +173,15 @@ const EMPTY_REVIEW: NeedsReviewItem[] = [];
 
 type RowMenuProps = { label: string; className: string; wrapClassName?: string; content: ReactNode; items: readonly MenuEntry[] };
 
+/** The button a press began on or a click landed on, for the 400 ms rule's "same thing" (identity); null off any. */
+const buttonOf = (target: EventTarget | null): Element | null => (target instanceof Element ? target.closest("button") : null);
+/**
+ * Whether that button could act when the press began: not disabled (another write of the same kind in flight), not
+ * marked so for assistive technology, and not inside an inert part (a busy or written row's words). Review round 12.
+ */
+const canAct = (button: Element | null): boolean =>
+  !!button && !(button as HTMLButtonElement).disabled && button.getAttribute("aria-disabled") !== "true" && !button.closest("[inert]");
+
 export function InboxColumn({
   api,
   sort,
@@ -154,6 +197,10 @@ export function InboxColumn({
   onClose,
   onFiled,
   onApproved,
+  sheet = null,
+  resetKey = "",
+  shown = true,
+  covered = false,
 }: {
   api: ApiClient;
   sort: ToSortState;
@@ -173,8 +220,20 @@ export function InboxColumn({
   /** A page got a type: the sidebar's Types and every list follow. */
   onFiled: (docId: string) => void;
   onApproved: (docId: string) => void;
+  /** On a phone in Serenity over an open page: drawn as a bottom sheet; `onClose` puts it away. */
+  sheet?: { onClose: () => void } | null;
+  /**
+   * Whether the Inbox is on the screen: false on a phone while an opened page covers it (`WebApp.tsx`, the same
+   * condition as the `list-up` class). What is under the finger is watched only while it is (review round 4).
+   */
+  shown?: boolean;
+  /** Changes when the list is drawn anew around it (another page): an open row closes, written rows go. */
+  resetKey?: string;
+  /** Something modal is over it (Search): an open row closes in place, written rows stay. */
+  covered?: boolean;
 }) {
   const quiet = useQuietList();
+  const phone = usePhoneInbox();
   const panelId = useId();
   const [tab, setTab] = useState<InboxTab>("all");
   /** The row whose "Approve and publish" is asking to be confirmed. */
@@ -197,12 +256,137 @@ export function InboxColumn({
   const loading = sort.status === "loading" || feed.status === "loading";
   const loadError = loadErrorText(tab, { sort: sort.status === "error", approve: feed.status === "error" });
 
-  const run = async (docId: string, work: () => Promise<void>) => {
+  // ---- The phone Inbox (Serenity, 700 px and under): the row in hand, the 400 ms rule, the rows written ----
+  // `inboxPhoneModel.ts` says why each of these exists: no stray tap may write.
+  const rootRef = useRef<HTMLElement | null>(null);
+  const [hand, setHand] = useState<RowsInHand>(NOTHING_IN_HAND);
+  const handRef = useRef(hand);
+  handRef.current = hand;
+  /**
+   * A press that begins under 400 ms after what is under it changed writes nothing (`pressGate`). One clock:
+   * `performance.now`. What changed is observed, never listed: the watcher below stamps it.
+   */
+  const gate = useMemo(() => pressGate(() => performance.now()), []);
+  const go = (ev: InHandEvent) => setHand((h) => inHand(h, ev));
+  /** Whether a row's write button acts on this click (a key's, `.click()`'s, or a press's own; `clickOfPress`). */
+  const writes = (key: string, click: MouseEvent) => rowWrites(handRef.current, key) && gate.acts({ ...activationOf(click), target: buttonOf(click.target) });
+  const [settled, setSettled] = useState<Settled[]>([]);
+  /** Counts the times the list was drawn anew, so a write that finishes later knows its list is gone. */
+  const view = useRef(0);
+  const liveByKey = useMemo(() => new Map(rows.map((r) => [r.key, r])), [rows]);
+  const settledByKey = useMemo(() => new Map(settled.map((s) => [s.key, s])), [settled]);
+  const shownKeys = useMemo(() => (phone ? placeSettled([...liveByKey.keys()], settled) : []), [phone, liveByKey, settled]);
+  const shownRef = useRef(shownKeys);
+  shownRef.current = shownKeys;
+  // A row whose action words change where it stands (a re-read adds a suggestion: "Choose type" becomes "Change ·
+  // File it" at the same height) puts a write word where its trigger was, and no row moved: that restarts the 400 ms
+  // too. Not the row in hand, whose words change by the person's own taps.
+  const wordsRef = useRef(new Map<string, string>());
+  useLayoutEffect(() => {
+    if (!phone) return void wordsRef.current.clear();
+    const words = new Map<string, string>();
+    for (const [key, row] of liveByKey) {
+      const acts = phoneActions(row, types, Date.now());
+      words.set(key, `${acts.trigger ?? ""}|${acts.main?.does ?? ""}`);
+    }
+    const inHand = handRef.current.open?.key;
+    for (const [key, w] of words) {
+      const was = wordsRef.current.get(key);
+      if (was !== undefined && was !== w && key !== inHand) {
+        gate.moved();
+        break;
+      }
+    }
+    wordsRef.current = words;
+  }, [phone, liveByKey, types, gate]);
+  /** The row focus was last in, so a row that leaves the list with focus in it hands focus on. */
+  const focusedRow = useRef<string | null>(null);
+  // Another tab, page or width, or the sheet opening or closing, draws the list anew under the finger: nothing stays
+  // open or written, and a press that begins in the next 400 ms writes nothing.
+  useLayoutEffect(() => {
+    view.current += 1;
+    setHand(NOTHING_IN_HAND);
+    setSettled([]);
+  }, [tab, phone, resetKey, !!sheet]);
+  // The 400 ms rule's clock starts again whenever what a finger would land on changes without the person scrolling:
+  // the rows, the Inbox's place on the screen, or what lies over its write words (`inboxUnderFinger.ts`).
+  const [listEl, setListEl] = useState<HTMLUListElement | null>(null);
+  const underFinger = useRef<UnderFinger | null>(null);
+  // Only while the phone Inbox is on the screen: hidden behind an opened page, closed, unmounted or at 701 px and up,
+  // no frame callback or observer is left; shown again, it starts over, and starting counts as a move.
+  const watching = phone && shown;
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!watching || !listEl || !root) return;
+    const watch = watchUnderFinger(root, listEl, gate);
+    underFinger.current = watch;
+    return () => {
+      watch.stop();
+      underFinger.current = null;
+    };
+  }, [watching, listEl, gate]);
+  // Search over the list: an open row closes in place, as Escape closes it, and the written rows stay, so the list is
+  // where it was when Search goes.
+  useLayoutEffect(() => {
+    if (covered) go({ type: "close" });
+    // `go` is a fresh closure each render; only `covered` decides.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [covered]);
+  // The open row left the list (filed elsewhere, a re-read): its choices close in place, as Escape closes them.
+  const openGone = phone && hand.open !== null && !shownKeys.includes(hand.open.key);
+  useLayoutEffect(() => {
+    if (!openGone || !hand.open) return;
+    const key = hand.open.key;
+    go({ type: "close" });
+    if (focusedRow.current === key && (!document.activeElement || document.activeElement === document.body)) {
+      rootRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openGone, hand.open]);
+  /**
+   * A row was written: it stays where it is, drawn as done, at the height it has now; but only in the list it was
+   * written from, while that list is still on screen (`settlesHere`).
+   */
+  const settle = (row: InboxRow, done: Done, startedIn: number) => {
+    if (!phone || !settlesHere(startedIn, view.current)) return;
+    const keys = shownRef.current;
+    const i = keys.indexOf(row.key);
+    if (i < 0) return;
+    const open = handRef.current.open;
+    const wasOpen = open?.key === row.key;
+    const height = rootRef.current?.querySelector(`[data-key="${CSS.escape(row.key)}"]`)?.getBoundingClientRect().height ?? 0;
+    setSettled((s) => [
+      ...s.filter((x) => x.key !== row.key),
+      { key: row.key, after: i > 0 ? keys[i - 1] : null, index: i, row, done, open: wasOpen, pick: wasOpen && open ? open.pick : null, height },
+    ]);
+    go({ type: "settle", key: row.key });
+  };
+  // Choices opened near the bottom of the list scroll into view. That scroll moves the rows too, and the person did
+  // not make it, so it starts the 400 ms again (scrolling by the person starts nothing).
+  const openKey = hand.open?.key ?? null;
+  useEffect(() => {
+    const choices = openKey && rootRef.current?.querySelector(`[data-key="${CSS.escape(openKey)}"] .web-inbox-choices`);
+    if (!choices) return;
+    const top = choices.getBoundingClientRect().top;
+    choices.scrollIntoView({ block: "nearest" });
+    if (choices.getBoundingClientRect().top !== top) gate.moved();
+  }, [openKey, gate]);
+  /** Escape closes an open row's choices and gives focus back to its trigger (before the sheet's own Escape). */
+  const onPhoneKey = (e: KeyboardEvent) => {
+    const open = handRef.current.open;
+    if (e.key !== "Escape" || !open) return;
+    e.preventDefault();
+    go({ type: "close" });
+    rootRef.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(open.key)}"] .web-inbox-act.is-trigger`)?.focus();
+  };
+
+  /** One write at a time. `work` is told which drawing of the list it started in (for `settle`). */
+  const run = async (docId: string, work: (startedIn: number) => Promise<void>) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(docId);
     try {
-      await work();
+      await work(view.current);
     } finally {
       inFlight.current = false;
       setBusy(null);
@@ -210,33 +394,35 @@ export function InboxColumn({
   };
 
   const file = (item: ToSortItem, type: string) =>
-    run(item.docId, async () => {
+    run(item.docId, async (startedIn) => {
       try {
         await api.setNoteProperty(item.docId, "type", type);
       } catch (e) {
         toast(fileErrorText(e), "error");
         return;
       }
+      settle({ kind: "sort", key: `s:${item.docId}`, item }, { kind: "file", type }, startedIn);
       hideSorted(item.docId, (l) => withType(l, type));
       toast(`Filed “${rowTitle({ kind: "sort", key: "", item })}” under ${typeShown(type)}.`, "success");
       onFiled(item.docId);
     });
 
   const leave = (item: ToSortItem) =>
-    run(item.docId, async () => {
+    run(item.docId, async (startedIn) => {
       try {
         await api.setInboxDismissed(item.docId, true);
       } catch (e) {
         toast(fileErrorText(e), "error");
         return;
       }
+      settle({ kind: "sort", key: `s:${item.docId}`, item }, { kind: "leave" }, startedIn);
       hideSorted(item.docId);
       toast(`Left “${rowTitle({ kind: "sort", key: "", item })}” without a type.`, "success");
       reloadSort();
     });
 
   const approve = (item: NeedsReviewItem) =>
-    run(item.docId, async () => {
+    run(item.docId, async (startedIn) => {
       try {
         const status = await api.getNoteApproval(item.docId);
         if (!status.liveRevision) throw Object.assign(new Error("not on server"), { status: 409, body: { code: "content_not_on_server" } });
@@ -247,6 +433,7 @@ export function InboxColumn({
       } finally {
         setConfirming(null);
       }
+      settle({ kind: "review", key: `r:${item.docId}`, item }, { kind: "published" }, startedIn);
       removeFromFeed(item.docId);
       toast(`Approved and published “${rowTitle({ kind: "review", key: "", item })}”.`, "success");
       onApproved(item.docId);
@@ -254,13 +441,14 @@ export function InboxColumn({
     });
 
   const check = (item: NeedsReviewItem, action: { action: "still_accurate" } | { action: "snooze"; days: number }) =>
-    run(item.docId, async () => {
+    run(item.docId, async (startedIn) => {
       try {
         await api.reviewNote(item.docId, action);
       } catch (e) {
         toast(reviewErrorText(e), "error");
         return;
       }
+      settle({ kind: "review", key: `r:${item.docId}`, item }, action.action === "snooze" ? { kind: "snooze", days: action.days } : { kind: "still_accurate" }, startedIn);
       removeFromFeed(item.docId);
       const name = rowTitle({ kind: "review", key: "", item });
       toast(action.action === "still_accurate" ? `Marked “${name}” as still accurate.` : `Snoozed “${name}” for ${action.days} days.`, "success");
@@ -453,6 +641,142 @@ export function InboxColumn({
     );
   };
 
+  /**
+   * A phone row (Serenity, 700 px and under; row actions option A, "opens inside the row"): name and time, one
+   * reason line, then the action line: the trigger first (it never moves), the write beside it. The trigger opens
+   * the row's choices as chips under the line; a chip only selects, and the write is the confirm that then appears
+   * beside the trigger. A written row stays, done, at its height.
+   */
+  const phoneRow = (key: string) => {
+    const done = settledByKey.get(key) ?? null;
+    const r = done?.row ?? liveByKey.get(key);
+    if (!r) return null;
+    const id = rowDocId(r);
+    const acts = phoneActions(r, types, now);
+    const open = done ? done.open : hand.open?.key === key;
+    const pick = done ? done.pick : open ? (hand.open?.pick ?? null) : null;
+    const on = selectedDocId === id;
+    const off = busy !== null;
+    // Drawn as the next tap will find it: grey while another row is open, or just after one closed.
+    const muted = !rowWrites(hand, key);
+    const asking = !done && confirming === id;
+    const choicesId = `${panelId}-${id}-choices`;
+    // As the phone board draws a row sent for approval: who sent it, not what they said.
+    const reason = done ? doneReason(done.done) : open ? [{ text: acts.heading }] : quietReason(r, now, { said: false });
+    const writeBtn = (label: string, onWrite: () => void, extra: { autoFocus?: boolean; onKeyDown?: (e: KeyboardEvent) => void } = {}) => (
+      <button
+        type="button"
+        className={`web-inbox-act is-main${muted ? " is-muted" : ""}`}
+        disabled={off}
+        aria-disabled={muted || undefined}
+        {...extra}
+        onClick={(e) => {
+          if (writes(key, e.nativeEvent)) onWrite();
+        }}
+      >
+        {label}
+      </button>
+    );
+    const main = acts.main;
+    const doMain = () => {
+      if (!main) return;
+      if (main.does === "ask_publish") setConfirming(id);
+      else if (main.does === "file" && r.kind === "sort" && r.item.suggestion) void file(r.item, r.item.suggestion.type);
+      else if (r.kind === "review") void check(r.item, { action: "still_accurate" });
+    };
+    const doPick = () => {
+      const w = pick ? pickedWrite(pick) : null;
+      if (!w) return;
+      if (w.kind === "snooze" && r.kind === "review") void check(r.item, { action: "snooze", days: w.days });
+      else if (w.kind === "file" && r.kind === "sort") void file(r.item, w.type);
+      else if (w.kind === "leave" && r.kind === "sort") void leave(r.item);
+    };
+    const slot = done ? (
+      <span className="web-inbox-done">
+        {ICON.check}
+        {doneWord(done.done)}
+      </span>
+    ) : open ? (
+      pick && writeBtn(confirmLabel(pick), doPick)
+    ) : (
+      main && writeBtn(main.label, doMain)
+    );
+    return (
+      <li
+        key={key}
+        data-key={key}
+        data-kind={r.kind}
+        className={`web-inbox-row${on ? " is-selected" : ""}${open ? " is-open" : ""}${done ? " is-done" : ""}${busy === id ? " is-busy" : ""}`}
+        aria-busy={busy === id || undefined}
+        // A written row keeps the height it had when its write landed, so nothing under the finger moves then.
+        style={done ? { minHeight: done.height } : undefined}
+      >
+        <button type="button" className="web-inbox-open" aria-current={on ? "true" : undefined} title={quietRowTitle(r, now)} onClick={() => onOpen(r.item)}>
+          <span className="web-inbox-top">
+            <span className="web-inbox-name">{rowTitle(r)}</span>
+            <span className="web-inbox-when">{rowWhen(r, now)}</span>
+          </span>
+          <span className="web-inbox-reason">
+            {reason.map((p, i) => (p.strong ? <strong key={i}>{p.text}</strong> : p.struck ? <s key={i}>{p.text}</s> : <span key={i}>{p.text}</span>))}
+          </span>
+        </button>
+        {(acts.trigger || acts.main) && (
+          // A written row's words are done; a row whose write is on its way takes no tap until it lands.
+          <div className="web-inbox-hand" inert={done || busy === id ? true : undefined}>
+            <div className="web-inbox-acts">
+              {asking ? (
+                <>
+                  <span className="web-inbox-ask">Publish this version?</span>
+                  <span className="web-inbox-ask-btns">
+                    <button type="button" className="web-inbox-act" disabled={off} onClick={() => setConfirming(null)}>
+                      Cancel
+                    </button>
+                    {writeBtn("Publish", () => r.kind === "review" && void approve(r.item), { autoFocus: true, onKeyDown: ignoreHeldEnter })}
+                  </span>
+                </>
+              ) : (
+                <>
+                  {acts.trigger && (
+                    <button
+                      type="button"
+                      className={`web-inbox-act is-trigger${acts.main ? "" : " is-main"}`}
+                      aria-expanded={open}
+                      aria-controls={open ? choicesId : undefined}
+                      onClick={() => {
+                        setConfirming(null);
+                        go({ type: "toggle", key });
+                      }}
+                    >
+                      {acts.trigger}
+                      <span className="web-inbox-caret">{ICON.caret}</span>
+                    </button>
+                  )}
+                  {slot}
+                </>
+              )}
+            </div>
+            {open && (
+              <div id={choicesId} className="web-inbox-choices" role="group" aria-label={acts.heading.replace("…", "")}>
+                {acts.choices.map((c) => (
+                  <button
+                    key={c.value}
+                    type="button"
+                    className={`web-inbox-choice${c.quiet ? " is-quiet" : ""}`}
+                    aria-pressed={pick === c.value}
+                    disabled={off}
+                    onClick={() => go({ type: "pick", key, value: c.value })}
+                  >
+                    <span>{c.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </li>
+    );
+  };
+
   const row = (r: InboxRow) => {
     if (quiet) return quietRow(r);
     const on = selectedDocId === rowDocId(r);
@@ -504,13 +828,13 @@ export function InboxColumn({
 
   const body = loading ? (
     <p className="web-list-quiet">Loading…</p>
-  ) : rows.length === 0 ? (
+  ) : (phone ? shownKeys : rows).length === 0 ? (
     <p className="web-list-quiet" role={loadError ? "alert" : undefined}>
       {loadError ?? emptyText(tab, counts)}
     </p>
   ) : (
-    <ul className="web-list web-inbox-rows">
-      {rows.map(row)}
+    <ul ref={phone ? setListEl : undefined} className="web-list web-inbox-rows">
+      {phone ? shownKeys.map(phoneRow) : rows.map(row)}
       {loadError && (
         <li className="web-list-quiet" role="alert">
           {loadError}
@@ -533,7 +857,7 @@ export function InboxColumn({
     pickTab(next);
     tabsRef.current?.querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus();
   };
-  const tabs = quiet ? (
+  const tabs = quiet || phone ? (
     <div ref={tabsRef} className="web-inbox-tabs" role="tablist" aria-label="Show" onKeyDown={onTabKey}>
       {INBOX_TABS.map((t) => (
         <button
@@ -568,8 +892,88 @@ export function InboxColumn({
     </div>
   );
 
+  // On a phone over an open page (picked option 3, "Peek sheet"): a modal bottom sheet. Focus starts on its
+  // chosen tab, Tab and Shift+Tab go round inside it (the drawer's trap), Escape closes it wherever focus is
+  // (an open row takes its own Escape first), and focus goes back after.
+  const sheetOpen = !!sheet;
+  const closeSheet = useRef<(() => void) | null>(null);
+  closeSheet.current = sheet?.onClose ?? null;
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const back = document.activeElement as HTMLElement | null;
+    rootRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const root = rootRef.current;
+      if (!root || e.defaultPrevented) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeSheet.current?.();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      // Tab goes round the sheet and, while a toast shows over it, that toast's Dismiss after the sheet's last stop:
+      // the one thing outside the sheet a keyboard may need while it is open (review round 4).
+      const toasts = document.querySelector<HTMLElement>(".toast-viewport");
+      const items = [...tabStops(root), ...(toasts ? tabStops(toasts) : [])];
+      const target = cycleTabTarget(items.indexOf(document.activeElement as HTMLElement), items.length, e.shiftKey);
+      if (target === null) return;
+      e.preventDefault();
+      items[target].focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      // Opened from the sidebar's sheet, which has closed: focus goes to the button that opens it again.
+      const shown = !!back && back !== document.body && back.isConnected && back.getClientRects().length > 0;
+      (shown ? back : document.querySelector<HTMLElement>(".web-topbar .web-sheet-open"))?.focus?.();
+    };
+  }, [sheetOpen]);
+
   return (
-    <section className="web-list-col web-inbox-col" aria-label="Inbox">
+    <section
+      ref={rootRef}
+      className={`web-list-col web-inbox-col${phone ? " is-phone" : ""}${sheet ? " is-sheet" : ""}`}
+      aria-label="Inbox"
+      {...(sheet ? { role: "dialog", "aria-modal": true } : {})}
+      // The 400 ms rule's inputs: when a pointer press begins (after one more look at what is under it), and that a
+      // key or a finished click leaves none under way.
+      onPointerDownCapture={
+        phone
+          ? (e) => {
+              underFinger.current?.flush();
+              // When the press began, by its own event time: a busy page runs this handler late (review round 5).
+              // What it began on counts only if that row's words could write then: a word muted by another row's
+              // open choices stays unable to write for this press, whatever happens while it is held (review round 11).
+              const on = buttonOf(e.target);
+              const row = on?.closest<HTMLElement>(".web-inbox-row")?.dataset.key;
+              gate.pressed(e.nativeEvent.timeStamp, { id: e.pointerId, button: e.button }, [e.clientX, e.clientY], row !== undefined && rowWrites(handRef.current, row) && canAct(on) ? on : null);
+            }
+          : undefined
+      }
+      // Each press ends alone (review round 7): a second pointer's cancel or click must not end the first's.
+      onPointerCancelCapture={phone ? (e) => gate.ended(e.pointerId) : undefined}
+      onClick={
+        phone
+          ? (e) => {
+              const click = activationOf(e.nativeEvent);
+              if (click.detail > 0) gate.ended(click.pointerId);
+            }
+          : undefined
+      }
+      onKeyDown={phone ? onPhoneKey : undefined}
+      onFocusCapture={
+        phone
+          ? (e) => {
+              focusedRow.current = (e.target as Element).closest<HTMLElement>(".web-inbox-row")?.dataset.key ?? null;
+            }
+          : undefined
+      }
+    >
+      {sheet && (
+        <button type="button" className="web-inbox-handle" aria-label="Close Inbox" onClick={sheet.onClose}>
+          <span aria-hidden="true" />
+        </button>
+      )}
       <header className="web-list-head">
         <button type="button" className="web-icon-btn web-list-menu" aria-label="Open sidebar" onClick={onOpenSidebar}>
           {ICON.menu}
@@ -597,7 +1001,7 @@ export function InboxColumn({
         )}
       </header>
       {tabs}
-      {quiet ? (
+      {quiet || phone ? (
         <div className="web-inbox-panel" id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${tab}`}>
           {body}
         </div>

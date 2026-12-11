@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canManageVault,
+  cycleTabTarget,
   drawerReducer,
   drawerTabNeedsNote,
   enabledDrawerTabs,
@@ -86,6 +87,22 @@ describe("trapTabTarget (phone-width drawer focus trap)", () => {
   });
   it("does nothing with nothing focusable", () => {
     expect(trapTabTarget(-1, 0, false)).toBeNull();
+  });
+});
+
+describe("cycleTabTarget (a trap that moves focus on every Tab: the Inbox sheet and its toasts)", () => {
+  it("goes to the next stop, the previous with Shift, round from the last to the first", () => {
+    expect(cycleTabTarget(1, 5, false)).toBe(2);
+    expect(cycleTabTarget(4, 5, false)).toBe(0);
+    expect(cycleTabTarget(3, 5, true)).toBe(2);
+    expect(cycleTabTarget(0, 5, true)).toBe(4);
+  });
+  it("pulls focus that is outside (a toast's Dismiss just pressed) back in", () => {
+    expect(cycleTabTarget(-1, 5, false)).toBe(0);
+    expect(cycleTabTarget(-1, 5, true)).toBe(4);
+  });
+  it("does nothing with nothing focusable", () => {
+    expect(cycleTabTarget(-1, 0, false)).toBeNull();
   });
 });
 
