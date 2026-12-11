@@ -65,8 +65,16 @@ If a task is run through the factory coordinator (the project file is `.factory/
 Run `factory review` (`python3 factory/core/cli.py review` in the skills checkout).
 Use one PR or work order per budget; carry its identity across worktrees.
 The defaults are two fix rounds and max(1.5× first diff, first +100) added lines.
-A recorded override adds one fix round at most. After that, stop and ask the owner.
-Only a P0 or a P1 on a changed line is fix work. Review must cover the exact head.
+A recorded override adds one fix round at most.
+Only a P0 or a P1 on a changed line is fix work; P2 and P3 go in the PR body, not issues.
+At the round cap, review passes a PR whose open findings are P1s with no security angle
+and files one follow-up (none when the PR fixes a follow-up). A P0 or security finding
+goes to the owner. A redo of the same issue keeps the rounds already spent.
+Review must cover the exact head. One reviewer blocks per round; after a fix round,
+review only confirms those fixes and any new P0 or P1 on the lines the fix changed.
+The pre-push gate runs lint, types and the tests that cover the change. The full suite
+runs on clean main (`factory health`), which keeps one "main is red" issue;
+a red main is fixed there and never blocks a push.
 Use an independent reviewer and report blockers; do not bypass the gate.
 Merge only with `factory merge` (`python3 factory/core/cli.py merge` in the skills checkout):
 it refuses a PR without `factory/reviewed` on its exact head.
