@@ -27,14 +27,21 @@ export interface FeatureDef {
   newDefault: boolean;
   /** May a person turn it on for themselves, until an admin says otherwise? */
   userCanOptIn: boolean;
+  /**
+   * Hidden for everyone until an admin picks who sees it: a workspace starts
+   * with a `nobody` audience for it (`store.ts ensureFeatureDefaults`, and
+   * migration 067 for workspaces made before). Like any stored audience, the
+   * admin replaces it under Advanced → Who sees it.
+   */
+  offByDefault?: true;
 }
 
 export const FEATURE_CATALOG: readonly FeatureDef[] = [
   { id: "markdown_source_view", label: "Markdown source view", description: "Raw markdown toggle in the editor", since: 1, newDefault: true, userCanOptIn: true },
   { id: "properties_editing", label: "Properties editing", description: "Edit fields above a note", since: 1, newDefault: true, userCanOptIn: false },
-  { id: "factories_section", label: "Automations section", description: "Sidebar section and its review queue", since: 1, newDefault: true, userCanOptIn: false },
-  { id: "agents_section", label: "Agents section", description: "Sidebar section and agent settings", since: 1, newDefault: true, userCanOptIn: false },
-  { id: "sources_section", label: "Sources section", description: "Synced sources in the sidebar", since: 1, newDefault: true, userCanOptIn: false },
+  { id: "factories_section", label: "Automations section", description: "Automations and their review queue in the sidebar. Off until an admin picks who sees it", since: 1, newDefault: true, userCanOptIn: false, offByDefault: true },
+  { id: "agents_section", label: "Agents section", description: "The workspace's agents in the sidebar. Off until an admin picks who sees it", since: 1, newDefault: true, userCanOptIn: false, offByDefault: true },
+  { id: "sources_section", label: "Sources section", description: "Synced sources in the sidebar. Off until an admin picks who sees it", since: 1, newDefault: true, userCanOptIn: false, offByDefault: true },
   { id: "graph_view", label: "Graph view", description: "Link graph panel", since: 1, newDefault: true, userCanOptIn: true },
   { id: "personal_space", label: "Personal space (My notes)", description: "Private notes section", since: 1, newDefault: true, userCanOptIn: false },
   { id: "public_links", label: "Public links", description: "Share menu option", since: 1, newDefault: true, userCanOptIn: false },
@@ -42,6 +49,7 @@ export const FEATURE_CATALOG: readonly FeatureDef[] = [
 ];
 
 export const FEATURE_IDS: readonly string[] = FEATURE_CATALOG.map((f) => f.id);
+export const OFF_BY_DEFAULT_IDS: readonly string[] = FEATURE_CATALOG.filter((f) => f.offByDefault).map((f) => f.id);
 const FEATURE_SET = new Set(FEATURE_IDS);
 
 export function isFeatureId(x: unknown): x is string {

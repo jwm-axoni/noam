@@ -13,14 +13,15 @@
 //      Home, Inbox (its number kept as a badge), Knowledge base, All notes
 //      and My notes as icons, each named on hover and on keyboard focus,
 //      still named for a screen reader; no totals anywhere;
-//    - ONE more icon opens a menu with Types, Filters, Starred, Automations, Agents and
-//      Sources under their names; a type opens its list, a starred page opens,
-//      arrows walk the menu and Esc gives focus back;
+//    - ONE more icon opens a menu with Types, Filters and Starred under their
+//      names (Automations, Agents and Sources are off by default); a type opens
+//      its list, a starred page opens, arrows walk the menu and Esc gives focus back;
 //    - the space switcher still opens from the bar, past its edge;
 //    - the choice survives a reload, Ctrl + \ flips it, the Expand button at
 //      the foot opens it again;
-//    - settings draws its rows as icons too, an Automation's page keeps the
-//      full sidebar;
+//    - settings draws its rows as icons too; once the owner turns the three
+//      sections on (the Features PUT) the menu lists them, and an Automation's
+//      page keeps the full sidebar;
 //    - dark mode; at 390 px a collapsed choice changes nothing (the sidebar
 //      is the slide-out sheet, with no Collapse button).
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
@@ -140,6 +141,18 @@ const menuBtn = (page) => aside(page).locator(".web-rail-menu-btn");
 const width = (loc) => loc.evaluate((el) => Math.round(el.getBoundingClientRect().width));
 const stored = (page) => page.evaluate(() => localStorage.getItem("noam.web.sidebar.rail"));
 const isRail = (page) => aside(page).evaluate((el) => el.classList.contains("is-rail"));
+const SECTION_FEATURES = ["factories_section", "agents_section", "sources_section"];
+/** Shows Automations, Agents and Sources to everyone: the PUT Settings > Features > Advanced makes. */
+const showSections = (page, orgId) =>
+  page.evaluate(
+    async ([org, three]) => {
+      const cfg = await (await fetch(`/api/orgs/${org}/features`)).json();
+      const audiences = [...cfg.audiences.filter((a) => !three.includes(a.feature)), ...three.map((feature) => ({ feature, audience: "everyone" }))];
+      const r = await fetch(`/api/orgs/${org}/features`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ audiences }) });
+      return r.status;
+    },
+    [orgId, SECTION_FEATURES],
+  );
 const insideWindow = (page, loc) =>
   loc.evaluate((el) => {
     const r = el.getBoundingClientRect();
@@ -259,7 +272,7 @@ try {
   await fly(page).waitFor({ timeout: 5000 });
   check("…and its name steps aside while the menu is open", (await tip(page).count()) === 0);
   const groups = (await fly(page).locator(".web-menu-group").allInnerTexts()).map((g) => g.trim().toLowerCase());
-  check("the menu lists Types, Filters, Starred, Automations, Agents and Sources", JSON.stringify(groups) === JSON.stringify(["types", "filters", "starred", "automations", "agents", "sources"]), groups.join(" | "));
+  check("the menu lists Types, Filters and Starred, and no Automations, Agents or Sources by default", JSON.stringify(groups) === JSON.stringify(["types", "filters", "starred"]), groups.join(" | "));
   const flyTypes = (await fly(page).locator("[role='group'][aria-label='Types'] .web-menu-label").allInnerTexts()).map((t) => t.trim());
   // An owner's Types group ends with "New type" (page types, docs/design/types/).
   check("…every type the open sidebar lists, in its order, then New type", JSON.stringify(flyTypes) === JSON.stringify([...typeNames, "New type"]), flyTypes.join(" | "));
@@ -267,7 +280,6 @@ try {
   const current = fly(page).locator(".web-menu-item[aria-current='page']");
   check("…the open type marked and focused", (await current.count()) === 1 && (await current.locator(".web-menu-label").innerText()) === firstType && (await current.evaluate((el) => el === document.activeElement)), `${await current.count()} ${firstType} ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 160))}`);
   check("…beside the bar and inside the window", (await insideWindow(page, fly(page))) && (await fly(page).evaluate((el) => el.getBoundingClientRect().left >= 56)));
-  check("agents and sources are there to read, with nothing to open", (await fly(page).locator("[role='group'][aria-label='Agents'] .web-menu-item.is-static[aria-disabled='true']").count()) >= 1);
   await page.waitForTimeout(200);
   await page.screenshot({ path: join(SHOTS, "rail-2-menu-1280.png") });
   await page.keyboard.press("ArrowDown");
@@ -342,7 +354,16 @@ try {
   await page.screenshot({ path: join(SHOTS, "rail-4-settings-1280.png") });
   await railRow(page, "Back to notes").click();
   await aside(page).locator(".web-sec-top .web-side-nav-row").first().waitFor({ timeout: 15000 });
+  // The owner turns the three sections on; features are read when the app loads, so reload.
+  const org = await one(`SELECT id FROM organization WHERE slug = 'demo-vault'`);
+  check("turning Automations, Agents and Sources on saves", (await showSections(page, org.id)) === 200);
+  await page.reload({ waitUntil: "load" });
+  await aside(page).locator(".web-sec-top .web-side-nav-row").first().waitFor({ timeout: 20000 });
   await menuBtn(page).click();
+  await fly(page).locator("[role='group'][aria-label='Automations'] .web-menu-item").first().waitFor({ timeout: 15000 });
+  const groupsOn = (await fly(page).locator(".web-menu-group").allInnerTexts()).map((g) => g.trim().toLowerCase());
+  check("…and the menu then lists them after Starred", JSON.stringify(groupsOn) === JSON.stringify(["types", "filters", "starred", "automations", "agents", "sources"]), groupsOn.join(" | "));
+  check("agents and sources are there to read, with nothing to open", (await fly(page).locator("[role='group'][aria-label='Agents'] .web-menu-item.is-static[aria-disabled='true']").count()) >= 1);
   await fly(page).locator("[role='group'][aria-label='Automations'] .web-menu-item").first().click();
   await page.waitForURL(/\/factories\//, { timeout: 15000 });
   await page.waitForFunction(() => !document.querySelector("aside.web-sidebar")?.classList.contains("is-rail"));

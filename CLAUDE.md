@@ -571,7 +571,10 @@ followed (nothing on the web reorders sections), a saved `hidden` still is. Agen
 Sources are `GET /api/sources?orgId=` with a "5m ago" note (tooltip "Synced 5m ago"), listed only for owners/admins (others never call it; a 403
 leaves the section out); both rows are static for now (no page to open). The
 hidden sections come from `GET …/sidebar-prefs`, Factories, Agents and Sources show only while `features/me` enables
-`factories_section` / `agents_section` / `sources_section`, and a section whose list endpoint fails is simply not drawn. A type, All notes
+`factories_section` / `agents_section` / `sources_section` (OFF by default for everyone, owners and admins included, the
+owner's call 2026-12-04, issue #249: an admin turns one on under Settings › Features › Advanced › Who sees it, and the app
+shows it after a reload; the Automation review page, its routes and MCP tools work either way), and a section whose list
+endpoint fails is simply not drawn. A type, All notes
 or My notes opens the middle list (`GET /api/vaults/:id/notes-list`, keyset "Load more", only the newest request lands),
 remembered per vault (`noam.web.list.<vaultId>`); a note opened from it keeps the list beside it, and
 below 700 px the list takes the screen only right after it is chosen (`list-up`) and steps behind
@@ -1078,7 +1081,7 @@ DOM for screen readers (clipped; only text whose parent already carries the name
 (`SidebarRailMenu.tsx useRailTips`: any element with `data-rail-tip`, or `data-tip` in the open sidebar too; one
 portalled tip placed by the pure `railTipPosition`). Every group below the top rows sits in ONE icon's menu
 (`RailMenu`, "Types and more", portalled, just past the bar's edge): Types with icon and colour, Starred,
-then Automations, Agents and Sources, the open row marked and focused, arrows and Esc like the other menus. No
+then Automations, Agents and Sources (each only while its feature is on, off by default), the open row marked and focused, arrows and Esc like the other menus. No
 agent tool: it is a per-device display choice. Every decision is in the pure `sidebarRail.ts`. Browser proof:
 `scripts/web-e2e-sidebar-rail.mjs` (demo seed).
 **Hiding the page list** (picked option A "Edge tab", mockups + parity list in `docs/design/list-collapse/`;
@@ -2138,7 +2141,12 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   every existing member). `catalog.ts` is the versioned catalog (9 features, `FEATURE_CATALOG_VERSION`;
   a preset saved before an entry's `since` gets it from the built-in's default list or `newDefault`)
   and the built-ins Simple (3) / Standard (6) / Power (all), materialised per org on first use, editable,
-  renamable and resettable (`resetPresets`), never deletable. Resolution per feature (`store.ts
+  renamable and resettable (`resetPresets`), never deletable. The catalog's `offByDefault` features
+  (`factories_section`, `agents_section`, `sources_section`, issue #249) start with a stored `nobody`
+  audience: `ensureFeatureDefaults` writes it in the same statement that first creates the org's
+  `feature_settings` row (so an admin's later choice, "Set by presets" included, is never undone), and
+  migration 067 gave it to every org set up before, keeping any audience an org had already stored.
+  Presets still list them, which matters only once an admin picks "Set by presets". Resolution per feature (`store.ts
   resolveFeatures`): an admin audience `nobody` (off for everyone) > the person's OWN choice
   (`feature_user_choices`; an opt-out always applies, an opt-in only while the feature's
   `userCanOptIn` policy allows it, `feature_opt_in_policy` else the catalog default: on for
